@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Jarvis",
+  "productName": "Engine Desktop",
   "version": "0.2.12",
   "identifier": "com.erictech.jarvis",
   "build": {

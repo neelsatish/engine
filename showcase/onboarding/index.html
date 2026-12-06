@@ -2,13 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Welcome to Jarvis</title>
+<title>Welcome to Engine</title>
 <link rel="stylesheet" href="onboarding.css">
 </head>
 <body>
 <div class="drag" id="drag" aria-hidden="true"></div>
 <div class="shell">
   <aside class="stage" aria-hidden="true">
+    <fieldset class="engine-tile engine-stage">
+      <legend>engine</legend>
+      <pre class="engine-ascii" id="setup-wordmark"></pre>
+    </fieldset>
     <div class="pad"></div>
   </aside>
 
@@ -19,18 +23,8 @@
     </header>
 
     <section class="step" id="step-welcome" data-name="Welcome" aria-labelledby="h-0">
-      <h1 id="h-0">Hi, I'm JARVIS.</h1>
+      <h1 id="h-0">Hi, I'm Engine.</h1>
       <p class="lead">I live on your screen, help with your work and keep you on track. Setup takes about a minute.</p>
-      <div class="px keyrow">
-        <div class="kline stack">
-          <div><h2 id="look-h">My look</h2><p>Each has its own voice. Change it in Settings.</p></div>
-          <div class="chords" id="looks" role="radiogroup" aria-labelledby="look-h"></div>
-        </div>
-        <div class="kline">
-          <div><h2 id="size-h">My size</h2><p>Cursor is a little pointer.</p></div>
-          <div class="chords" id="sizes" role="radiogroup" aria-labelledby="size-h"></div>
-        </div>
-      </div>
     </section>
 
     <section class="step" id="step-perms" data-name="Permissions" aria-labelledby="h-1" hidden>
@@ -113,7 +107,7 @@
       <p class="error" id="fish-error" role="alert" hidden></p>
       <ul class="rows" id="talk-rows" hidden>
         <li class="px row"><div><h2>Auto-listen</h2><p>Mic opens when I ask you something.</p></div><button class="px switch" type="button" role="switch" id="autolisten-switch" aria-label="Auto-listen"></button></li>
-        <li class="px row" id="wake-row"><div><h2>Wake word</h2><p>Say “Hey Jarvis” to talk. Mic stays on.</p></div><button class="px switch" type="button" role="switch" id="wake-switch" aria-label="Wake word"></button></li>
+        <li class="px row" id="wake-row"><div><h2>Wake word</h2><p id="wake-hint">Say “Hey Engine” to talk. Mic stays on.</p></div><button class="px switch" type="button" role="switch" id="wake-switch" aria-label="Wake word"></button></li>
       </ul>
     </section>
 
@@ -244,7 +238,6 @@
 <script src="../jarvis/sfx.js"></script>
 <script src="../jarvis/voice-out.js"></script>
 <script src="../jarvis/jarvis.js"></script>
-<script src="../jarvis/people.js"></script>
 <script src="../jarvis/10-dither.js"></script>
 <script src="onboarding.js"></script>
 </body>

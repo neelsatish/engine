@@ -7,7 +7,7 @@
 // The highlight chord (default ⌃⌘) is its own key: while it's held, the mic listens as for a hold of ⌃⌥ and moving
 // the cursor draws on the screen (ink.swift); the circled area goes out with what was said. ⌃⌥ never draws.
 // While listening, a small voice-bar pill rides beside the cursor (wave.swift) instead of a transcript bubble.
-// With the wake word on, it also listens quietly for "Hey Jarvis" and starts a hands-free take on hearing it.
+// With the wake word on, it also listens quietly for "Hey Engine" and starts a hands-free take on hearing it.
 import AVFoundation
 import AppKit
 import CoreAudio
@@ -64,7 +64,7 @@ func log(_ s: String) {
     FileHandle.standardError.write(Data("[voice] \(s)\n".utf8))
 }
 
-// Wake lines carry the time, so a missed "Hey Jarvis" can be matched to when it was said.
+// Wake lines carry the time, so a missed "Hey Engine" can be matched to when it was said.
 private let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
 func wakeLog(_ s: String) { log("wake \(clock.string(from: Date())): \(s)") }
 
@@ -200,7 +200,7 @@ final class AnalyzerRecognizer: Recognizer {
                 let tr = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
                 let a = SpeechAnalyzer(modules: [tr])
                 analyzer = a
-                // Lean toward the app's names, as contextualStrings does for the older recogniser ("Hey Jarvis").
+                // Lean toward the app's names, as contextualStrings does for the older recogniser ("Hey Engine").
                 let context = AnalysisContext()
                 context.contextualStrings[.general] = WakeWord.hints
                 try? await a.setContext(context)
@@ -474,19 +474,19 @@ final class AutoGain {
     }
 }
 
-// The wake phrase, "Hey Jarvis": a greeting, then the name, at the start of something said (the text's start or
-// after a sentence end). Near-misses the recogniser writes count too ("Jervis", "Jarvis's", "Jar vis").
+// The wake phrase, "Hey Engine": a greeting, then the name, at the start of something said (the text's start or
+// after a sentence end). Near-misses the recogniser writes count too ("Engene", "Engine's", "En gine").
 // The name can be the user's own ("Hey Friday"); the greeting stays, so the name alone in a sentence never wakes it.
 enum WakeWord {
     static let greetings: Set<String> = ["hey", "hi", "hay", "heya", "hiya"]
-    static let defaultNames = ["jarvis"]
+    static let defaultNames = ["engine"]
     // Set and read on the main thread.
     private(set) static var names = defaultNames
-    /// The chosen name as a word for the recogniser's hints ("Friday"); nil for the default, Jarvis.
+    /// The chosen name as a word for the recogniser's hints ("Friday"); nil for the default, Engine.
     private(set) static var custom: String?
-    static var hints: [String] { ["Jarvis", "JARVIS"] + (custom.map { [$0] } ?? []) }
+    static var hints: [String] { ["Engine", "ENGINE"] + (custom.map { [$0] } ?? []) }
 
-    /// Sets the name after the greeting; nil, "" or Jarvis goes back to Jarvis. Letters only, 4 to 20 of them;
+    /// Sets the name after the greeting; nil, "" or Engine goes back to Engine. Letters only, 4 to 20 of them;
     /// anything else is refused (returns false) and the name stays as it was.
     @discardableResult static func setName(_ raw: String?) -> Bool {
         let w = (raw ?? "").lowercased().filter { $0.isLetter }
@@ -498,14 +498,14 @@ enum WakeWord {
     }
 
     /// Whether a heard word (within the allowed edits) is shaped like the name: the same first letter, and at most
-    /// one letter short. The default, Jarvis, follows the same rule as a name of the user's own.
+    /// one letter short. The default, Engine, follows the same rule as a name of the user's own.
     static func plausible(_ heard: String) -> Bool {
         guard let n = names.first else { return false }
         return heard.first == n.first && heard.count >= n.count - 1
     }
 
-    /// Edits allowed for the next word, and one fewer for two words joined ("Jar vis"). A short name must be heard
-    /// exactly ("Nova" mustn't take "Nora"); 6 or 7 letters (Jarvis) allow one edit, longer ones two.
+    /// Edits allowed for the next word, and one fewer for two words joined ("En gine"). A short name must be heard
+    /// exactly ("Nova" mustn't take "Nora"); 6 or 7 letters (Engine) allow one edit, longer ones two.
     static var allowedEdits: Int {
         let n = names.first?.count ?? 0
         return n >= 8 ? 2 : n >= 6 ? 1 : 0
@@ -515,7 +515,7 @@ enum WakeWord {
     static func match(_ text: String) -> String? { scan(text).rest }
 
     /// What follows the first n words of the text: the wake phrase as first heard, once a later reading of it no
-    /// longer matches ("Hey Jervis" revised to "Hey Jer vis"), so it still isn't sent as part of the request.
+    /// longer matches ("Hey Engene" revised to "Hey En jene"), so it still isn't sent as part of the request.
     static func dropping(_ n: Int, from text: String) -> String {
         let words = tokens(text)
         guard n > 0 else { return text }
@@ -532,10 +532,10 @@ enum WakeWord {
             let before = text[(i == 0 ? text.startIndex : words[i - 1].range.upperBound) ..< w.range.lowerBound]
             // Up to two stray words may come first ("um", "okay", a cough heard as "the"); live text rarely has a full stop.
             let atStart = i <= 2 || before.contains(where: { ".?!".contains($0) })
-            // Only spaces or a comma between greeting and name ("Hey, Jarvis").
+            // Only spaces or a comma between greeting and name ("Hey, Engine").
             guard text[w.range.upperBound ..< words[i + 1].range.lowerBound].allSatisfy({ $0 == " " || $0 == "," }) else { continue }
             var candidates = [(words[i + 1].word, words[i + 1].range.upperBound, allowedEdits)]
-            // Split in two ("Jar vis"): joined, it must be a closer match.
+            // Split in two ("En gine"): joined, it must be a closer match.
             if i + 2 < words.count { candidates.append((words[i + 1].word + words[i + 2].word, words[i + 2].range.upperBound, allowedEdits - 1)) }
             for (name, end, allowed) in candidates {
                 let d = distance(name)
@@ -549,12 +549,12 @@ enum WakeWord {
         }
         if late { return (nil, closest, "the phrase came after other words") }
         if let c = closest, c <= 4 { return (nil, closest, "a greeting, then a name \(c) letters off") }
-        let initial = names.first?.first ?? "j"
+        let initial = names.first?.first ?? "e"
         if words.contains(where: { $0.word.first == initial && distance($0.word) <= 2 }) { return (nil, closest, "the name without a greeting") }
         return (nil, closest, nil)
     }
 
-    /// Lowercased words without apostrophes ("Jarvis's" -> "jarviss"), with where each sits in the text.
+    /// Lowercased words without apostrophes ("Engine's" -> "engines"), with where each sits in the text.
     static func tokens(_ text: String) -> [(word: String, range: Range<String.Index>)] {
         var out: [(word: String, range: Range<String.Index>)] = []
         var start: String.Index?
@@ -590,7 +590,7 @@ enum WakeWord {
 }
 
 final class Voice {
-    // wake: listening quietly for "Hey Jarvis" (no pill, nothing muted); hearing it turns into a hands-free take.
+    // wake: listening quietly for "Hey Engine" (no pill, nothing muted); hearing it turns into a hands-free take.
     enum Phase { case idle, wake, armed, holding, handsFree, finishing }
 
     private var phase = Phase.idle
@@ -908,7 +908,7 @@ final class Voice {
             if let c = started { stopWake(); arm(now, highlight: c == .highlight); return }
             if !wakeOn || wakeHold { stopWake(); return } // while Jarvis answers, the mic stays open but unheard
             let paused = !wakeText.isEmpty && now - heardAt > Self.wakePause && now - voiceAt > Self.wakePause / 2
-            // The 30 s refresh waits for a quiet moment, so it can't split "Hey" from "Jarvis".
+            // The 30 s refresh waits for a quiet moment, so it can't split "Hey" from "Engine".
             let quiet = now - voiceAt > Self.wakePause / 2 && now - heardAt > Self.wakePause
             if paused || (now - wakeAt > Self.wakeRecycle && quiet) || now - wakeAt > Self.wakeRecycle * 2 { recycleWake(now) }
         case .armed:
@@ -1449,38 +1449,39 @@ if args.contains("--test-wake") {
         print("\(got == want ? "ok" : "FAIL") \"\(text)\" -> \(got.map { "\"\($0)\"" } ?? "no wake")")
         if got != want { bad += 1 }
     }
-    check("Hey Jarvis", "")
-    check("Hey Jarvis, open Safari.", "open Safari.")
-    check("hey jarvis open safari", "open safari")
-    check("Hey, Jarvis.", "")
-    check("Hi Jarvis what time is it?", "what time is it?")
-    check("Hey Jervis, open Notes", "open Notes")
-    check("Hey Jarvis's, open Notes", "open Notes")
-    check("Hey Jarvi", "")
-    check("Hey Jar vis, hello", "hello")
-    check("Hey Jars", nil) // two edits away
-    check("That's it. Hey Jarvis, open Mail", "open Mail")
-    check("HEY JARVIS! What's on today?", "What's on today?")
-    check("Hey Jarvis\u{2019} open notes", "open notes")
+    check("Hey Engine", "")
+    check("Hey Engine, open Safari.", "open Safari.")
+    check("hey engine open safari", "open safari")
+    check("Hey, Engine.", "")
+    check("Hi Engine what time is it?", "what time is it?")
+    check("Hey Engene, open Notes", "open Notes")
+    check("Hey Engine's, open Notes", "open Notes")
+    check("Hey Engin", "")
+    check("Hey En gine, hello", "hello")
+    check("Hey Eng", nil) // two edits away
+    check("That's it. Hey Engine, open Mail", "open Mail")
+    check("HEY ENGINE! What's on today?", "What's on today?")
+    check("Hey Engine\u{2019} open notes", "open notes")
+    check("Hey Jarvis", nil)
     check("Hey Travis", nil)
     check("Hey Service", nil)
     check("Hey Harvey", nil)
-    check("Hey jars is ready", nil)
-    check("Jarvis is great", nil)
-    check("I told him hey Jarvis", nil)
-    check("Um hey Jarvis, open Mail", "open Mail")
-    check("Okay, hi Jarvis", "")
-    check("The hey Jervis what time is it", "what time is it")
-    check("So I said hey Jarvis", nil)
+    check("Hey eng is ready", nil)
+    check("Engine is great", nil)
+    check("I told him hey Engine", nil)
+    check("Um hey Engine, open Mail", "open Mail")
+    check("Okay, hi Engine", "")
+    check("The hey Engene what time is it", "what time is it")
+    check("So I said hey Engine", nil)
     check("Hey there", nil)
     check("Hey", nil)
-    check("Hey. Jarvis", nil)
+    check("Hey. Engine", nil)
     check("", nil)
     // A later reading of the take that no longer matches the phrase: its words still come off.
     func dropped(_ n: Int, _ text: String, _ want: String) { let got = WakeWord.dropping(n, from: text); print("\(got == want ? "ok" : "FAIL") drop \(n) \"\(text)\" -> \"\(got)\""); if got != want { bad += 1 } }
-    dropped(2, "Hey Jervis, what time is it?", "what time is it?")
-    dropped(2, "Hey Jervis", "")
-    dropped(3, "Um hey Jervis open Mail", "open Mail")
+    dropped(2, "Hey Engene, what time is it?", "what time is it?")
+    dropped(2, "Hey Engene", "")
+    dropped(3, "Um hey Engene open Mail", "open Mail")
     dropped(0, "open Mail", "open Mail")
     // A name of the user's own.
     func named(_ ok: Bool, _ name: String) { let got = WakeWord.setName(name); print("\(got == ok ? "ok" : "FAIL") name \"\(name)\" \(ok ? "taken" : "refused")"); if got != ok { bad += 1 } }
@@ -1493,16 +1494,16 @@ if args.contains("--test-wake") {
     check("Hey Fryday, open Notes", "open Notes")
     check("Hey Fri day, hello", "hello")
     check("Hey Monday", nil)
-    check("Hey Jarvis", nil)
+    check("Hey Engine", nil)
     check("Friday is great", nil)
     check("I told him hey Friday", nil)
     named(true, "Nova")
     check("Hey Nova, play music", "play music")
     check("Hey Nora", nil) // a short name must be heard exactly
-    named(true, "Jarvis") // the default's own name: back to the default
-    check("Hey Jarvis, open Mail", "open Mail")
+    named(true, "Engine") // the default's own name: back to the default
+    check("Hey Engine, open Mail", "open Mail")
     named(true, "")
-    check("Hey Jarvis, open Mail", "open Mail")
+    check("Hey Engine, open Mail", "open Mail")
     check("Hey Friday", nil)
     exit(bad == 0 ? 0 : 1)
 }
@@ -1757,7 +1758,7 @@ Thread.detachNewThread {
         // The name after "Hey" (empty: Jarvis). Only whether it's custom is logged, never the word.
         case "wake_name":
             let word = msg["word"] as? String ?? ""
-            DispatchQueue.main.async { log(WakeWord.setName(word) ? "wake name: \(WakeWord.custom == nil ? "Jarvis" : "custom")" : "wake name refused") }
+            DispatchQueue.main.async { log(WakeWord.setName(word) ? "wake name: \(WakeWord.custom == nil ? "Engine" : "custom")" : "wake name refused") }
         // Jarvis is answering or speaking: don't listen for the phrase (it mustn't wake itself).
         case "wake_hold": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { voice.wakeHold = on }
         case "mute": if let on = msg["on"] as? Bool { DispatchQueue.main.async { OutputMute.enabled = on; if !on { OutputMute.end() } } }

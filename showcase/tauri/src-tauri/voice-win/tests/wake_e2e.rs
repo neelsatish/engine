@@ -1,5 +1,5 @@
 // The wake word end to end (#97): spoken lines go through the real helper and Parakeet model, each recording standing
-// in for the microphone. "Hey Jarvis, what time is it?" has to start a take by itself and send only the request;
+// in for the microphone. "Hey Engine, what time is it?" has to start a take by itself and send only the request;
 // other talk must not wake it. Needs the speech model and a voice to say the lines, so it's run by hand:
 //   JARVIS_VOICE_MODEL=<model dir> cargo test --features e2e --test wake_e2e -- --ignored --nocapture
 // (add --release on Windows and Linux; on macOS only the debug build links). The lines are spoken with macOS `say`;
@@ -73,9 +73,9 @@ fn hear(env: &str, line: &str, wait: Duration) -> Option<(bool, Vec<String>)> {
 
 #[test]
 #[ignore = "needs the speech model (JARVIS_VOICE_MODEL) and a spoken recording"]
-fn hey_jarvis_starts_a_take_and_only_the_request_is_sent() {
-    let Some((woke, finals)) = hear("JARVIS_WAKE_WAV", "Hey Jarvis, what time is it?", Duration::from_secs(90)) else { return };
-    assert!(woke, "hearing \"Hey Jarvis\" started a take");
+fn hey_engine_starts_a_take_and_only_the_request_is_sent() {
+    let Some((woke, finals)) = hear("JARVIS_WAKE_WAV", "Hey Engine, what time is it?", Duration::from_secs(90)) else { return };
+    assert!(woke, "hearing \"Hey Engine\" started a take");
     let text = finals.first().expect("what was said was sent").to_lowercase();
     assert!(text.contains("what time is it"), "the request was heard: {text:?}");
     assert!(!text.contains("hey"), "the wake phrase isn't part of the request: {text:?}");

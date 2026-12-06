@@ -3,61 +3,40 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_VOICE } from '../fish.mjs';
 
-// Every look the app offers has a drawing and its voice; the setup guide offers the same looks.
 const src = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
-const side = src('../sidekick.mjs'), guide = src('../../../onboarding/onboarding.js');
-const looks = [...side.slice(side.indexOf('const LOOKS = ['), side.indexOf('];', side.indexOf('const LOOKS = ['))).matchAll(/\['(\w+)', '([^']+)', (DEFAULT_VOICE|'(\w+)')\]/g)];
-assert.deepEqual(looks.map((m) => m[1]), ['jarvis', 'glayos', 'ultren', 'sarah', 'adrian', 'rita'], 'JARVIS first (the default); the old blob and Anime Girl are gone');
-const voices = Object.fromEntries(looks.map((m) => [m[1], m[4] ?? null]));
+const side = src('../sidekick.mjs');
+const guide = src('../../../onboarding/index.html');
+const panel = src('../../../panel/index.html');
+const desktop = src('../../../desktop.html');
 assert.equal(DEFAULT_VOICE, '2680da81de8348a68e1f4dbaa79272f1');
-assert.equal(voices.jarvis, 'e13fa398a7f445a685316a3de6089ce7');
-// Regression: the old blob spoke with JARVIS's voice (the default was JARVIS's ID).
-assert.equal(new Set([DEFAULT_VOICE, ...Object.values(voices).filter(Boolean)]).size, 7, 'every look has its own voice');
-assert.ok(!/config\.fishVoice/.test(side), 'a saved fishVoice (the old JARVIS default) is never used');
-assert.equal(voices.sarah, '933563129e564b19a115bedd57b7406a');
-assert.equal(voices.adrian, 'bf322df2096a46f18c579d0baa36f41d');
-assert.equal(voices.rita, '84aadb575ed74e9aa44ba7ab8619d1a1');
-assert.equal(voices.ultren, '06cfdb3653a4496983d6ad77f98cc184');
-assert.equal(voices.glayos, 'ee885900b0874d12b1c3439d1e56cc95');
-for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}']`), `the setup guide offers ${label}`);
-// Each look greets you in its voice when picked, with the words Settings and the setup guide show.
-{
-  const obj = (text, name) => new Function(`return ${text.match(new RegExp(`const ${name} = (\\{[^}]*\\})`))[1]}`)();
-  const said = obj(side, 'LOOK_GREETINGS');
-  assert.deepEqual(Object.keys(said), looks.map((m) => m[1]), 'a greeting for every look');
-  assert.deepEqual(obj(src('../../../panel/panel.js'), 'QUIPS'), said, 'Settings shows the spoken greeting');
-  assert.deepEqual(obj(guide, 'LOOK_QUIPS'), said, 'the setup guide shows the spoken greeting');
-  const set = side.slice(side.indexOf('function setLook('), side.indexOf('\n}\n', side.indexOf('function setLook(')));
-  assert.match(set, /if \(changed && VOICE_ON\(\) && !busy\)/, 'only for a new look, with voice on, and not over a reply');
-  assert.match(set, /v\.say\(LOOK_GREETINGS\[l\]\)/);
-  // Each talks its own way, in the full prompt and in Lite mode, and the prompt names every look.
-  assert.deepEqual(Object.keys(obj(side, 'LOOK_STYLE')), looks.map((m) => m[1]), 'a talking style for every look');
-  assert.match(side, /Personality: \$\{LOOK_STYLE\[config\.look\] \?\? LOOK_STYLE\.jarvis\}/);
-  assert.match(side, /style: LOOK_STYLE\[config\.look\]/);
-  assert.match(side, /your name and your voice: \$\{LOOKS\.slice\(0, -1\)/);
-}
+assert.match(side, /const lookVoice = .*e13fa398a7f445a685316a3de6089ce7/);
+assert.match(side, /const sizeNow = .*POINTER_OK \? 'cursor' : 'small'/);
+assert.match(side, /config\.look = DEFAULT_LOOK;/);
+assert.doesNotMatch(guide, /id="looks"|id="sizes"/);
+assert.match(panel, /nav-appearance/);
+assert.doesNotMatch(guide + panel + desktop, /people\.js/);
 
-// The characters draw at every size without throwing, inside their area, and the sprites are well formed.
-const warns = [];
 globalThis.window = { Jarvis: {} };
-const warn = console.warn; console.warn = (m) => warns.push(m);
-new Function(src('../../../jarvis/people.js'))();
-console.warn = warn;
-assert.deepEqual(warns, [], 'every sprite row is half or whole width');
-const P = window.Jarvis.people;
-const th = () => 0.5;
-// ken: Ken Kai, on the About page (drawn the same way, though not a look you can pick).
-for (const who of ['sarah', 'adrian', 'rita', 'ultren', 'glayos', 'ken']) for (const size of ['default', 'small', 'cursor']) for (const state of [{}, { mode: 'talk', voice: 0.9 }, { happy: 1 }, { open: 0 }, { dizzy: 1 }, { sleepy: 1 }, { act: 'hype', actA: 0.2 }, { act: 'upset', actA: 0.1 }]) {
-  const cells = [];
-  const k = { put: (x, y, l) => { assert.ok(Number.isInteger(x) && Number.isInteger(y) && l >= 0 && l <= 4, `${who} ${size} cell`); cells.push([x, y]); }, L: 4, th };
-  const st = { t: 1, mode: null, voice: null, act: null, actA: 0, open: 1, look: [0.5, -0.3], vx: 0, sq: 0, wide: 0, dizzy: 0, happy: 0, sleepy: 0, mouth: null, brow: null, ...state };
-  if (size === 'cursor') P[who].cursor(k, 50, 50, 46, 43, st); else P[who].body(k, 50, 50, size === 'small' ? 6.4 : 12.75, st);
-  assert.ok(cells.length > 40, `${who} ${size} draws`);
-  const span = Math.max(...cells.map(([x]) => x)) - Math.min(...cells.map(([x]) => x));
-  assert.ok(span < (size === 'default' ? 40 : 24), `${who} ${size} stays its size (${span})`);
+new Function(src('../../../jarvis/jarvis.js'))();
+const { jarvis, engineIcons } = window.Jarvis;
+assert.deepEqual(engineIcons, ['jarvis', 'brackets', 'diamond', 'signal']);
+const cells = (icon, mode = null) => {
+  const pixels = new Map();
+  jarvis.cursor({ L: 4, put: (x, y, level) => {
+    assert.ok(Number.isFinite(x) && Number.isFinite(y) && level >= 0 && level <= 4);
+    const key = [Math.round(x), Math.round(y)].join(',');
+    pixels.set(key, Math.max(level, pixels.get(key) ?? 0));
+  } }, 50, 50, 46, 43, { icon, mode, t: 1, open: 1, sleepy: 0 });
+  return pixels;
+};
+const signatures = engineIcons.map((id) => JSON.stringify([...cells(id)]));
+assert.equal(new Set(signatures).size, engineIcons.length, 'every icon has distinct artwork');
+assert.deepEqual(cells('jarvis'), cells('unknown'), 'legacy appearances use the original cursor');
+for (const id of engineIcons) {
+  assert.equal(cells(id).get('46,43'), 4, 'the exact pointing hotspot stays visible');
+  assert.notDeepEqual(cells(id, 'listen'), cells(id), 'listening has visible feedback');
 }
-assert.ok(!looks.some((m) => m[1] === 'ken'), 'Ken is not a pickable look');
-console.log('looks tests: passed');
+console.log('Engine cursor icon tests: passed');
 
 // Regression: a selected stage canvas showed as a grey box around Jarvis (WebKit tints selected canvases).
 assert.match(src('../../../desktop.html'), /canvas \{[^}]*-webkit-user-select: none; user-select: none;[^}]*\}/);
@@ -82,22 +61,3 @@ assert.match(src('../../../desktop.html'), /canvas \{[^}]*-webkit-user-select: n
   assert.match(kit, /h\.y = m\.y \+ oy \+ h\.o\.y/, 'and ride its hop once');
   assert.match(kit, /lerp\(sx, bx \+ h\.o\.x, arms\)/, 'hands are drawn from where the body is drawn');
 }
-
-// Regression: the cheer (hype) stuttered on the characters: the kit's hop plus one of their own at another rate.
-for (const who of ['sarah', 'adrian', 'rita', 'ultren', 'glayos']) {
-  const tops = new Set();
-  for (const actA of [0, 0.1, 0.2, 0.3, 0.45]) {
-    let top = Infinity;
-    const st = { t: 1, mode: null, voice: null, act: 'hype', actA, open: 1, look: [0, 0], vx: 0, sq: 0, wide: 0, dizzy: 0, happy: 1, sleepy: 0, mouth: null, brow: null };
-    P[who].body({ put: (x, y) => { top = Math.min(top, y); }, L: 4, th }, 50, 50, 12.75, st);
-    tops.add(top);
-  }
-  assert.equal(tops.size, 1, `${who} doesn't hop on its own while cheering (the kit moves it)`);
-}
-
-// JARVIS is the default look, and a saved look that's gone (the old blob, 'classic', or 'anime') becomes JARVIS.
-assert.match(side, /const DEFAULT_LOOK = 'jarvis';/);
-assert.match(side, /look: DEFAULT_LOOK, introDone/, 'a fresh install starts as JARVIS');
-assert.match(side, /if \(!LOOKS\.some\(\(\[id\]\) => id === config\.look\)\) config\.look = DEFAULT_LOOK;/, 'a gone look falls back to JARVIS');
-assert.ok(!/'anime'|Anime Girl/.test(side + guide + src('../../../panel/panel.js') + src('../../../jarvis/host.js') + src('../../../jarvis/people.js')), 'Anime Girl is gone');
-assert.equal(window.Jarvis.people.anime, undefined);

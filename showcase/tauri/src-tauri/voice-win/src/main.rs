@@ -8,14 +8,14 @@
 // what was said, as on macOS (Windows only). On Wayland no app can watch the keyboard, so there {"cmd":"toggle"}
 // (sent for `jarvis --talk`, which people bind to a key) starts a take, and sends it when it comes again or on a
 // pause. With the wake word on, the mic stays open between takes and each thing said is read once, on this PC, for
-// "Hey Jarvis" (wake.rs); hearing it starts a hands-free take. Exits when stdin closes.
+// "Hey Engine" (wake.rs); hearing it starts a hands-free take. Exits when stdin closes.
 //
 // jarvis-voice --model <dir> [--chord control,option]   normal use (Jarvis starts it)
 // jarvis-voice --perms                                   prints {"type":"perms","mic":…}
 // jarvis-voice --devices                                 prints {"type":"devices",…}: every mic, the default, formats
 // jarvis-voice --model <dir> --transcribe <wav>          dev: transcribe a file and exit
 // jarvis-voice --model <dir> --test-audio <wav>          dev: a file stands in for the mic ({"cmd":"listen"} starts)
-// jarvis-voice --model <dir> --test-audio <wav> --wake   dev: the same with the wake word on, so "Hey Jarvis" starts
+// jarvis-voice --model <dir> --test-audio <wav> --wake   dev: the same with the wake word on, so "Hey Engine" starts
 //                                                         a take (tests/wake_e2e.rs runs it on a spoken recording)
 
 mod audio;
@@ -836,7 +836,7 @@ impl Voice {
                 Some("wake") => self.set_wake(msg.get("on").and_then(Value::as_bool) == Some(true)),
                 Some("wake_name") => {
                     let ok = self.wake.set_name(msg.get("word").and_then(Value::as_str));
-                    log(if !ok { "wake name refused" } else if self.wake.custom().is_some() { "wake name: custom" } else { "wake name: Jarvis" });
+                    log(if !ok { "wake name refused" } else if self.wake.custom().is_some() { "wake name: custom" } else { "wake name: Engine" });
                 }
                 // Jarvis is answering or speaking: don't listen for the phrase (it mustn't wake itself).
                 Some("wake_hold") => self.set_wake_hold(msg.get("on").and_then(Value::as_bool) == Some(true)),
@@ -1123,13 +1123,13 @@ mod tests {
         assert_eq!(v.phase, Phase::Wake);
         assert!(v.source.is_some(), "the mic is open for the phrase");
         let job = heard_something(&mut v, &jobs);
-        v.handle(Ev::Text { take: job.take, text: "Hey Jarvis, what time".into(), last: false, wake: true });
+        v.handle(Ev::Text { take: job.take, text: "Hey Engine, what time".into(), last: false, wake: true });
         assert_eq!(v.phase, Phase::HandsFree);
         assert!(v.woke);
         assert_eq!(v.best, "what time");
         assert!(v.source.is_some(), "the same mic carries on into the take");
         // Live reads cover the phrase too; it comes off, also when a later reading of it no longer matches.
-        v.on_text(v.take, "Hey Jarvis, what time is it".into(), false);
+        v.on_text(v.take, "Hey Engine, what time is it".into(), false);
         assert_eq!(v.best, "what time is it");
         v.toggle();
         v.tail_until = Some(0.0);
@@ -1154,7 +1154,7 @@ mod tests {
         wake_cmd(&mut v, "wake", true);
         v.tick();
         let job = heard_something(&mut v, &jobs);
-        v.handle(Ev::Text { take: job.take, text: "so I told him hey Jarvis".into(), last: false, wake: true });
+        v.handle(Ev::Text { take: job.take, text: "so I told him hey Engine".into(), last: false, wake: true });
         assert_eq!(v.phase, Phase::Wake, "not at the start: no take");
         assert!(!v.wake_reading);
         // Once it's quiet, the next thing said gets its own read; meanwhile only the last moment of sound is kept.
@@ -1176,7 +1176,7 @@ mod tests {
         wake_cmd(&mut v, "wake_hold", true);
         assert_eq!(v.phase, Phase::Idle);
         assert!(v.source.is_none(), "the mic is off while Jarvis answers");
-        v.handle(Ev::Text { take: job.take, text: "Hey Jarvis".into(), last: false, wake: true });
+        v.handle(Ev::Text { take: job.take, text: "Hey Engine".into(), last: false, wake: true });
         v.tick();
         assert_eq!(v.phase, Phase::Idle, "the read that was under way doesn't wake it");
         wake_cmd(&mut v, "wake_hold", false);

@@ -45,14 +45,10 @@
       const ACTS = ['wave', 'hype', 'remind', 'upset', 'motivate'];
       const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('act') : null;
       // Size: 'default', 'small' (half the body) or 'cursor' (a pixel arrow pointer). Text keeps its size either way.
-      let form = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('form')) || 'default', lastEnv = null;
+      let form = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('form')) || o.form || 'default', lastEnv = null;
       let userForm = form;
-      // Look: 'jarvis' (jarvis/jarvis.js: a globe of points with a lit heart, and a HUD reticle at cursor size, the
-      // default) or a character from jarvis/people.js ('sarah', 'adrian', 'rita', 'ultren', 'glayos'). Moves, sizes and
-      // everything else are shared. Any other look (a gone one) is JARVIS; 'classic', the goo blob and its arrow, is
-      // only drawn when a page has no jarvis.js.
-      const drawn = (l) => (l === 'jarvis' ? Jarvis.jarvis : Jarvis.people?.[l]);
-      const pickLook = (l) => (drawn(l) ? l : drawn('jarvis') ? 'jarvis' : 'classic');
+      // Use the original Engine icon for any legacy appearance saved by earlier versions.
+      const pickLook = (l) => Jarvis.jarvis ? (Jarvis.engineIcons?.includes(l) ? l : 'jarvis') : 'classic';
       let look = pickLook(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('look') : null);
       const jst = { spin: 0, dt: 0.016 };
       // Each hand springs to its pose in the body's own space (o: its offset from the body), so it moves with the body
@@ -223,7 +219,7 @@
         rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === '#') for (let a = 0; a < sc; a++) for (let b = 0; b < sc; b++) put(x0 + 2 + i * sc + b, y0 + 2 + j * sc + a, ink); });
       };
       const drawHands = (bx, by) => {
-        if (arms < 0.12 || form === 'cursor' || look === 'jarvis') return;
+        if (arms < 0.12 || form === 'cursor' || look !== 'classic') return;
         // Floating mitts, no arms: they pop out of the body edge and stay readable over it.
         const hr = Math.max(2, Math.round(((R * 0.25) / P) * Math.min(1, arms * 1.25)));
         for (const h of hands) {
@@ -481,24 +477,17 @@
       // A drawn look: JARVIS's globe (or reticle at cursor size), or a character, with what it's doing passed in
       // for its motion and face.
       const drawLook = (bx, by, env) => {
-        const J = drawn(look);
+        const J = look === 'classic' ? null : Jarvis.jarvis;
         if (!J) return;
         const A = act?.name;
         Object.assign(jst, {
-          t, mode: pose?.mode ?? null, heard: pose?.heard, voice: window.Jarvis.voiceOut?.playing() ? window.Jarvis.voiceOut.level() : null, act: A ?? null, actA: act?.a ?? 0,
+          t, icon: look, mode: pose?.mode ?? null, heard: pose?.heard, voice: window.Jarvis.voiceOut?.playing() ? window.Jarvis.voiceOut.level() : null, act: A ?? null, actA: act?.a ?? 0,
           open: face.open, look: [face.lookX, face.lookY], speed: m.speed, vx: m.vx, sq: sq.x,
           wide: face.wide, dizzy: face.dizzy, happy: face.happy, sleepy: Math.max(env.sleepy ?? 0, face.sleepy ?? 0),
           mouth: pose?.mouth ?? (act && { wave: null, hype: 'shout', remind: 'o', upset: 'frown', motivate: 'grin' }[A]),
           brow: pose ? pose.brow : A === 'upset' ? 'angry' : A === 'motivate' ? 'determined' : A === 'remind' ? 'raised' : null,
           rest: pose?.rest ?? null, feel: pose?.feel ?? null, // the voice's feeling: the mouth between words, and JARVIS's heart
         });
-        // The globe's points overlap (the brightest wins); a character is drawn in layers (the last one wins).
-        if (look !== 'jarvis') {
-          const k = { put, L, th };
-          if (form === 'cursor') J.cursor(k, Math.round(bx / P), Math.round(by / P), Math.round(bx / P) - AX, Math.round(by / P) - AY, jst);
-          else J.body(k, bx / P, by / P, R / P, jst);
-          return;
-        }
         const k = { put: jput, L, th };
         if (form === 'cursor') J.cursor(k, Math.round(bx / P), Math.round(by / P), Math.round(bx / P) - AX, Math.round(by / P) - AY, jst);
         else {
@@ -842,7 +831,7 @@
             const sf = env.safe ?? {}, top = Math.ceil(((sf.top ?? 0) + R * 0.9) / P);
             const gx = clamp(Math.round((bx + side * R * 0.95) / P), Math.ceil(((sf.left ?? 0) + R * 0.4) / P), Math.floor((env.w - (sf.right ?? 0) - R * 0.4) / P));
             const gy = Math.max(top, Math.round((by - R * 1.3) / P) - Math.round(Math.abs(Math.sin(act.a * 6))));
-            if (look === 'jarvis') Jarvis.jarvis?.readout({ put, L }, gx, gy, icon, act.a, act.dur, !(P < 6 && form === 'default'));
+            if (look !== 'classic') Jarvis.jarvis?.readout({ put, L }, gx, gy, icon, act.a, act.dur, !(P < 6 && form === 'default'));
             else bubble(gx, gy, icon);
           }
           plug?.gridOver?.(env);
@@ -955,10 +944,4 @@
       return self;
     },
   });
-
-  Jarvis.register(Jarvis.ditherKit({
-    id: 'dither', label: 'Dither blob', bg: '#0f380f',
-    pal: [[15, 56, 15], [48, 98, 48], [139, 172, 15], [155, 188, 15]],
-    grid: 'rgba(15,56,15,0.18)',
-  }));
 })();

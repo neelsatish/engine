@@ -8,6 +8,7 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  document.getElementById('setup-wordmark').textContent = Jarvis.engineWordmark;
   const invoke = window.__TAURI__?.core?.invoke ?? preview();
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
   const sfx = (name, arg) => Jarvis.sfx?.play(name, arg);
@@ -23,7 +24,7 @@
   };
   const sidekick = Jarvis.ditherKit({
     id: 'guide', label: 'Guide', matrix: true, pixel: 1.3, glow: 0.55, speed: 80,
-    pal: [[4, 16, 18], [14, 92, 96], [40, 196, 184], [120, 255, 226], [230, 255, 250]],
+    pal: [[14, 12, 21], [58, 53, 102], [111, 127, 196], [142, 144, 245], [214, 210, 255]],
     // busy: no random acts; pose: whatever the current step wants, except while acting something out.
     // calm while a quip is up: the act keeps its gesture but drops its icon, which would sit on the bubble.
     plugin: (kit) => { K = kit; return { busy: () => true, calm: () => !!quipText && clock < quipUntil, pose: () => (clock < actUntil ? null : poseFn?.(clock) ?? null) }; },
@@ -110,6 +111,7 @@
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     Object.assign(env, { w: W, h: H, dpr });
     env.safe.right = W - 290;
+    sidekick.setForm('cursor');
     sidekick.resize(env);
   }
   addEventListener('resize', resize);
@@ -597,7 +599,7 @@
       const saved = replies.hasKey();
       if (!saved || mode !== 'voice') replies.changing = false;
       showRow($('tts-row'), mode === 'voice');
-      look.radios('tts', Object.entries(TTS).map(([id, x]) => [id, x.name]), replies.tts(), replies.provider);
+      renderRadios('tts', Object.entries(TTS).map(([id, x]) => [id, x.name]), replies.tts(), replies.provider);
       // VoiceStudio: ready (and its engine), or exactly why not.
       const vs = t.local && state?.tts === replies.tts() ? state?.studio : null;
       showRow($('studio-row'), mode === 'voice' && !!t.local);
@@ -621,10 +623,11 @@
       $('fish-change').setAttribute('aria-expanded', String(replies.changing));
       $('fish-save').disabled = replies.saving;
       $('fish-save').textContent = replies.saving ? 'Checking…' : 'Save';
-      // Talking hands-free (needs voice): open the mic for an answer, and wake on "Hey Jarvis" where there's a wake word.
+      // Talking hands-free (needs voice): open the mic for an answer, and wake on "Hey Engine" where there's a wake word.
       $('talk-rows').hidden = !state?.voice;
       $('wake-row').hidden = !(state?.wakeOk ?? isMac());
       $('autolisten-switch').setAttribute('aria-checked', String(!!state?.autoListen));
+      $('wake-hint').textContent = 'Say “Hey ' + (state?.wakeName || 'Engine') + '” to talk. Mic stays on.';
       $('wake-switch').setAttribute('aria-checked', String(!!state?.wakeWord));
       nav();
     },
@@ -879,7 +882,7 @@
     },
   };
 
-  for (const id of ['chords', 'write-chords', 'looks', 'sizes', 'ai-version']) $(id).addEventListener('keydown', (e) => {
+  for (const id of ['chords', 'write-chords', 'ai-version']) $(id).addEventListener('keydown', (e) => {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
     e.preventDefault();
     const btns = [...$(id).children], i = btns.findIndex((b) => b.getAttribute('aria-checked') === 'true');
@@ -1303,29 +1306,19 @@
   });
 
   // ---------------------------------------------------------------- flow
-  // ---------------------------------------------------------------- step 0: look and size
-  // Picked here, previewed on the guide right away, saved by the app (Settings has the same choices).
-  const LOOKS = [['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']], SIZES = [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']];
-  const LOOK_QUIPS = { jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', sarah: 'Hey, nice to meet you!', adrian: 'Alright, let\'s do this.', rita: 'Shall we get to work?' }, SIZE_QUIPS = { default: 'Full size!', small: 'Fun size!', cursor: 'Tiny pointer me!' };
-  const look = {
-    radios(id, list, value, pickIt) {
-      $(id).replaceChildren(...list.map(([v, label]) => {
-        const on = v === value;
-        const b = el('button', { className: 'px chord', type: 'button', role: 'radio', tabIndex: on ? 0 : -1 }, el('span', { className: 'px cap', textContent: label }));
-        b.setAttribute('aria-checked', String(on));
-        b.onclick = () => { if (!on) pickIt(v); };
-        return b;
-      }));
-    },
-    render() {
-      $('h-0').textContent = `Hi, I'm ${(LOOKS.find(([v]) => v === (state?.look ?? 'jarvis')) ?? LOOKS[0])[1]}.`;
-      look.radios('looks', LOOKS, state?.look ?? 'jarvis', (v) => { state.look = v; sidekick.setLook?.(v); send({ type: 'ob_look', look: v }); quip(LOOK_QUIPS[v]); look.render(); });
-      look.radios('sizes', SIZES, state?.size ?? 'default', (v) => { state.size = v; sidekick.setForm?.(v); send({ type: 'ob_size', size: v }); quip(SIZE_QUIPS[v]); look.render(); });
-    },
-  };
+  function renderRadios(id, choices, value, select) {
+    $(id).replaceChildren(...choices.map(([choice, label]) => {
+      const selected = choice === value;
+      const button = el('button', { className: 'px chord', type: 'button', role: 'radio', tabIndex: selected ? 0 : -1 },
+        el('span', { className: 'px cap', textContent: label }));
+      button.setAttribute('aria-checked', String(selected));
+      button.onclick = () => { if (!selected) select(choice); };
+      return button;
+    }));
+  }
 
   const ALL = [
-    { name: 'welcome', enter: 'drop', next: "Let's go", onEnter: () => { look.render(); setTimeout(() => { if (at('welcome')) { act('wave'); quip('Hi there!'); } }, 650); } },
+    { name: 'welcome', enter: 'drop', next: "Let's go", onEnter: () => { setTimeout(() => { if (at('welcome')) { act('wave'); quip('Hi there!'); } }, 650); } },
     // Windows: the voice download is optional, so it can be skipped.
     { name: 'perms', enter: 'materialize', next: 'Continue', onEnter: perms.enter, onLeave: perms.leave, ready: () => perms.done(), get skip() { return !isMac(); } },
     // Why the model matters (Jarvis isn't a chatbot): read before picking one.
@@ -1416,8 +1409,6 @@
         state = msg;
         $('lite-switch').setAttribute('aria-checked', String(!!msg.lite));
         if (Jarvis.sfx) Jarvis.sfx.enabled = msg.sound !== false;
-        if (first) { sidekick.setLook?.(msg.look); sidekick.setForm?.(msg.size); }
-        if (at('welcome')) look.render();
         if (first) go(MODE === 'chat' ? 0 : clamp(msg.step | 0, 0, STEPS.length - 1));
         else { if (at('perms')) perms.render(); if (at('ai')) ai.render(); if (at('voice')) replies.render(); if (at('keys')) keys.render(); }
         break;
@@ -1471,7 +1462,7 @@
     const sys = win ? { type: 'perms', mic: q.get('blocked') === '1' ? 'denied' : 'granted', input: true } : { type: 'perms', mic: pre, speech: old ? pre : 'granted', speechNeeded: old, screen: pre, accessibility: pre };
     const st = {
       // &filesAsked=1: Allow was tapped for the folders in an earlier run. &replies=voice&fish=1: voice already on.
-      kind: 'state', platform: q.get('platform') || 'darwin', step: +(q.get('step') || 0), sound: true, look: q.get('look') || 'jarvis', size: q.get('size') || 'default', voice: true, actions: false, login: true, filesAsked: q.get('filesAsked') === '1',
+      kind: 'state', platform: q.get('platform') || 'darwin', step: +(q.get('step') || 0), sound: true, voice: true, actions: false, login: true, filesAsked: q.get('filesAsked') === '1',
       // &tts=gemini&gemini=1: Gemini as the voice, its key saved.
       replies: q.get('replies') === 'voice' ? 'voice' : 'text', fishKey: q.get('fish') === '1',
       bind: q.get('session') === 'wayland' ? Object.fromEntries(['summon', 'talk', 'ask', 'list', 'panel'].map((k) => [k, `'/home/sam/Apps/Jarvis 0.1.33.AppImage' --${k}`])) : null,

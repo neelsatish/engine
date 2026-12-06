@@ -1,18 +1,10 @@
-/* Setup guide. Same LED-panel world as the Sidekick and the installer: Doto (dot matrix) for headings
-   and the Sidekick's voice, Martian Mono for everything else, and every tile, button, key and field
-   drawn as a pixel frame with stepped corners. Fonts are SIL OFL 1.1; licences sit in fonts/. */
-@font-face {
-  font-family: "Doto";
-  src: url("fonts/doto.woff2") format("woff2");
-  font-weight: 100 900;
-  font-display: block;
-}
+/* Engine’s terminal font, Velvet Fold colors, and controls shared by setup and the tray panel. */
 @font-face {
   font-family: "Jarvis Arabic";
   src: url("fonts/readex-pro-arabic.woff2") format("woff2");
   font-weight: 160 700;
   font-display: swap;
-  /* Arabic letters only: the Latin side of every stack stays Martian Mono, spaces and all. */
+  /* Arabic letters only: the Latin side of every stack stays JetBrains Mono, spaces and all. */
   unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F;
 }
 @font-face {
@@ -25,41 +17,45 @@
   unicode-range: U+0020-0021, U+0028-0029, U+002C-002E, U+003A-003B, U+003F, U+00A0, U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F;
 }
 @font-face {
-  font-family: "Martian Mono";
-  src: url("fonts/martian-mono.woff2") format("woff2");
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono.woff2") format("woff2");
   font-weight: 100 800;
-  font-stretch: 75% 112.5%;
   font-display: block;
 }
 
 :root {
-  --bg: #051214;
-  --panel: #071a1c;
-  --ink: #e8fffa;
-  --ink-2: #b4d8d1;
-  --ink-3: #8ab8b0;
-  --accent: #78ffe2;
-  --accent-hi: #a8ffed;
-  --accent-lo: #5ce6c9;
-  --accent-ink: #032722;
-  --line: #1d4a48;
-  --line-hi: #2f7c74;
-  --line-hot: #4fbfa9;
-  --danger: #ffb4a8;
+  --bg: #0e0c15;
+  --panel: #13101c;
+  --raised: #1d192a;
+  --pane: #0a0811;
+  --pane-label: #b9bbff;
+  --success: #5fd4a0;
+  --velvet: linear-gradient(135deg, #b9bbff, #8f92ee 55%, #6f7fc4);
+  --ink: #eceaf6;
+  --ink-2: #c7c3dc;
+  --ink-3: #9f9ab8;
+  --accent: #8e90f5;
+  --accent-hi: #b9bbff;
+  --accent-lo: #6f7fc4;
+  --accent-ink: #0e0c15;
+  --line: #2a2540;
+  --line-hi: #3a3566;
+  --line-hot: #6f7fc4;
+  --danger: #f0718a;
   --ease: cubic-bezier(.2, .8, .2, 1);
-  --display: "Doto", ui-monospace, monospace;
-  --mono: "Martian Mono", "Jarvis Arabic", ui-monospace, "SF Mono", Menlo, monospace;
+  --display: "JetBrains Mono", ui-monospace, monospace;
+  --mono: "JetBrains Mono", "Jarvis Arabic", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
   background:
-    radial-gradient(520px 420px at 150px 330px, rgba(40, 170, 150, 0.16), transparent 70%),
-    radial-gradient(circle at 50% 50%, rgba(80, 210, 190, 0.09) 0.9px, transparent 1.3px) 0 0 / 8px 8px,
+    radial-gradient(520px 420px at 150px 330px, rgba(111, 127, 196, 0.16), transparent 70%),
+    repeating-linear-gradient(0deg, transparent 0 3px, rgb(142 144 245 / .035) 3px 4px),
     var(--bg);
   color: var(--ink);
-  font: 400 12px/1.55 var(--mono);
+  font: 400 13px/1.45 var(--mono);
   font-stretch: 87.5%;
   overflow: hidden;
   user-select: none;
@@ -67,21 +63,14 @@ body {
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* ---------- pixel frame ----------
-   The element paints its frame colour and is clipped to stepped corners; ::before paints the fill
+/* ---------- terminal frame ----------
+   The element paints its frame colour; ::before paints the fill
    inside it. Set --bc (frame), --fill (inside) and --bw (frame width) per component. */
 .px {
-  --s: 2px;
   --bc: var(--line);
   --fill: var(--panel);
-  --bw: 2px;
-  --notch: polygon(
-    calc(var(--s) * 2) 0, calc(100% - var(--s) * 2) 0, calc(100% - var(--s) * 2) var(--s), calc(100% - var(--s)) var(--s),
-    calc(100% - var(--s)) calc(var(--s) * 2), 100% calc(var(--s) * 2), 100% calc(100% - var(--s) * 2),
-    calc(100% - var(--s)) calc(100% - var(--s) * 2), calc(100% - var(--s)) calc(100% - var(--s)),
-    calc(100% - var(--s) * 2) calc(100% - var(--s)), calc(100% - var(--s) * 2) 100%, calc(var(--s) * 2) 100%,
-    calc(var(--s) * 2) calc(100% - var(--s)), var(--s) calc(100% - var(--s)), var(--s) calc(100% - var(--s) * 2),
-    0 calc(100% - var(--s) * 2), 0 calc(var(--s) * 2), var(--s) calc(var(--s) * 2), var(--s) var(--s), calc(var(--s) * 2) var(--s));
+  --bw: 1px;
+  --notch: inset(0 round 2px);
   position: relative; isolation: isolate;
   background: var(--bc);
   clip-path: var(--notch);
@@ -98,10 +87,10 @@ body {
 .px:focus-visible::before, .px:has(:focus-visible)::before { box-shadow: inset 0 0 0 2px var(--bg); }
 
 /* An LED status light: a lit square with a soft glow. */
-.led { display: inline-block; flex: none; width: 8px; height: 8px; background: #1e3f3d; }
-.led.on { background: var(--accent); box-shadow: 0 0 6px rgba(120, 255, 226, 0.9), 0 0 14px rgba(120, 255, 226, 0.35); }
+.led { display: inline-block; flex: none; width: 8px; height: 8px; background: #3a3566; }
+.led.on { background: var(--accent); box-shadow: 0 0 6px rgba(142, 144, 245, 0.9), 0 0 14px rgba(142, 144, 245, 0.35); }
 .led.busy { background: var(--accent); animation: led-blink 0.9s steps(2) infinite; }
-@keyframes led-blink { 50% { background: #1e3f3d; box-shadow: none; } }
+@keyframes led-blink { 50% { background: #3a3566; box-shadow: none; } }
 
 /* Invisible strip along the top (where a title bar would be) that moves the window. */
 .drag { position: fixed; inset: 0 0 auto 0; height: 34px; z-index: 20; cursor: default; }
@@ -111,16 +100,16 @@ body {
 /* The pad the Sidekick stands on, like the installer's. */
 .pad {
   position: absolute; left: 70px; top: 368px; width: 160px; height: 34px;
-  border: 2px dashed rgba(120, 255, 226, 0.26); border-radius: 50%;
+  height: 1px; background: var(--line-hi); border: 0;
 }
 .panel { display: flex; flex-direction: column; padding: 46px 30px 22px 10px; min-width: 0; }
 
 /* ---------- progress: the LED bar is the only step indicator ---------- */
 .top { display: flex; align-items: center; margin-bottom: 22px; }
 .progress { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.progress li { width: 22px; height: 6px; background: #14302f; transition: background-color .3s var(--ease), box-shadow .3s var(--ease); }
-.progress li.done { background: #2fae9b; }
-.progress li[aria-current="step"] { background: var(--accent); box-shadow: 0 0 8px rgba(120, 255, 226, 0.75); }
+.progress li { width: 22px; height: 6px; background: #2a2540; transition: background-color .3s var(--ease), box-shadow .3s var(--ease); }
+.progress li.done { background: #6f7fc4; }
+.progress li[aria-current="step"] { background: var(--accent); box-shadow: 0 0 8px rgba(142, 144, 245, 0.75); }
 
 /* ---------- steps ---------- */
 /* The right padding keeps the scrollbar, when there is one, clear of the text. */
@@ -147,19 +136,19 @@ body {
 @keyframes reveal-out { to { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { .appear, .vanish { animation: none; } }
 h1 {
-  margin: 0 0 10px; font: 900 32px/1.05 var(--display); letter-spacing: 0.01em; color: var(--ink);
-  text-shadow: 0 0 14px rgba(120, 255, 226, 0.35);
+  margin: 0 0 10px; font: 500 27px/1.12 var(--display); letter-spacing: 0.01em; color: var(--ink);
+  text-shadow: none;
 }
 /* Headings get focus programmatically so screen readers announce each step; never draw a ring there. */
 h1:focus, h1:focus-visible { outline: none; }
-h2 { margin: 0; font: 700 13px/1.35 var(--mono); font-stretch: 87.5%; color: var(--ink); }
+h2 { margin: 0; font: 500 13px/1.35 var(--mono); font-stretch: 87.5%; color: var(--ink); }
 .lead { margin: 0 0 18px; max-width: 36em; color: var(--ink-2); }
 /* The line, then Copy details on the same row when there is one (it drops below only if the row is too narrow). */
 .error { margin: 10px 0 0; font-size: 12px; line-height: 1.4; color: var(--danger); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
 .error > span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .error > .link { flex: none; }
 .error[hidden] { display: none; }
-.glyph { color: var(--accent); filter: drop-shadow(0 0 4px rgba(120, 255, 226, 0.7)); }
+.glyph { color: var(--accent); filter: drop-shadow(0 0 4px rgba(142, 144, 245, 0.7)); }
 .trayicon { display: inline-block; width: 15px; height: 15px; vertical-align: -2px; }
 .cap .trayicon { width: 14px; height: 14px; vertical-align: 0; }
 
@@ -171,10 +160,10 @@ h2 { margin: 0; font: 700 13px/1.35 var(--mono); font-stretch: 87.5%; color: var
 .btn.primary { --bc: var(--accent); --fill: var(--accent); color: var(--accent-ink); }
 .btn.primary:hover { --bc: var(--accent-hi); --fill: var(--accent-hi); }
 .btn.primary:active { --fill: var(--accent-lo); }
-.btn.primary:disabled { --bc: #1c3634; --fill: #1c3634; color: #7f9f9a; cursor: default; }
+.btn.primary:disabled { --bc: var(--raised); --fill: var(--raised); color: var(--ink-3); cursor: default; }
 .btn.ghost { --bc: var(--line-hi); }
 .btn.ghost:hover { --bc: var(--line-hot); }
-.btn.ghost:active { --fill: #0d2e2e; }
+.btn.ghost:active { --fill: #24203a; }
 .btn.ghost:disabled { --bc: var(--line); color: var(--ink-3); cursor: default; }
 .btn.text { background: transparent; color: var(--ink-2); padding-inline: 4px; }
 .btn.text:hover { color: var(--ink); }
@@ -212,18 +201,18 @@ h2 { margin: 0; font: 700 13px/1.35 var(--mono); font-stretch: 87.5%; color: var
 /* Download progress: the step bar's LED segments, smaller. */
 .dl-wrap { display: inline-flex; align-items: center; gap: 10px; }
 .dl { display: inline-flex; gap: 2px; }
-.dl i { width: 8px; height: 6px; background: #14302f; transition: background-color .3s var(--ease), box-shadow .3s var(--ease); }
-.dl i.on { background: var(--accent); box-shadow: 0 0 6px rgba(120, 255, 226, 0.6); }
+.dl i { width: 8px; height: 6px; background: #2a2540; transition: background-color .3s var(--ease), box-shadow .3s var(--ease); }
+.dl i.on { background: var(--accent); box-shadow: 0 0 6px rgba(142, 144, 245, 0.6); }
 .dl-pct { min-width: 4ch; text-align: right; }
 
 /* Pixel switch: a stepped track and a square knob. */
-.switch { appearance: none; width: 44px; height: 24px; padding: 0; border: 0; cursor: pointer; --bc: var(--line-hi); --fill: #0b2224; }
+.switch { appearance: none; width: 44px; height: 24px; padding: 0; border: 0; cursor: pointer; --bc: var(--line-hi); --fill: var(--raised); }
 .switch::after {
   content: ""; position: absolute; top: 6px; left: 6px; width: 12px; height: 12px;
   background: var(--ink-3); transition: transform .18s steps(4), background-color .18s var(--ease);
 }
-.switch[aria-checked="true"] { --bc: var(--accent); --fill: #0e3a36; }
-.switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--accent); box-shadow: 0 0 8px rgba(120, 255, 226, 0.8); }
+.switch[aria-checked="true"] { --bc: var(--accent); --fill: var(--line-hi); }
+.switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--accent); box-shadow: 0 0 8px rgba(142, 144, 245, 0.8); }
 
 /* ---------- providers ---------- */
 .providers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
@@ -244,10 +233,10 @@ h2 { margin: 0; font: 700 13px/1.35 var(--mono); font-stretch: 87.5%; color: var
 .prov small { grid-column: 1 / -1; font: 500 11px/1.3 var(--mono); font-stretch: 87.5%; color: var(--ink-3); }
 .prov .led { margin-top: 4px; }
 .prov:hover { --bc: var(--line-hot); }
-.prov:active { --fill: #0b2526; }
+.prov:active { --fill: #1d192a; }
 .prov:disabled { cursor: default; opacity: 0.5; }
 .prov.busy { --bc: var(--accent); opacity: 1; }
-.prov.on { --bc: var(--accent); --fill: #0a2a28; }
+.prov.on { --bc: var(--accent); --fill: #1d192a; }
 .prov.on small { color: var(--accent); }
 /* Picked (an API-key provider whose field is open, or a reply choice): a lit frame on the plain fill. */
 .prov[aria-pressed="true"], .prov[aria-checked="true"], .prov[aria-expanded="true"] { --bc: var(--accent); }
@@ -297,14 +286,14 @@ input:focus-visible { outline: none; }
 .caps { display: inline-flex; gap: 4px; }
 /* Keycaps: thicker bottom edge, like a key you could press. */
 .cap {
-  --bc: #2f6d66; --fill: #0c2a2c; --bw: 2px 2px 4px 2px;
+  --bc: var(--line-hi); --fill: var(--raised); --bw: 2px 2px 4px 2px;
   display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 7px 2px;
   color: var(--ink); font: 700 13px/1 var(--mono); font-stretch: 87.5%;
 }
 .chords { display: flex; flex-wrap: wrap; gap: 6px; }
 .chord { appearance: none; display: inline-flex; padding: 5px; border: 0; cursor: pointer; --bc: var(--line-hi); --fill: var(--panel); }
 .chord:hover { --bc: var(--line-hot); }
-.chord[aria-checked="true"] { --bc: var(--accent); --fill: #0a2a28; }
+.chord[aria-checked="true"] { --bc: var(--accent); --fill: #1d192a; }
 .chord[aria-checked="true"] .cap { --bc: var(--accent); color: var(--accent); }
 .try { display: flex; align-items: center; gap: 10px; min-height: 28px; margin-top: 10px; font-size: 12px; color: var(--ink-2); }
 .try-label { flex: none; display: inline-flex; align-items: center; gap: 6px; }
@@ -339,16 +328,16 @@ input:focus-visible { outline: none; }
 /* ---------- where to find ---------- */
 .menubar {
   display: flex; align-items: center; justify-content: flex-end; gap: 14px; height: 34px; padding: 0 14px; margin-bottom: 20px;
-  --bc: var(--line); --fill: #0b1f21;
+  --bc: var(--line); --fill: var(--panel);
 }
 .mb-item { width: 18px; height: 6px; background: #2b4a48; }
 .mb-item.short { width: 10px; }
 .mb-me {
   display: grid; place-items: center; width: 26px; height: 22px;
-  color: var(--accent); background: rgba(120, 255, 226, 0.14);
-  filter: drop-shadow(0 0 3px rgba(120, 255, 226, 0.8)); animation: ping 1.6s steps(2) infinite;
+  color: var(--accent); background: rgba(142, 144, 245, 0.14);
+  filter: drop-shadow(0 0 3px rgba(142, 144, 245, 0.8)); animation: ping 1.6s steps(2) infinite;
 }
-@keyframes ping { 50% { background: rgba(120, 255, 226, 0.34); } }
+@keyframes ping { 50% { background: rgba(142, 144, 245, 0.34); } }
 .mb-clock { font: 700 12px/1 var(--mono); font-stretch: 87.5%; color: var(--ink-2); }
 .mb-more { display: none; font: 700 12px/1 var(--mono); color: var(--ink-2); }
 /* Windows: the taskbar, with the tray's ^ overflow arrow before the icons. */
@@ -412,7 +401,7 @@ input:focus-visible { outline: none; }
   text-align: center; overflow-wrap: break-word;
   --bc: var(--accent); --fill: #04191b;
   color: #d6fff6; font: 900 15px/1.2 var(--display); letter-spacing: 0.03em; text-transform: uppercase;
-  text-shadow: 0 0 6px rgba(120, 255, 226, 0.6);
+  text-shadow: 0 0 6px rgba(142, 144, 245, 0.6);
   pointer-events: none; opacity: 0; transform: translate(-50%, -100%) scale(.85);
   transition: opacity .18s var(--ease), transform .22s var(--ease);
 }
@@ -426,26 +415,50 @@ input:focus-visible { outline: none; }
 .quip:empty, .quip:empty + .quip-tail { display: none; }
 
 /* ---------- drawing demo (shortcuts step, Mac) ----------
-   The real pen (voice/ink.swift): teal, a dark rim, a soft glow, dimmer until the loop snaps shut. */
+   The real pen (voice/ink.swift): an accent stroke, a dark rim, a soft glow, dimmer until the loop snaps shut. */
 .pen-demo { position: fixed; left: 0; top: 0; z-index: 5; pointer-events: none; }
 .pen-demo[hidden] { display: none; }
 .pen-demo svg { position: absolute; left: 0; top: 0; overflow: visible; }
 .pen-demo .rim, .pen-demo .ink { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.pen-demo .rim { stroke: rgba(3, 39, 34, 0.6); stroke-width: 8.5; }
-.pen-demo .ink { stroke: var(--accent); stroke-width: 5.5; filter: drop-shadow(0 0 4px rgba(120, 255, 226, 0.75)); }
+.pen-demo .rim { stroke: rgba(42, 37, 64, 0.6); stroke-width: 8.5; }
+.pen-demo .ink { stroke: var(--accent); stroke-width: 5.5; filter: drop-shadow(0 0 4px rgba(142, 144, 245, 0.75)); }
 .pen-demo .stroke { opacity: 0.55; }
 .pen-demo .stroke.snapped { opacity: 1; }
 .pen-demo .stroke.snapped .ink { animation: pen-snap .32s var(--ease); }
-@keyframes pen-snap { 50% { filter: drop-shadow(0 0 12px rgb(120, 255, 226)); } }
+@keyframes pen-snap { 50% { filter: drop-shadow(0 0 12px rgb(142, 144, 245)); } }
 .pen-demo .arrow { fill: #ffffff; stroke: #000000; stroke-width: 1.1; stroke-linejoin: round; }
 /* The talk keys, held down while the cursor moves: they ride along beside it. */
 .pen-keys { position: absolute; left: 0; top: 0; display: inline-flex; gap: 3px; }
-.pen-keys .cap { --bc: var(--line-hot); --fill: #0c2a2c; min-width: 24px; height: 24px; padding: 0 5px 2px; font-size: 12px; transition: transform .08s steps(2); }
+.pen-keys .cap { --bc: var(--line-hot); --fill: var(--raised); min-width: 24px; height: 24px; padding: 0 5px 2px; font-size: 12px; transition: transform .08s steps(2); }
 /* Held down: the thick bottom edge goes (the key sinks) and it lights up, like the real keys while drawing. */
-.pen-keys.down .cap { --bc: var(--accent); --fill: #0e3a36; --bw: 2px; transform: translateY(2px); color: var(--accent); filter: drop-shadow(0 0 5px rgba(120, 255, 226, 0.55)); }
+.pen-keys.down .cap { --bc: var(--accent); --fill: var(--line-hi); --bw: 2px; transform: translateY(2px); color: var(--accent); filter: drop-shadow(0 0 5px rgba(142, 144, 245, 0.55)); }
 
 @media (prefers-reduced-motion: reduce) {
   .pen-demo .stroke.snapped .ink { animation: none; }
   .step, .mb-me, .summon.recording .caps, .led.busy { animation: none; }
   .px, .px::before, .link, .switch::after, .quip, .quip-tail, .progress li, .dl i, .pen-keys .cap { transition: none; }
 }
+
+/* Cut-out pane legends and ASCII artwork from Engine's terminal layout. */
+.engine-tile {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--line-hi);
+  border-radius: 4px;
+  background: var(--pane);
+}
+.engine-tile > legend { padding: 0 6px; color: var(--pane-label); font: 400 12px/1.4 var(--mono); }
+.engine-tile:focus-within { border-color: var(--accent); }
+.engine-ascii {
+  margin: 0; width: max-content; max-width: 100%;
+  font: 500 8px/1.18 var(--mono); white-space: pre; user-select: none;
+  color: var(--pane-label);
+  background: var(--velvet); background-clip: text; -webkit-text-fill-color: transparent;
+}
+.engine-stage {
+  position: absolute; inset: 38px 20px 22px;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, rgb(142 144 245 / .04) 3px 4px), var(--pane);
+}
+.engine-stage .engine-ascii { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); }
+@media (forced-colors: active) { .engine-ascii { -webkit-text-fill-color: CanvasText; } }

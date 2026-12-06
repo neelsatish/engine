@@ -1,12 +1,10 @@
 <div align="center">
 
-<img src="docs/art/jarvis-orb.gif" width="180" alt="JARVIS, a glowing orb of light that ripples as it speaks">
+<img src="showcase/panel/engine-wordmark.png" width="360" alt="Engine">
 
-<h1>Jarvis</h1>
+<h1>Engine Desktop</h1>
 
-<p><strong>Talk to your computer like Jarvis.</strong></p>
-
-<p>It sees your screen, points, draws, clicks and calls tools, all grounded in your second brain.</p>
+<p>A voice and screen assistant with a pixel-art control panel, built on <a href="https://github.com/EricTechPro/jarvis">Jarvis</a>.</p>
 
 <p>
 <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1f883d?style=flat-square">
@@ -14,38 +12,27 @@
 <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-0969da?style=flat-square">
 </p>
 
-<p>⭐ Star it · <a href="https://www.skool.com/erictech">Join the community →</a></p>
-
-<p>🎤 DevFest Vancouver 2026 talk: <a href="slides/Gemini%20Live%20Agents.pdf"><strong>Gemini Live Agents slides (PDF)</strong></a> · <a href="slides/">deck folder</a></p>
-
-<p><a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#second-brain">Second brain</a> · <a href="#models">Models</a> · <a href="#safety">Safety</a></p>
+<p><a href="#build-engine">Build Engine</a> · <a href="#second-brain">Second brain</a> · <a href="#models">Models</a> · <a href="#safety">Safety</a></p>
 
 </div>
 
-## Install
+## Build Engine
 
-macOS and Linux:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.sh | bash
-```
-
-Windows (PowerShell):
-
-```powershell
-curl.exe -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
-```
-
-Build from source instead:
+Use Git Bash on Windows. Install Rust, Node.js 22+ and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
-git clone https://github.com/EricTechPro/jarvis.git
-cd jarvis/showcase/tauri
-(cd sidecar && npm ci && npm test)
-./build.sh
+git clone --branch codex/engine-ascii --single-branch https://github.com/neelsatish/engine.git
+cd engine/showcase/tauri
+(cd sidecar && npm ci)
+./build.sh dev
+./src-tauri/target/debug/jarvis.exe --panel  # Windows
 ```
 
-- Needs Rust, Node.js 22+, [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+The Windows panel opens with **Ctrl + Shift + F8**. Change the binding under **Shortcuts → Open panel**.
+
+On a fresh install, select a provider under **Model** and choose your Obsidian vault under **Second brain**. Turn on the wake word in **Listening** to use **Hey Engine**. On Windows, hold **Ctrl + Alt** and circle part of the screen to share that area with Engine.
+
+The original Engine app lives on the [master branch](https://github.com/neelsatish/engine/tree/master). Engine Desktop retains the upstream [AGPL-3.0 license](LICENSE).
 
 ## How it works
 

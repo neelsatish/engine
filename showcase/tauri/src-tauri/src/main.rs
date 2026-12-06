@@ -84,6 +84,8 @@ static TYPING: AtomicBool = AtomicBool::new(false);
 static INK_WAIT: AtomicBool = AtomicBool::new(false);
 /// The type-to-ask pair as tap.rs bits (0: none, as on Wayland): a quick tap of it opens the text field by the cursor.
 static WRITE_CHORD: AtomicU8 = AtomicU8::new(0);
+/// The panel hotkey used a regular key that the modifier tap poll might have missed.
+static PANEL_HOTKEY_PRESSED: AtomicBool = AtomicBool::new(false);
 /// The cursor is over something clickable in an overlay (a card, its buttons): a click there is on Jarvis, not the app below.
 pub(crate) static OVERLAY_HOT: AtomicBool = AtomicBool::new(false);
 
@@ -98,10 +100,12 @@ fn to_sidecar(app: &AppHandle, msg: &Value) {
 }
 
 fn to_overlays(app: &AppHandle, msg: &Value) {
-    if let Some([x, y, w, h]) = point_target(msg) {
+    let target = point_target(msg);
+    let starting = starts_interaction(msg);
+    if let Some([x, y, w, h]) = target {
         // A drawing: go to the screen the marked thing is on, even if the cursor is elsewhere.
         move_sidekick_to(app, x + w / 2.0, y + h / 2.0);
-    } else if starts_interaction(msg) {
+    } else if starting {
         follow_cursor(app);
     }
     if shows_answer(msg) {
@@ -110,6 +114,10 @@ fn to_overlays(app: &AppHandle, msg: &Value) {
     let js = format!("window.__jarvisHost&&__jarvisHost({msg})");
     for (label, w) in app.webview_windows() {
         if is_overlay(&label) {
+            #[cfg(windows)]
+            if starting || target.is_some() {
+                raise_overlay(&w);
+            }
             let _ = w.eval(&js);
         }
     }
@@ -248,6 +256,23 @@ fn exclude_from_capture(w: &WebviewWindow) {
     // WDA_EXCLUDEFROMCAPTURE (Windows 10 2004 and later).
     if let Ok(h) = w.hwnd() {
         unsafe { SetWindowDisplayAffinity(h.0 as isize, 0x11) };
+    }
+}
+
+/// Reassert the overlay's position above other floating windows without taking the user's keyboard focus.
+#[cfg(windows)]
+fn raise_overlay(w: &WebviewWindow) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+    const HWND_TOPMOST: isize = -1;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_NOOWNERZORDER: u32 = 0x0200;
+    if let Ok(hwnd) = w.hwnd() {
+        unsafe { SetWindowPos(hwnd.0 as isize, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
     }
 }
 
@@ -658,6 +683,7 @@ fn intro_at_tray(app: &AppHandle, tray: Option<tauri::Rect>, text: &str) {
 // ---------- menu bar icon ----------
 
 /// The "Wave" icon: the Sidekick waving a floating mitt, as a 12×12 LED grid.
+#[cfg(target_os = "macos")]
 const TRAY_ART: [&str; 12] = [
     "............",
     "..........#.",
@@ -675,6 +701,7 @@ const TRAY_ART: [&str; 12] = [
 
 /// Renders the grid as LED dots (2 px on a 3 px pitch, 36 px = 18 pt at 2x). Black on transparent, used
 /// as a template image so macOS tints it for light, dark and highlighted menu bars.
+#[cfg(target_os = "macos")]
 fn tray_image() -> tauri::image::Image<'static> {
     const PITCH: usize = 3;
     const DOT: usize = 2;
@@ -715,14 +742,17 @@ pub(crate) fn hide_panel(app: &AppHandle, why: &'static str) {
     thread::spawn(move || {
         // A little past the animation, so its last frame has drawn before the window goes.
         thread::sleep(Duration::from_millis(PANEL_SHUT_MS + 40));
-        if PANEL_GEN.load(Ordering::SeqCst) != gen {
-            return;
-        }
-        PANEL_CLOSING.store(false, Ordering::SeqCst);
-        if let Some(w) = app.get_webview_window(PANEL_LABEL) {
-            let _ = w.hide();
-        }
-        to_sidecar(&app, &json!({ "type": "panel_closed", "why": why }));
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if PANEL_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            PANEL_CLOSING.store(false, Ordering::SeqCst);
+            if let Some(w) = app2.get_webview_window(PANEL_LABEL) {
+                let _ = w.hide();
+            }
+            to_sidecar(&app2, &json!({ "type": "panel_closed", "why": why }));
+        });
     });
 }
 
@@ -734,16 +764,24 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
         if w.is_visible().unwrap_or(false) {
             // On its way out: a toggle lets it go, an open brings it back.
             let closing = PANEL_CLOSING.load(Ordering::SeqCst);
-            if toggle || !closing {
-                if toggle && !closing {
+            let minimized = cfg!(windows) && w.is_minimized().unwrap_or(false);
+            if toggle && !minimized {
+                if !closing {
                     hide_panel(app, "icon");
                 }
                 return;
             }
-            PANEL_GEN.fetch_add(1, Ordering::SeqCst);
-            PANEL_CLOSING.store(false, Ordering::SeqCst);
-            let _ = w.eval(panel_open_js());
-            let _ = w.set_focus();
+            if closing {
+                PANEL_GEN.fetch_add(1, Ordering::SeqCst);
+                PANEL_CLOSING.store(false, Ordering::SeqCst);
+                let _ = w.eval(panel_open_js());
+            }
+            if minimized {
+                let _ = w.unminimize();
+            }
+            if cfg!(windows) || closing {
+                let _ = w.set_focus();
+            }
             return;
         }
     }
@@ -755,16 +793,16 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
         Some(w) => w,
         None => {
             let b = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel/index.html".into()))
-                .title("Jarvis")
+                .title("Engine")
                 .inner_size(PANEL_W, PANEL_H)
                 .resizable(false)
                 .maximizable(false)
-                .minimizable(false)
+                .minimizable(cfg!(windows))
                 .decorations(false)
                 // macOS: the first click acts even while another app is active, instead of only activating Jarvis.
                 .accept_first_mouse(true)
-                .always_on_top(true)
-                .skip_taskbar(true)
+                .always_on_top(!cfg!(windows))
+                .skip_taskbar(!cfg!(windows))
                 .visible_on_all_workspaces(true)
                 // Transparent, so it opens and closes as its own shape (panel.css draws the frame).
                 // No native shadow: macOS works it out from the drawn pixels and would trail the animation.
@@ -775,13 +813,16 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
                 Ok(w) => {
                     #[cfg(target_os = "macos")]
                     over_fullscreen(&w);
-                    let app2 = app.clone();
-                    w.on_window_event(move |e| {
-                        if let tauri::WindowEvent::Focused(false) = e {
-                            *PANEL_BLURRED.lock().unwrap() = Some(Instant::now());
-                            hide_panel(&app2, "blur");
-                        }
-                    });
+                    #[cfg(not(windows))]
+                    {
+                        let app2 = app.clone();
+                        w.on_window_event(move |e| {
+                            if let tauri::WindowEvent::Focused(false) = e {
+                                *PANEL_BLURRED.lock().unwrap() = Some(Instant::now());
+                                hide_panel(&app2, "blur");
+                            }
+                        });
+                    }
                     w
                 }
                 Err(e) => {
@@ -791,6 +832,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
             }
         }
     };
+    #[cfg(not(windows))]
     let rect = rect.or_else(|| app.tray_by_id("jarvis").and_then(|t| t.rect().ok().flatten()));
     PANEL_FROM_BOTTOM.store(place_panel(app, &w, rect), Ordering::SeqCst);
     PANEL_GEN.fetch_add(1, Ordering::SeqCst);
@@ -829,6 +871,9 @@ fn place_panel(app: &AppHandle, w: &WebviewWindow, rect: Option<tauri::Rect>) ->
     let (cx, y, above) = match icon {
         Some((x, y, iw, ih)) if y + ih / 2.0 < ay + ah / 2.0 => (x + iw / 2.0, (y + ih).max(ay) + gap, false),
         Some((x, y, iw, _)) => (x + iw / 2.0, y.min(ay + ah) - h - gap, true),
+        #[cfg(windows)]
+        None => (ax + aw / 2.0, ay + (ah - h) / 2.0, false),
+        #[cfg(not(windows))]
         None => (ax + aw - pw / 2.0 - margin, ay + gap, false),
     };
     let x = (cx - pw / 2.0).clamp(ax + margin, (ax + aw - pw - margin).max(ax + margin));
@@ -912,8 +957,8 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
         return;
     }
     let url = if chat { "onboarding/index.html?mode=chat" } else { "onboarding/index.html" };
-    let mut b = WebviewWindowBuilder::new(app, ONBOARDING_LABEL, WebviewUrl::App(url.into()))
-        .title(if chat { "Get to know you" } else { "Welcome to Jarvis" })
+    let b = WebviewWindowBuilder::new(app, ONBOARDING_LABEL, WebviewUrl::App(url.into()))
+        .title(if chat { "Get to know you" } else { "Welcome to Engine" })
         .inner_size(780.0, 540.0)
         .resizable(false)
         .maximizable(false)
@@ -922,11 +967,9 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
         // macOS: the first click acts even while another app is active, instead of only activating Jarvis.
         .accept_first_mouse(true)
         .focused(true)
-        .background_color(tauri::window::Color(5, 16, 18, 255));
+        .background_color(tauri::window::Color(14, 12, 21, 255));
     #[cfg(target_os = "macos")]
-    {
-        b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
-    }
+    let b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     match b.build() {
         Ok(w) => {
             ONBOARDING.store(true, Ordering::Relaxed);
@@ -981,7 +1024,11 @@ fn starts_interaction(msg: &Value) -> bool {
     let ty = |k: &str| msg.get(k).and_then(Value::as_str);
     match kind {
         Some("summon" | "say" | "ask" | "list") => true,
-        Some("voice") => ty("type") == Some("state") && ty("state") == Some("listening"),
+        Some("voice") => match ty("type") {
+            Some("state") => ty("state") == Some("listening"),
+            Some("ink") => ty("ev") == Some("start"),
+            _ => false,
+        },
         Some("agent") => msg.pointer("/e/type").and_then(Value::as_str) == Some("start"),
         _ => false,
     }
@@ -1105,7 +1152,7 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         #[cfg(not(target_os = "linux"))]
         let unmanaged = false;
         let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App("desktop.html".into()))
-            .title("Jarvis")
+            .title(if cfg!(windows) { "Engine Overlay" } else { "Engine" })
             .visible(!unmanaged)
             .transparent(true)
             .decorations(false)
@@ -1432,6 +1479,7 @@ fn pump_cursor(app: AppHandle) {
     let mut last_raw = (f64::NAN, f64::NAN);
     let mut was_down = false;
     let mut tap = tap::Tap::new();
+    let mut write_at = None;
     thread::spawn(move || loop {
         // A steady 8 ms beat (sleep alone drifts and bunches samples up).
         next += Duration::from_millis(8);
@@ -1445,7 +1493,19 @@ fn pump_cursor(app: AppHandle) {
         // The type-to-ask shortcut: a quick tap of its two modifier keys. Not while the setup guide is open (its
         // Shortcuts step is where the pair is picked, and its chat has a field of its own).
         let chord = WRITE_CHORD.load(Ordering::Relaxed);
-        if chord != 0 && tap.step(chord, mods_down(), other_input_down, start.elapsed().as_millis() as u64) && !ONBOARDING.load(Ordering::Relaxed) {
+        let now = start.elapsed();
+        if PANEL_HOTKEY_PRESSED.swap(false, Ordering::Relaxed) {
+            tap.spoil();
+            write_at = None;
+        }
+        if chord == 0 || ONBOARDING.load(Ordering::Relaxed) {
+            tap = tap::Tap::new();
+            write_at = None;
+        } else if tap.step(chord, mods_down(), other_input_down, now.as_millis() as u64) {
+            // The key-up poll and the OS hotkey arrive independently. Give the hotkey time to cancel the tap.
+            write_at = Some(now + Duration::from_millis(40));
+        } else if write_at.is_some_and(|at| now >= at) {
+            write_at = None;
             to_sidecar(&app, &json!({ "type": "write_tap" }));
         }
         // A drawing waits for a click: report each press (where, when) to the overlays, which check it hit the mark.
@@ -1577,7 +1637,9 @@ fn helper_binary(name: &str) -> Option<PathBuf> {
 }
 
 fn log_stdio(name: &str) -> Stdio {
-    std::env::var_os("HOME")
+    std::env::var_os("JARVIS_DATA_DIR")
+        .filter(|p| !p.is_empty())
+        .or_else(|| std::env::var_os("HOME"))
         .or_else(|| std::env::var_os("USERPROFILE"))
         .and_then(|h| log_path(std::path::Path::new(&h), name))
         .and_then(|p| {
@@ -1786,11 +1848,13 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         }
         Some("onboarding") => open_onboarding(app, msg.get("mode").and_then(Value::as_str)),
         Some("keybinds") => {
-            for (slot, which) in [(0usize, "summon"), (1, "snap"), (2, "list")] {
+            for (slot, which) in ["summon", "snap", "list", "panel"].into_iter().enumerate() {
                 if let Some(accel) = msg.get(which).and_then(Value::as_str) {
                     if let Err(e) = set_hotkey(slot, accel) {
                         eprintln!("{which} shortcut {accel}: {e}");
                         to_sidecar(app, &json!({ "type": "keybind_error", "which": which, "accel": accel, "error": e }));
+                    } else if which == "panel" {
+                        to_sidecar(app, &json!({ "type": "panel_shortcut_active", "accel": accel }));
                     }
                 }
             }
@@ -1858,9 +1922,9 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 let sound = msg.get("sound").and_then(Value::as_bool).unwrap_or(true);
                 to_voice(app, &json!({ "cmd": "sound", "on": sound }));
                 let wake = msg.get("wake").and_then(Value::as_bool).unwrap_or(false);
-                to_voice(app, &json!({ "cmd": "wake", "on": wake }));
                 let name = msg.get("wakeName").and_then(Value::as_str).unwrap_or("");
                 to_voice(app, &json!({ "cmd": "wake_name", "word": name }));
+                to_voice(app, &json!({ "cmd": "wake", "on": wake }));
                 // The language takes are recognised in ("auto": the Mac's own language list). macOS helper only.
                 let lang = msg.get("lang").and_then(Value::as_str).unwrap_or("auto");
                 to_voice(app, &json!({ "cmd": "lang", "id": lang }));
@@ -1946,12 +2010,12 @@ fn main() {
                 app.set_menu(Menu::default(app.handle())?)?;
             }
 
-            let starting = MenuItem::with_id(app, "status", "Starting Jarvis…", false, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Jarvis", true, None::<&str>)?;
+            let starting = MenuItem::with_id(app, "status", "Starting Engine…", false, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Engine", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&starting, &quit])?;
             // Left click opens the panel; right click shows the short menu.
             let mut tray = TrayIconBuilder::with_id("jarvis")
-                .tooltip("Jarvis")
+                .tooltip("Engine")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, e| {
@@ -1986,6 +2050,10 @@ fn main() {
             #[cfg(target_os = "macos")]
             fullscreen::watch(app.handle().clone());
             spawn_sidecar(app.handle());
+            #[cfg(windows)]
+            if cli_action(&std::env::args().collect::<Vec<_>>()) == Some("panel") {
+                show_panel(app.handle(), None, false);
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -2000,6 +2068,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_start_of_a_pen_stroke_raises_the_overlay() {
+        for event in ["start", "pt", "snap", "drop", "fade"] {
+            assert_eq!(starts_interaction(&json!({ "kind": "voice", "type": "ink", "ev": event })), event == "start");
+        }
+    }
 
     #[test]
     fn a_second_launch_says_what_it_wants_with_one_flag() {

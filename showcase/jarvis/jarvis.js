@@ -1,20 +1,103 @@
-// JARVIS look for the sidekick: no face and no body, the way the films show Stark's AI. A globe of LED points
-// with a lit heart (the Wave Sphere study), rippled by the voice. The cursor form is a HUD reticle, and the
-// moments the goo blob acts out (heart, bolt, alarm, anger, flame) become HUD read-outs here.
-// Everything else (following, bubbles, tools, sizes) is the same sidekick; 10-dither.js calls into this when
-// the look is 'jarvis'. Pure drawing: it only writes LED cells through the kit it's given.
+// Engine’s V8 avatar uses the same drawing and pose interface as the other Sidekick looks.
 (() => {
   const R = window.Jarvis;
   const TAU = Math.PI * 2;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
-  // Points spread evenly over a sphere (golden spiral). Enough to read as a globe at the default size.
-  const sphere = (n) => Array.from({ length: n }, (_, i) => {
-    const y = 1 - (2 * (i + 0.5)) / n, r = Math.sqrt(1 - y * y), a = i * 2.39996;
-    return [Math.cos(a) * r, y, Math.sin(a) * r];
-  });
-  const DOTS = { default: sphere(520), small: sphere(260) };
+  const LETTERS = {
+    E: ['######', '##....', '##....', '#####.', '##....', '##....', '######'],
+    N: ['##..##', '###.##', '######', '##.###', '##..##', '##..##', '##..##'],
+    G: ['.####.', '##..##', '##....', '##.###', '##..##', '##..##', '.#####'],
+    I: ['######', '..##..', '..##..', '..##..', '..##..', '..##..', '######'],
+  };
+  R.engineWordmark = Array.from({ length: 7 }, (_, row) =>
+    [...'ENGINE'].map((letter) => LETTERS[letter][row].replaceAll('.', ' ')).join(' ')
+  ).join('\n');
+
+  // Two cylinder banks over the block, sampled into the Sidekick’s LED cells.
+  const V8 = [
+    '  +++++       +++++  ',
+    ' +#####*     *#####+ ',
+    '  *#####*   *#####*  ',
+    '   *#####* *#####*   ',
+    '    *####*+*####*    ',
+    '     *#########*     ',
+    '    +###########+    ',
+    '   +####*+++*####+   ',
+    '    *###*+ +*###*    ',
+    '     +##*+++*##+     ',
+    '      ++++++++      ',
+  ];
+
+  // Variants share the original reticle's pixel grid, center and pointing hotspot.
+  const ICONS = {
+    brackets: [
+      ' ###     ### ',
+      ' #         # ',
+      ' #         # ',
+      '             ',
+      '     ...     ',
+      '    . + .    ',
+      '    .+++.    ',
+      '    . + .    ',
+      '     ...     ',
+      '             ',
+      ' #         # ',
+      ' #         # ',
+      ' ###     ### ',
+    ],
+    diamond: [
+      '      +      ',
+      '     # #     ',
+      '    #   #    ',
+      '   #     #   ',
+      '  #   .   #  ',
+      ' #   . .   # ',
+      '+   . + .   +',
+      ' #   . .   # ',
+      '  #   .   #  ',
+      '   #     #   ',
+      '    #   #    ',
+      '     # #     ',
+      '      +      ',
+    ],
+    signal: [
+      '             ',
+      '   ##   ##   ',
+      '  #       #  ',
+      ' #   . .   # ',
+      ' #  .   .  # ',
+      '   .  +  .   ',
+      ' +   +++   + ',
+      '   .  +  .   ',
+      ' #  .   .  # ',
+      ' #   . .   # ',
+      '  #       #  ',
+      '   ##   ##   ',
+      '             ',
+    ],
+  };
+  R.engineIcons = ['jarvis', ...Object.keys(ICONS)];
+
+  function variant(k, cx, cy, hx, hy, st) {
+    const rows = ICONS[st.icon];
+    if (!rows) return false;
+    const { put, L } = k;
+    const active = st.mode === 'think' || st.mode === 'listen' || st.mode === 'talk';
+    rows.forEach((row, y) => {
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] === ' ') continue;
+        const beat = active && Math.sin(st.t * 7 - (x + y) * 0.28) > 0.25;
+        const light = row[x] === '+' ? L : row[x] === '#' ? L - 1 : L - 2;
+        put(cx + x - 6, cy + y - 6, Math.min(L, light + Number(beat)));
+      }
+    });
+    if (hx == null || hy == null) return true;
+    const dx = cx - hx, dy = cy - hy, n = Math.hypot(dx, dy) || 1;
+    for (let i = 0; i <= 2; i++) put(hx + (dx / n) * i, hy + (dy / n) * i, i === 0 ? L : L - 1);
+    return true;
+  }
 
   // HUD glyphs for the blob's moments, drawn as read-outs beside the globe: heart, bolt, alarm, anger, flame.
   const GLYPH = {
@@ -37,53 +120,27 @@
       return 0.12 + 0.05 * Math.sin(t * 1.4);
     },
 
-    // The globe. st: { t, mode, act, actA, open, look:[x,y], speed, sq, wide, dizzy, sleepy }
-    // cx, cy are cells; rad the radius in cells. put(x, y, level) writes a cell, the brightest write wins.
     body(k, cx, cy, rad, st) {
-      const { put, L, th } = k, t = st.t;
-      const dots = rad < 9 ? DOTS.small : DOTS.default;
-      const v = this.level(st);
-      const mode = st.mode, A = st.act;
-      // Spin: slow at rest, faster thinking, a quick whirl while 'hype'; dizzy wobbles it.
-      const spinRate = mode === 'think' ? 1.6 : A === 'hype' ? 3 : st.sleepy > 0.5 ? 0.1 : 0.32;
-      st.spin = (st.spin ?? 0) + spinRate * (st.dt ?? 0.016);
-      const yaw = st.spin + st.look[0] * 0.5, pitch = -0.42 + st.look[1] * 0.25 + (st.dizzy > 0.5 ? Math.sin(t * 9) * 0.3 : 0);
-      const cyw = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-      // Squash from the body's bounces, and a pulse out when it hears or speaks.
-      const sx = 1 + st.sq * 0.05, sy = 1 - st.sq * 0.04;
-      // Upset (or a voice that's angry or shouting): a tremor.
-      const shake = A === 'upset' && st.actA % 0.9 < 0.32 ? Math.sin(t * 48) * 0.6 : st.feel === 'angry' || st.feel === 'shout' ? Math.sin(t * 48) * 0.35 : 0;
-      const breath = 1 + (st.sleepy > 0.5 ? 0.03 : 0.015) * Math.sin(t * 1.4);
-      const wavy = mode === 'talk' || mode === 'listen' ? v : A === 'hype' ? 0.7 : 0.12;
-      for (const p of dots) {
-        // Ripples run over the surface: the voice raises them, a sound wave bulging the points outward.
-        const band = Math.sin(p[1] * 7 - t * (mode === 'talk' ? 9 : 3)) * 0.5 + Math.sin(Math.atan2(p[2], p[0]) * 5 + t * 4) * 0.5;
-        const r = rad * breath * (1 + wavy * 0.16 * band);
-        let x = p[0] * cyw + p[2] * syw, z = -p[0] * syw + p[2] * cyw;
-        const y = p[1] * cp - z * sp; z = p[1] * sp + z * cp;
-        const px = cx + x * r * sx + shake, py = cy + y * r * sy;
-        if (z < -0.15) { if (th(Math.floor(px), Math.floor(py)) < 0.5) put(px, py, 1); continue; }
-        // Lit from the top left, brighter toward the viewer and on a ripple crest.
-        const lam = clamp(-x * 0.45 - y * 0.6 + z * 0.66, 0, 1);
-        const lv = 1 + lam * 1.6 + Math.max(0, band) * wavy * 1.4 + (z > 0.7 ? 0.4 : 0);
-        put(px, py, clamp(Math.round(lv), 1, L - 1));
+      if (variant(k, Math.round(cx), Math.round(cy), null, null, st)) return;
+      const { put, L } = k;
+      const width = Math.max(9, Math.round(rad * 2));
+      const height = Math.max(7, Math.round(width * 0.62));
+      const active = st.mode === 'listen' || st.mode === 'talk';
+      const lift = active ? this.level(st) : 0;
+      const top = Math.round(cy - height / 2), left = Math.round(cx - width / 2);
+      for (let y = 0; y < height; y++) {
+        const row = V8[Math.floor(y * V8.length / height)];
+        for (let x = 0; x < width; x++) {
+          const char = row[Math.floor(x * row.length / width)];
+          if (char === ' ') continue;
+          const wave = Math.sin(x * 0.43 + y * 0.24 - st.t * 10) * lift;
+          const level = char === '#' ? L - 1 : char === '*' ? L - 2 : 1;
+          put(left + x, top + y + (wave > 0.72 ? -1 : 0), clamp(level + (wave > 0.28 ? 1 : 0), 1, L));
+        }
       }
-      // The heart: a bright core that swells with the voice; it dims to a dot asleep and closes on a blink.
-      const open = st.open, sleepy = st.sleepy > 0.5;
-      const low = st.feel === 'sad' || st.feel === 'cry' || st.feel === 'tired'; // a sad voice: the heart shrinks
-      const hr = Math.max(1, Math.round(rad * (sleepy ? 0.1 : 0.17 + v * 0.07) * (A === 'hype' ? 1.25 : low ? 0.75 : 1)));
-      const hx = Math.round(cx + st.look[0] * rad * 0.18), hy = Math.round(cy + st.look[1] * rad * 0.14);
-      const hh = Math.max(0, Math.round(hr * (st.wide > 0.5 ? 1.25 : Math.min(1, open))));
-      for (let y = -hr - 1; y <= hr + 1; y++) for (let x = -hr - 1; x <= hr + 1; x++) {
-        const d = Math.hypot(x / (hr + 0.5), y / (hh + 0.5 || 0.5));
-        if (d > 1.35) continue;
-        put(hx + x, hy + y, d < 0.55 ? L : d < 1 ? L - 1 : 2);
-      }
-      if (hh === 0) for (let x = -hr; x <= hr; x++) put(hx + x, hy, L);
-      // Thinking: a short arc of light sweeping round the globe, like the HUD scanning.
-      if (mode === 'think') for (let i = 0; i < 10; i++) {
-        const a = t * 3.2 - i * 0.07;
-        put(cx + Math.cos(a) * (rad + 2), cy + Math.sin(a) * (rad + 2) * 0.96, i < 3 ? L : i < 6 ? L - 1 : 2);
+      if (st.mode === 'think') {
+        const scan = Math.floor(st.t * 12) % width;
+        put(left + scan, top + height + 2, L);
       }
     },
 
@@ -91,6 +148,7 @@
     // hotspot (hx, hy), where the arrow's tip would be. It holds still at rest (the native follower shows a still
     // picture of it while it follows); it turns while it thinks or talks.
     cursor(k, cx, cy, hx, hy, st) {
+      if (variant(k, cx, cy, hx, hy, st)) return;
       const { put, L } = k, t = st.t, v = this.level(st), A = st.act;
       const busy = st.mode === 'think' || st.mode === 'talk' || st.mode === 'listen' || !!A;
       const spin = busy ? (st.spin = (st.spin ?? 0) + (st.mode === 'think' ? 2.4 : 0.9) * (st.dt ?? 0.016)) : (st.spin ?? 0);

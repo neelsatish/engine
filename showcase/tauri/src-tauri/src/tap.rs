@@ -43,6 +43,10 @@ impl Tap {
         Tap(State::Idle)
     }
 
+    pub fn spoil(&mut self) {
+        self.0 = State::Spoiled;
+    }
+
     /// One beat: `chord` is the pair (0: no shortcut), `mods` the modifiers held now, `other` says whether any
     /// other key or a mouse button is down (asked only while a tap is under way, as it costs more to find out).
     /// True once, on the beat the last key of a clean tap comes up.
@@ -117,6 +121,16 @@ mod tests {
         assert_eq!(play(PAIR, &[(CONTROL, false), (CONTROL | OPTION, false), (0, false)]), 0, "the talk keys");
         assert_eq!(play(PAIR, &[(CONTROL, false), (PAIR, false), (0, false)]), 0, "started with another modifier");
         assert_eq!(play(PAIR, &[(PAIR | OTHER_MOD, false), (0, false)]), 0, "Fn or AltGr");
+    }
+
+    #[test]
+    fn a_registered_shortcut_can_spoil_a_tap_between_polls() {
+        let mut t = Tap::new();
+        assert!(!t.step(PAIR, PAIR, NO, 0));
+        t.spoil();
+        assert!(!t.step(PAIR, 0, NO, 8));
+        assert!(!t.step(PAIR, PAIR, NO, 16));
+        assert!(t.step(PAIR, 0, NO, 24));
     }
 
     #[test]

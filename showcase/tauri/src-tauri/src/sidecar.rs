@@ -54,6 +54,7 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
     hide_console(&mut cmd);
     cmd.arg(&script)
         .env("JARVIS_VERSION", app.package_info().version.to_string())
+        .env("JARVIS_UPDATES_ENABLED", if UPDATES_ENABLED { "1" } else { "0" })
         .env("JARVIS_HANDS", helper_binary("jarvis-hands").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

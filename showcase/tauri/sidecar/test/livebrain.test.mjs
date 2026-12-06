@@ -122,7 +122,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'livebrain-'));
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// A risky tool (run_command with rm, an ASK step) raises the same Allow prompt as in Classic: Allow runs it, a no
+// Deleting the fixture through run_command raises the same Allow prompt as in Classic: Allow runs it, a no
 // refuses it and tells Gemini so; with skipAllow on, it runs without asking.
 for (const { skipAllow, answer, runs, asks } of [
   { skipAllow: false, answer: 'Allow', runs: true, asks: 1 },
@@ -136,7 +136,7 @@ for (const { skipAllow, answer, runs, asks } of [
   const { t, brain } = setup({ tools });
   await brain.start();
   const s = t.calls[0];
-  callTool(s, 'rm1', 'run_command', { command: 'rm -f x.txt' });
+  callTool(s, 'rm1', 'run_command', { command: process.platform === 'win32' ? 'del x.txt' : 'rm -f x.txt' });
   await until(() => responses(s).length);
   const [r] = responses(s);
   assert.equal(r.id, 'rm1');
