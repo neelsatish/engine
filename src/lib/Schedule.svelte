@@ -236,6 +236,7 @@
                 <button
                   class="block {p.b.kind}"
                   class:dragging={active}
+                  class:short={p.height < 36}
                   style="top: {p.top}px; height: {p.height}px; left: calc({(p.lane / col.lanes) * 100}% + 2px);
                     width: calc({100 / col.lanes}% - 4px);
                     transform: translate({s.days * colWidth}px, {(s.minutes / 60) * HOUR_PX}px)"
@@ -464,15 +465,27 @@
     transition: none;
   }
 
-  .b-title {
+  /* Title first and never squeezed; the time stays on one line under it, smaller, and drops out of short blocks
+     (the hover tooltip still has it). */
+  .b-title,
+  .b-time {
+    flex-shrink: 0;
     overflow: hidden;
-    font-weight: 500;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .b-title {
+    font-weight: 500;
+  }
+
   .b-time {
     color: var(--text-secondary);
+    font-size: 10.5px;
+  }
+
+  .block.short .b-time {
+    display: none;
   }
 
   .block.study { border-left-color: #8e90f5; background: rgb(142 144 245 / 0.16); }

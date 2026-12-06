@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod claude_work;
 pub mod control;
 pub mod jobs;
 pub mod launcher;
@@ -209,6 +210,17 @@ fn handle_dump(app: &AppHandle, text: &str) -> Reply {
         log_err(engine.store().add_item(Some(dump), "instant", "Stop talking", "", "done", "Quiet now"));
         changed(app);
         return Reply::Opened { name: "Quiet now".into() };
+    }
+    // "What's left?": what Claude's Code sessions are doing, read from disk (no model) and always said aloud, a
+    // sentence at a time as each is voiced.
+    if claude_work::asks(text) {
+        let items = log_err(engine.store().briefing()).unwrap_or_default();
+        let jobs = |status: &str| items.iter().filter(|i| i.kind == "job" && i.status == status).count();
+        let answer = claude_work::report(claude_work::sessions(), (jobs("running"), jobs("queued")));
+        log_err(engine.store().add_item(Some(dump), "answer", text, text, "done", &answer));
+        tell(narrate::Line::Overview(answer));
+        changed(app);
+        return Reply::Routed { count: 1 };
     }
     // An app's name on its own ("Google Chrome", "Claude") opens it, before quick commands can read "google …" as
     // a web search.
@@ -1071,7 +1083,7 @@ fn worth_acting(text: &str) -> bool {
 /// Whether a phrase is something Engine does instantly with no model: a quick command, "stop everything", or
 /// opening one exact app or shortcut. Those run the moment they're heard.
 fn instant_command(engine: &Engine, text: &str) -> bool {
-    if quick::parse(text).is_some() || quick::stop_all(text) || quick::hush(text) || winctl::parse(text).is_some() {
+    if quick::parse(text).is_some() || quick::stop_all(text) || quick::hush(text) || winctl::parse(text).is_some() || claude_work::asks(text) {
         return true;
     }
     let aliases = engine.aliases().unwrap_or_default();
