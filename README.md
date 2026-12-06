@@ -21,7 +21,7 @@
 Use Git Bash on Windows. Install Rust, Node.js 22+ and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
-git clone --branch codex/engine-ascii --single-branch https://github.com/neelsatish/engine.git
+git clone https://github.com/neelsatish/engine.git
 cd engine/showcase/tauri
 (cd sidecar && npm ci)
 ./build.sh dev
@@ -32,7 +32,7 @@ The Windows panel opens with **Ctrl + Shift + F8**. Change the binding under **S
 
 On a fresh install, select a provider under **Model** and choose your Obsidian vault under **Second brain**. Turn on the wake word in **Listening** to use **Hey Engine**. On Windows, hold **Ctrl + Alt** and circle part of the screen to share that area with Engine.
 
-The original Engine app lives on the [master branch](https://github.com/neelsatish/engine/tree/master). Engine Desktop retains the upstream [AGPL-3.0 license](LICENSE).
+The original app is available in the [archived default branch](https://github.com/neelsatish/engine/tree/codex/backup-engine-master-2026-12-06), with its later local changes on the [original app updates branch](https://github.com/neelsatish/engine/tree/codex/engine-original-updates). Engine Desktop retains the upstream [AGPL-3.0 license](LICENSE).
 
 ## How it works
 

@@ -63,7 +63,7 @@ assert.match(guide, /ready: \(\) => \(ai\.ver\(\) === 'live' \? ai\.geminiOn\(\)
 assert.match(guide, /if \(live\) ai\.key = 'gemini';/, 'Live shows the Gemini key field straight away');
 assert.match(guide, /\.\.\.\(gem \? \[ai\.geminiCard\(gem\)\] : \[\]\)/, 'Classic lists a Gemini card after the sign-ins');
 assert.match(guide, /name: 'ai',[^\n]*ready: \(\) => ai\.ready\(\)/);
-assert.match(guide, /'sizes', 'ai-version'\]\)/, 'arrow keys move between Classic and Live');
+assert.match(guide, /for \(const id of \[[^\]\r\n]*'ai-version'[^\]\r\n]*\]\) \$\(id\)\.addEventListener\('keydown',/, 'the Classic and Live picker gets the keyboard handler');
 // Setup's "How should I reply?" step in Live: no Text or Voice pick, Continue on, and the voice picker saves the Live
 // voice (ob_livevoice → setLiveVoice → config.liveVoice, which the Live call reads), shown from obState's liveVoice.
 assert.match(side, /m\.type === 'ob_livevoice'\) \{ if \(setLiveVoice\(config, m\.voice, GEMINI_VOICES\)\) saveConfig\(\); obState\(\); \}/);
