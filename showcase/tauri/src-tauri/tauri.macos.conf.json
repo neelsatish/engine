@@ -1,9 +1,9 @@
 {
   "bundle": {
     "externalBin": [
-      "binaries/jarvis-voice",
-      "binaries/jarvis-hands",
-      "binaries/jarvis-node"
+      "binaries/engine-voice",
+      "binaries/engine-hands",
+      "binaries/engine-node"
     ],
     "macOS": {
       "dmg": {
@@ -22,7 +22,7 @@
         }
       },
       "hardenedRuntime": true,
-      "entitlements": "Jarvis.entitlements"
+      "entitlements": "Engine.entitlements"
     }
   }
 }

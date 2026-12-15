@@ -1,11 +1,11 @@
 {
-  "name": "jarvis-sidekick",
-  "description": "The Jarvis agent: a Node sidecar for the Jarvis desktop app (based on Roamies)",
+  "name": "engine-sidekick",
+  "description": "The Engine agent: a Node sidecar for the Engine desktop app (based on Roamies)",
   "private": true,
   "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "https://github.com/EricTechPro/jarvis.git",
+    "url": "https://github.com/neelsatish/engine.git",
     "directory": "showcase/tauri/sidecar"
   },
   "type": "module",

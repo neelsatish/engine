@@ -1,11 +1,13 @@
-# The in-app updater's second address: the newest published release's latest.json, on the `updates` branch and served
-# by raw.githubusercontent.com. The updater tries it when GitHub's release links time out (they have, for hours, while
-# raw files and the API kept working). Runs when a release is published, or by hand.
 name: Update feed
 
-# Neutralized for Jarvis: in-app updates are off, so this only runs by hand and nothing reads the feed.
 on:
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Engine release tag
+        required: true
 
 permissions:
   contents: write
@@ -16,20 +18,33 @@ concurrency:
 
 jobs:
   feed:
+    if: github.event_name == 'workflow_dispatch' || (startsWith(github.event.release.tag_name, 'engine-v') && !github.event.release.prerelease)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Put the newest release's latest.json on the updates branch
+      - name: Publish the signed update manifest
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          TAG=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
-          mkdir feed && cd feed
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json
-          # Only a feed the updater can read goes out.
-          node -e 'const j = JSON.parse(require("fs").readFileSync("latest.json", "utf8")); if (!j.version || !Object.keys(j.platforms ?? {}).length) process.exit(1)'
+          [[ "$TAG" =~ ^engine-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid Engine release tag"; exit 1; }
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+            --jq 'if .isDraft or .isPrerelease then error("Only stable published releases can update Engine") else true end'
+          mkdir manifest feed
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json -D manifest
+          node -e 'const j = require("./manifest/latest.json"); const win = j.platforms?.["windows-x86_64"]; if ("engine-v" + j.version !== process.env.TAG || !win?.signature || !win?.url?.startsWith("https://")) throw Error("Invalid Windows update manifest")'
+          cd feed
           git init -q -b updates
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add latest.json
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote origin refs/heads/updates | grep -q .; then
+            git fetch --depth=1 origin updates
+            git reset --hard FETCH_HEAD
+            previous=$(node -p 'require("./latest.json").version')
+            current=${TAG#engine-v}
+            if [ "$(printf '%s\n' "$previous" "$current" | sort -V | tail -1)" != "$current" ]; then exit 0; fi
+          fi
+          cp ../manifest/latest.json latest.json
+          git add latest.json
+          if git diff --cached --quiet; then exit 0; fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Update feed: $TAG"
-          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:updates
-          echo "updates branch now serves $TAG"
+          git push origin HEAD:updates

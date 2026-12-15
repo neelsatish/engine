@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { aboutJarvis } from '../about.mjs';
+import { aboutEngine } from '../about.mjs';
 
-// The app's manual for about_jarvis: each platform's own wording, and only the features this copy has.
-const base = { name: 'JARVIS', looks: ['JARVIS', 'GlayOS', 'Sarah'], mac: false, linux: false, snap: false, pointer: false, voice: false, hotkeys: false };
-const mac = aboutJarvis({ ...base, mac: true, snap: true, pointer: true, voice: true, hotkeys: true, wake: true });
-const win = aboutJarvis(base);
-const linux = aboutJarvis({ ...base, linux: true, voice: true, wake: true });
+// The app's manual for about_engine: each platform's own wording, and only the features this copy has.
+const base = { name: 'Engine', mac: false, linux: false, snap: false, pointer: false, voice: false, hotkeys: false };
+const mac = aboutEngine({ ...base, mac: true, snap: true, pointer: true, voice: true, hotkeys: true, wake: true });
+const win = aboutEngine(base);
+const linux = aboutEngine({ ...base, linux: true, voice: true, wake: true });
 assert.match(mac, /lives in the menu bar at the top of the screen/);
-assert.match(mac, /Show JARVIS, Ask JARVIS…, Ask About an Area…, Stop, Quit Jarvis/);
+assert.match(mac, /Show Engine, Ask Engine…, Ask About an Area…, Stop, Quit Engine/);
 assert.doesNotMatch(mac, /Appearance \(Look:/);
 assert.match(mac, /Wake word \(say "Hey Engine"/);
 assert.match(mac, /Voice Provider: Fish Audio, Gemini or VoiceStudio/);
@@ -24,7 +24,7 @@ for (const t of [mac, win, linux]) assert.ok(!/Behavior \(|, Voice \(/.test(t), 
 assert.match(win, /Model \(.*Ollama and LM Studio, each with Connect or Disconnect.*Another server with Add server.*Its models can see images/);
 for (const t of [mac, win, linux]) {
   assert.match(t, /Save Diagnostics/);
-  assert.match(t, /github\.com\/EricTechPro\/jarvis/);
+  assert.match(t, /github\.com\/neelsatish\/engine/);
   assert.ok(!/\$\{|undefined/.test(t), 'every part is filled in');
 }
 console.log('about tests: passed');

@@ -40,6 +40,10 @@ for (const bad of ['ENOENT: no such file or directory', 'Unexpected token < in J
 
 // When it resets: the platform's own words first, else a cool-down by kind
 assert.equal(limitFrom(err('429'), now).until, now + COOLDOWN.limit);
+assert.equal(limitFrom(err('429'), now).reportedReset, false);
+const claudeLimit = limitFrom(err("You've hit your 5-hour limit · resets 10:40pm (Asia/Kolkata)"), now);
+assert.equal(claudeLimit.reportedReset, true);
+assert.equal(claudeLimit.until, new Date(2026, 10, 16, 22, 40).getTime());
 assert.equal(limitFrom(err('insufficient_quota'), now).until, now + COOLDOWN.credit);
 assert.equal(limitFrom(err('overloaded'), now).until, now + COOLDOWN.busy);
 assert.equal(resetAt(err('x', { headers: { 'retry-after': '90' } }), 'x', now), now + 90_000);

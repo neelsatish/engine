@@ -1,4 +1,4 @@
-// Voice helper for Jarvis (macOS). Watches ⌃⌥, captures the mic and transcribes on-device with
+// Voice helper for Engine (macOS). Watches ⌃⌥, captures the mic and transcribes on-device with
 // Apple's SpeechAnalyzer (macOS 26+, works with Siri and Dictation off; SFSpeechRecognizer before that).
 // A session never ends while ⌃⌥ is held: it ends on release (push-to-talk), or for hands-free
 // (quick tap) on a pause or the next press-and-release. Hold ⌃⌥ = push-to-talk (release sends). Quick tap = hands-free
@@ -39,7 +39,7 @@ enum ClickTarget {
         }
         return false
     }
-    /// The roles under a point and its app (empty when it can't be read); nil for Jarvis' own windows.
+    /// The roles under a point and its app (empty when it can't be read); nil for Engine' own windows.
     static func at(_ p: CGPoint) -> (roles: [String], app: String)? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.25)
@@ -68,7 +68,7 @@ func log(_ s: String) {
 private let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
 func wakeLog(_ s: String) { log("wake \(clock.string(from: Date())): \(s)") }
 
-let dryRun = ProcessInfo.processInfo.environment["JARVIS_VOICE_DRYRUN"] == "1"
+let dryRun = ProcessInfo.processInfo.environment["ENGINE_VOICE_DRYRUN"] == "1"
 
 // --test-live <wav>: the recording stands in for the room, played in real time to whatever is listening (wake or a
 // take), with the wake word on and nothing muted. Runs the real paths end to end; exits 15 s after the recording ends.
@@ -615,10 +615,10 @@ final class Voice {
     private var finishTimer: Timer?
     private let feed = Feed()
     private var configObserver: NSObjectProtocol?
-    // Wake word: on in settings; held off while Jarvis answers and speaks; resting just after a take.
+    // Wake word: on in settings; held off while Engine answers and speaks; resting just after a take.
     private var wakeOn = false
     var wakeHold = false {
-        didSet { if wakeOn && wakeHold != oldValue { wakeLog(wakeHold ? "paused while Jarvis answers" : "resumed") } }
+        didSet { if wakeOn && wakeHold != oldValue { wakeLog(wakeHold ? "paused while Engine answers" : "resumed") } }
     }
     private var wakeLoud = 0.0, wakeLevelAt = 0.0 // seconds loud enough to be speech in this wake window
     private var wakeCooldownUntil = 0.0, wakeRetryAt = 0.0, wakeAt = 0.0
@@ -849,7 +849,7 @@ final class Voice {
     // whether it's on something that does something, so the drawing goes with the screen it was about. A global
     // monitor, not the button state, so a tap-to-click (shorter than a frame) isn't missed.
     private var clickMonitor: Any?
-    private let clickQueue = DispatchQueue(label: "jarvis.voice.clicks")
+    private let clickQueue = DispatchQueue(label: "engine.voice.clicks")
     var watchClicks = false {
         didSet {
             guard watchClicks != oldValue else { return }
@@ -906,7 +906,7 @@ final class Voice {
             else if wakeAllowed(now) { startWake(now) }
         case .wake:
             if let c = started { stopWake(); arm(now, highlight: c == .highlight); return }
-            if !wakeOn || wakeHold { stopWake(); return } // while Jarvis answers, the mic stays open but unheard
+            if !wakeOn || wakeHold { stopWake(); return } // while Engine answers, the mic stays open but unheard
             let paused = !wakeText.isEmpty && now - heardAt > Self.wakePause && now - voiceAt > Self.wakePause / 2
             // The 30 s refresh waits for a quiet moment, so it can't split "Hey" from "Engine".
             let quiet = now - voiceAt > Self.wakePause / 2 && now - heardAt > Self.wakePause
@@ -980,8 +980,8 @@ final class Voice {
         // The drawing layer first (highlight only): starting the mic below holds this thread for a moment (longer
         // with Bluetooth), and a drag begun in that moment would otherwise land in the app underneath.
         if highlight { ink.setArmed(true) }
-        // JARVIS_VOICE_DRYRUN_TEXT: what a dry run "hears", to test what goes out with the words (like pen marks).
-        if dryRun { best = ProcessInfo.processInfo.environment["JARVIS_VOICE_DRYRUN_TEXT"] ?? ""; return }
+        // ENGINE_VOICE_DRYRUN_TEXT: what a dry run "hears", to test what goes out with the words (like pen marks).
+        if dryRun { best = ProcessInfo.processInfo.environment["ENGINE_VOICE_DRYRUN_TEXT"] ?? ""; return }
         if liveMode { return } // the call's mic is opened by live_capture, not by the chord
         // Already allowed: start the mic now so the first word isn't lost. Otherwise wait until
         // the press is clearly a talk (hold or tap), so shortcuts like ⌃⌥S never trigger a prompt.
@@ -1402,7 +1402,7 @@ final class Voice {
 
 // ---------- one-shot permission modes (used by the setup guide) ----------
 // --perms prints the current state; --request <mic|speech|screen> asks, then prints the state.
-// Run as a child of Jarvis, so macOS attributes the prompts and grants to Jarvis.
+// Run as a child of Engine, so macOS attributes the prompts and grants to Engine.
 func permStatus() -> [String: Any] {
     func av(_ s: AVAuthorizationStatus) -> String { s == .authorized ? "granted" : s == .notDetermined ? "unknown" : "denied" }
     func sp(_ s: SFSpeechRecognizerAuthorizationStatus) -> String { s == .authorized ? "granted" : s == .notDetermined ? "unknown" : "denied" }
@@ -1462,7 +1462,7 @@ if args.contains("--test-wake") {
     check("That's it. Hey Engine, open Mail", "open Mail")
     check("HEY ENGINE! What's on today?", "What's on today?")
     check("Hey Engine\u{2019} open notes", "open notes")
-    check("Hey Jarvis", nil)
+    check("Hey Engine", nil)
     check("Hey Travis", nil)
     check("Hey Service", nil)
     check("Hey Harvey", nil)
@@ -1755,11 +1755,11 @@ Thread.detachNewThread {
         // The listening pill beside the cursor: off while the notch capsule shows it instead.
         case "pill": if let on = msg["on"] as? Bool { DispatchQueue.main.async { voice.wave.off = !on; if !on { voice.wave.hide() } } }
         case "wake": if let on = msg["on"] as? Bool { DispatchQueue.main.async { voice.setWake(on) } }
-        // The name after "Hey" (empty: Jarvis). Only whether it's custom is logged, never the word.
+        // The name after "Hey" (empty: Engine). Only whether it's custom is logged, never the word.
         case "wake_name":
             let word = msg["word"] as? String ?? ""
             DispatchQueue.main.async { log(WakeWord.setName(word) ? "wake name: \(WakeWord.custom == nil ? "Engine" : "custom")" : "wake name refused") }
-        // Jarvis is answering or speaking: don't listen for the phrase (it mustn't wake itself).
+        // Engine is answering or speaking: don't listen for the phrase (it mustn't wake itself).
         case "wake_hold": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { voice.wakeHold = on }
         case "mute": if let on = msg["on"] as? Bool { DispatchQueue.main.async { OutputMute.enabled = on; if !on { OutputMute.end() } } }
         // The speech language for takes: a locale id such as "ar-SA", or "auto" / "" for the Mac's own languages.
@@ -1775,7 +1775,7 @@ Thread.detachNewThread {
         default: break
         }
     }
-    // Jarvis quit: never leave the Mac muted.
+    // Engine quit: never leave the Mac muted.
     DispatchQueue.main.sync { OutputMute.end() }
     exit(0)
 }

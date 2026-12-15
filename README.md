@@ -16,6 +16,12 @@
 
 </div>
 
+## Windows installer
+
+**[Download Engine for Windows x64](https://github.com/neelsatish/engine/releases/latest/download/Engine-windows-x64-setup.exe)** · [Release notes](https://github.com/neelsatish/engine/releases/latest)
+
+Run the installer, then press **Ctrl + Shift + F8** to open the panel. The **App** menu shows the installed version and checks for signed updates.
+
 ## Build Engine
 
 Use Git Bash on Windows. Install Rust, Node.js 22+ and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
@@ -25,8 +31,10 @@ git clone https://github.com/neelsatish/engine.git
 cd engine/showcase/tauri
 (cd sidecar && npm ci)
 ./build.sh dev
-./src-tauri/target/debug/jarvis.exe --panel  # Windows
+./src-tauri/target/debug/engine.exe --panel  # Windows
 ```
+
+Build the Windows installer from `showcase/tauri` with `./build.sh release --target x86_64-pc-windows-msvc --bundles nsis`. Use Tauri CLI 2.12 or later for releases. GitHub Actions builds a draft release from the matching `engine-v…` tag and signs updates when `TAURI_SIGNING_PRIVATE_KEY` is configured. Publishing the draft updates the channel used by installed apps.
 
 The Windows panel opens with **Ctrl + Shift + F8**. Change the binding under **Shortcuts → Open panel**.
 
@@ -40,12 +48,12 @@ The original app is available in the [archived default branch](https://github.co
 # how-it-works.md
 
 1. Hold ⌃ + ⌥ and talk
-2. Jarvis reads your notes
+2. Engine reads your notes
 3. It answers out loud
 4. It points, draws or clicks
 ```
 
-<p align="center"><img src="docs/art/jarvis-shows-you-how.gif" width="49%" alt="Jarvis rings the button to click"> <img src="docs/art/jarvis-explains.gif" width="49%" alt="Jarvis sketches an answer on screen"></p>
+<p align="center"><img src="docs/art/engine-shows-you-how.gif" width="49%" alt="Engine rings the button to click"> <img src="docs/art/engine-explains.gif" width="49%" alt="Engine sketches an answer on screen"></p>
 
 ## Second brain
 
@@ -116,7 +124,7 @@ Risky things start off. Defaults:
 
 ## Settings
 
-- Starters to copy into `~/Jarvis/Data/settings.json` (keys stay in the keychain): [Classic](docs/settings.classic.example.json), [Live](docs/settings.live.example.json)
+- Starters to copy into `~/Engine Data/Data/settings.json` (keys stay in the keychain): [Classic](docs/settings.classic.example.json), [Live](docs/settings.live.example.json)
 
 ---
 
@@ -128,6 +136,6 @@ Risky things start off. Defaults:
 - License: [AGPL-3.0](LICENSE). Share source if you ship changes
 - Other licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
-<sub>Art by Ken Kai. Not affiliated with Marvel, Disney or Valve. [Takedown request](https://github.com/EricTechPro/jarvis/issues)</sub>
+<sub>Art by Ken Kai. Not affiliated with Marvel, Disney or Valve. [Takedown request](https://github.com/neelsatish/engine/issues)</sub>
 
 <p align="center"><sub>Made by Eric Tech</sub></p>

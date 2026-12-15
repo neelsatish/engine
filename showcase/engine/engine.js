@@ -1,6 +1,6 @@
 // Engine’s V8 avatar uses the same drawing and pose interface as the other Sidekick looks.
 (() => {
-  const R = window.Jarvis;
+  const R = window.Engine;
   const TAU = Math.PI * 2;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -78,7 +78,7 @@
       '             ',
     ],
   };
-  R.engineIcons = ['jarvis', ...Object.keys(ICONS)];
+  R.engineIcons = ['engine', ...Object.keys(ICONS)];
 
   function variant(k, cx, cy, hx, hy, st) {
     const rows = ICONS[st.icon];
@@ -109,7 +109,7 @@
     flame: ['..#...', '..##..', '.###.#', '.#####', '######', '##.###', '#...##', '.####.'],
   };
 
-  R.jarvis = {
+  R.engine = {
     // Voice level: rises while it talks or hears you, settles to a slow breath otherwise.
     level(st) {
       const t = st.t;

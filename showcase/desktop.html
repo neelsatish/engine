@@ -8,7 +8,7 @@
   @font-face { font-family: "JetBrains Mono"; src: url("onboarding/fonts/jetbrains-mono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
   /* Arabic (Readex Pro): the letters of an Arabic reply, which JetBrains Mono has none of. */
   @font-face {
-    font-family: "Jarvis Arabic";
+    font-family: "Engine Arabic";
     src: url("onboarding/fonts/readex-pro-arabic.woff2") format("woff2");
     font-weight: 160 700;
     font-display: swap;
@@ -16,7 +16,7 @@
     unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F;
   }
   @font-face {
-    font-family: "Jarvis Arabic RTL";
+    font-family: "Engine Arabic RTL";
     src: url("onboarding/fonts/readex-pro-arabic.woff2") format("woff2");
     font-weight: 160 700;
     font-display: swap;
@@ -34,28 +34,28 @@
 </head>
 <body>
 <canvas id="stage" aria-label="Engine desktop overlay"></canvas>
-<script src="jarvis/core.js"></script>
-<script src="jarvis/markdown.js"></script>
-<script src="jarvis/sfx.js"></script>
-<script src="jarvis/voice-out.js"></script>
-<script src="jarvis/glass.js"></script>
-<script src="jarvis/minis.js"></script>
-<script src="jarvis/agent-home.js"></script>
-<script src="jarvis/agent.js"></script>
-<script src="jarvis/agent-tools.js"></script>
-<script src="jarvis/agent-cards.js"></script>
-<script src="jarvis/agent-panel.js"></script>
-<script src="jarvis/jarvis.js"></script>
-<script src="jarvis/10-dither.js"></script>
-<script src="jarvis/12-sidekick.js"></script>
-<script>Jarvis.bootDesktop(document.getElementById("stage")); document.fonts.load('500 13px "JetBrains Mono"'); document.fonts.load('500 13px "Jarvis Arabic"', 'م'); document.fonts.load('500 13px "Jarvis Arabic RTL"', 'م ');</script>
-<script src="jarvis/ink3d.js"></script>
-<script src="jarvis/world.js"></script>
-<script src="jarvis/ink.js"></script>
-<script src="jarvis/sidebar.js"></script>
-<script src="jarvis/pen.js"></script>
-<script src="jarvis/ask-bar.js"></script>
-<script src="jarvis/notch.js"></script>
-<script src="jarvis/host.js"></script>
+<script src="engine/core.js"></script>
+<script src="engine/markdown.js"></script>
+<script src="engine/sfx.js"></script>
+<script src="engine/voice-out.js"></script>
+<script src="engine/glass.js"></script>
+<script src="engine/minis.js"></script>
+<script src="engine/agent-home.js"></script>
+<script src="engine/agent.js"></script>
+<script src="engine/agent-tools.js"></script>
+<script src="engine/agent-cards.js"></script>
+<script src="engine/agent-panel.js"></script>
+<script src="engine/engine.js"></script>
+<script src="engine/10-dither.js"></script>
+<script src="engine/12-sidekick.js"></script>
+<script>Engine.bootDesktop(document.getElementById("stage")); document.fonts.load('500 13px "JetBrains Mono"'); document.fonts.load('500 13px "Engine Arabic"', 'م'); document.fonts.load('500 13px "Engine Arabic RTL"', 'م ');</script>
+<script src="engine/ink3d.js"></script>
+<script src="engine/world.js"></script>
+<script src="engine/ink.js"></script>
+<script src="engine/sidebar.js"></script>
+<script src="engine/pen.js"></script>
+<script src="engine/ask-bar.js"></script>
+<script src="engine/notch.js"></script>
+<script src="engine/host.js"></script>
 </body>
 </html>

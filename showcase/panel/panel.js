@@ -215,7 +215,7 @@
     const now = $('now');
     const status = state.model ? `${s.text} · ${state.model.name}` : s.text;
     if (now.textContent !== status) now.textContent = now.title = status;
-    $('ver').textContent = `v${state.version}`;
+    $('ver').textContent = `Engine v${state.version}`;
     updateButton();
     $('app-menu').classList.toggle('has-update', !!state.update.available);
     react();
@@ -230,12 +230,13 @@
     const u = state.update, b = $('head-update'), v = u.available;
     const fresh = u.result?.ok && Date.now() - (u.result.at ?? 0) < FRESH;
     const [label, aria, kind, off] =
-      u.done ? ['Done', `Jarvis ${u.done} is installed. Restarting`, 'ghost', true]
-      : u.installing ? ['Updating…', `Installing Jarvis ${v}`, 'ghost', true]
-      : v ? (u.page ? [`Get ${v}`, `Open the download page for Jarvis ${v}`, 'primary', false] : [`Update to ${v}`, `Install Jarvis ${v} and restart`, 'primary', false])
+      u.done ? ['Done', `Engine ${u.done} is installed. Restarting`, 'ghost', true]
+      : u.installing ? ['Updating…', `Installing Engine ${v}`, 'ghost', true]
+      : v ? (u.page ? [`Get ${v}`, `Open the download page for Engine ${v}`, 'primary', false] : [`Update to ${v}`, `Install Engine ${v} and restart`, 'primary', false])
       : u.checking ? ['Checking…', 'Checking for updates', 'ghost', true]
       : u.result?.off ? ['Updates off', 'Updates are off in this build', 'ghost', true]
-      : fresh ? ['Up to date', `Jarvis ${state.version} is up to date`, 'ghost', true]
+      : u.result?.unpublished ? ['Check again', 'No signed update has been published yet. Check again', 'ghost', false]
+      : fresh ? ['Up to date', `Engine ${state.version} is up to date`, 'ghost', true]
       : u.result ? ['Check again', "Couldn't check for updates. Check again", 'ghost', false]
       : ['Check for updates', 'Check for updates', 'ghost', false];
     b.hidden = false; b.textContent = label; b.disabled = off;
@@ -265,8 +266,8 @@
     if (sr) { if (why) sr.textContent = ` (${why})`; else sr.remove(); }
   }
 
-  // ---------------------------------------------------------------- live Jarvis
-  // The same LED renderer as on the desktop and in the setup guide, drawn small: one in the header (Jarvis
+  // ---------------------------------------------------------------- live Engine
+  // The same LED renderer as on the desktop and in the setup guide, drawn small: one in the header (Engine
   // you have, reacting to what's going on) and one per look on the Appearance page. One loop draws them all,
   // only while the panel is up and each canvas is on screen.
   const LED = [[14, 12, 21], [58, 53, 102], [111, 127, 196], [142, 144, 245], [214, 210, 255]];
@@ -279,11 +280,11 @@
     think: (t) => ({ arms: 1, tl: [-0.08, 0.5 + Math.sin(t * 2) * 0.03], tr: [0.98, 0.34], mouth: Math.sin(t * 0.9) > 0.6 ? 'o' : 'flat', brow: 'raised' }),
     concerned: () => ({ arms: 0.7, tl: [-0.45, 0.95], tr: [0.45, 0.95], mouth: 'frown', brow: 'raised' }),
   };
-  // A Jarvis on a canvas of w×h CSS px: the one on screen at half scale (the app's unit, every dot half size), so
+  // A Engine on a canvas of w×h CSS px: the one on screen at half scale (the app's unit, every dot half size), so
   // each size shows its own art (the full face, the small one, the pointer) at its real size next to the others.
   const ZOOM = 0.5, UNIT = 340;
-  function liveJarvis(canvas, w, h, { look = 'jarvis', y = 0.56, form = 'default', zoom = ZOOM } = {}) {
-    if (!window.Jarvis?.ditherKit) return null;
+  function liveEngine(canvas, w, h, { look = 'engine', y = 0.56, form = 'default', zoom = ZOOM } = {}) {
+    if (!window.Engine?.ditherKit) return null;
     const dpr = Math.min(2, devicePixelRatio || 1);
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
@@ -297,7 +298,7 @@
     let K = null, clock = 0, actUntil = 0;
     const me = {
       pose: null, look, form,
-      kit: Jarvis.ditherKit({
+      kit: Engine.ditherKit({
         id: 'panel', label: 'Panel', matrix: true, pixel: 1.3, glow: 0.55, speed: 80, pal: LED,
         // busy: no acts of its own; pose: whatever's going on, except while it's acting something out.
         plugin: (kit) => { K = kit; return { busy: () => true, pose: () => (clock < actUntil ? null : POSES[me.pose]?.(clock) ?? null) }; },
@@ -333,8 +334,8 @@
   }
   requestAnimationFrame(loop);
 
-  // The header's Jarvis: your look, reacting to what's going on. A short line beside it when something changes.
-  const avatar = liveJarvis($('avatar'), 64, 56, { y: 0.55 });
+  // The header's Engine: your look, reacting to what's going on. A short line beside it when something changes.
+  const avatar = liveEngine($('avatar'), 64, 56, { y: 0.55 });
   let quipTimer = 0, seen = { look: null, update: null, opened: 0 };
   function quip(text, secs = 2.6) {
     const q = $('saying'), n = $('by');
@@ -347,15 +348,33 @@
     avatar.pose = state.busy ? 'think' : state.status.state === 'off' ? 'concerned' : null;
     avatar.setLook(state.look);
     avatar.setForm(state.size);
-    if (state.update.available && state.update.available !== seen.update && seen.look) { avatar.act('hype'); quip(`Jarvis ${state.update.available} is here!`); }
+    if (state.update.available && state.update.available !== seen.update && seen.look) { avatar.act('hype'); quip(`Engine ${state.update.available} is here!`); }
     seen.look = state.look; seen.update = state.update.available;
   }
 
   // ---------------------------------------------------------------- Home
+  const providerState = { limit: 'Usage limit reached', credit: 'Out of credit', busy: 'Provider overloaded', auth: 'Sign-in needed', missing: 'Model unavailable', down: 'Provider unavailable' };
+  function healthCard(h) {
+    const pick = (p) => [p?.provider, p?.model].filter(Boolean).join(' · ');
+    const formatter = (at) => new Intl.DateTimeFormat(undefined, {
+      ...(new Date(at).toDateString() !== new Date().toDateString() ? { month: 'short', day: 'numeric' } : {}),
+      hour: 'numeric', minute: '2-digit',
+    }).format(at);
+    const status = h.limit ? providerState[h.limit.kind] : !h.connected ? 'Not connected' : h.ready ? 'Ready' : 'Choose a model';
+    return el('section', { className: 'provider-health', 'aria-labelledby': 'provider-health-title' },
+      el('div', { className: 'status-row' },
+        el('h2', { id: 'provider-health-title', textContent: 'Provider health' }),
+        link('Models', () => show('model', true), { k: 'provider-health-models', aria: 'Open model settings' })),
+      el('p', {}, el('b', {}, pick(h.primary) || 'Default provider'), ' · ', status,
+        h.limit?.until ? ` · ${h.limit.kind === 'limit' && h.limit.reportedReset ? 'Resets' : 'Retry after'} ${formatter(h.limit.until)}` : ''),
+      h.using ? el('p', {}, 'Using backup ', el('b', {}, pick(h.using)))
+        : el('p', {}, h.backup ? ['Ready backup ', el('b', {}, pick(h.backup))] : state.fallbacks?.on ? 'No backup ready' : 'Backups off'));
+  }
   function home() {
     const mac = state.os === 'mac';
     const panelKeys = state.shortcuts?.keys.find(({ id }) => id === 'panel')?.words;
     return [
+      state.providerHealth ? healthCard(state.providerHealth) : null,
       el('section', { className: 'engine-home', 'aria-labelledby': 'commands-heading' },
         el('h2', { id: 'commands-heading', textContent: 'Quick actions' }),
         el('div', { className: 'actions' },
@@ -364,18 +383,36 @@
             aria: state.askKeys ? `Ask ${state.name}, or tap ${state.askKeys} anywhere` : `Ask ${state.name}`, title: state.askKeys ? `Or tap ${state.askKeys} anywhere` : null }),
           btn('Show list', () => act('list', true), { k: 'list' }),
           state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
-          state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
+          (state.actionLog?.active ?? state.busy) ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
           mac ? null : btn('Show cursor', () => act('show', true), { k: 'show' })),
         panelKeys ? el('button', { className: 'panel-shortcut', type: 'button', 'data-k': 'panel-shortcut', on: { click: () => show('shortcuts', true) } },
           'Open panel', el('span', { className: 'keycaps' }, panelKeys.split('+').map((key) => el('kbd', {}, key)))) : null),
       recentList(),
     ].flat();
   }
-  function recentList() {
-    const { box, nav } = paged('recent', state.recent, (r) => el('li', { className: `item ${r.kind}` },
-      el('span', { className: 'mark', 'aria-hidden': 'true' }),
+  const stepStatus = { now: 'In progress', ok: 'Done', bad: 'Unfinished' };
+  function activityPage() {
+    const log = state.actionLog ?? { active: state.busy, running: [], plan: [], recent: [] };
+    const tasks = log.running.length ? log.running : [log.live ? 'Live session open' : log.active ? 'Working' : 'Idle'];
+    return [
+      el('section', { className: 'action-current', 'aria-labelledby': 'action-log-heading' },
+        el('div', { className: 'status-row' }, el('h2', { id: 'action-log-heading', textContent: 'Action log' }),
+          log.active ? btn('Stop', () => act('stop'), { k: 'stop-activity', aria: 'Stop current task' }) : null),
+        el('ul', { className: 'action-running', role: 'status' }, tasks.map((text) => el('li', { dir: 'auto' }, text)))),
+      log.plan.length ? group('Plan', null, null, el('ol', { className: 'action-plan' }, log.plan.map(({ text, state }) =>
+        el('li', {}, el('span', { dir: 'auto' }, text), el('small', {}, stepStatus[state] ?? 'Planned'))))) : null,
+      group('History', null, null, log.recent.length
+        ? el('ul', { className: 'list', 'aria-label': 'Action history' }, log.recent.map(activityRow))
+        : el('p', { className: 'empty', textContent: 'No actions yet.' })),
+    ];
+  }
+  function activityRow(r) {
+    return el('li', { className: `item ${r.kind}` }, el('span', { className: 'mark', 'aria-hidden': 'true' }),
       el('span', { className: 'text', dir: 'auto', textContent: r.kind === 'ask' ? `“${r.text}”` : r.text, title: r.text }),
-      el('span', { className: 'meta', textContent: ago(r.at) })), { label: 'Recent' });
+      el('span', { className: 'meta', textContent: ago(r.at) }));
+  }
+  function recentList() {
+    const { box, nav } = paged('recent', state.recent, activityRow, { label: 'Recent' });
     return [
       el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('h2', { textContent: 'Recent' })), box),
       foot(state.usage ? el('p', { className: 'usage', textContent: `Today: ${state.usage.requests} request${state.usage.requests === 1 ? '' : 's'} · ${tokens(state.usage.tokens)} tokens` }) : null, nav),
@@ -593,7 +630,7 @@
         el('span', { className: 'acct-name' }, p.label, p.on ? el('span', { className: 'led on', role: 'img', 'aria-label': p.method === 'local' ? 'Connected' : 'Signed in', 'data-tip': p.method === 'local' ? 'Connected' : 'Signed in' }) : null),
         p.on ? el('span', { className: 'row-btns' },
           p.key ? changeKey(p) : null,
-          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from Jarvis`))
+          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from Engine`))
           : state.loggingIn === p.id ? el('span', { className: 'waiting', textContent: 'Signing in…' })
           : p.method === 'oauth' ? (p.key ? el('span', { className: 'links' }, signIn(p), addKey(p)) : signIn(p))
           : addKey(p)),
@@ -735,7 +772,7 @@
       if (!t) {
         const cv = el('canvas', { 'aria-hidden': 'true' });
         const b = el('button', { className: 'px looktile', type: 'button', role: 'radio', 'data-k': `look:${id}` }, cv, el('span', { className: 'name', textContent: name }));
-        const r = liveJarvis(cv, 104, 76, { look: id, y: 0.55, form: state.size, zoom: 0.75 });
+        const r = liveEngine(cv, 104, 76, { look: id, y: 0.55, form: state.size, zoom: 0.75 });
         t = { b, r, waved: 0 };
         const wave = () => { if (r && Date.now() - t.waved > 3500) { t.waved = Date.now(); r.act('wave'); } };
         b.addEventListener('pointerenter', wave);
@@ -1147,7 +1184,7 @@
   }
 
   // ---------------------------------------------------------------- render
-  const PANES = { home, memory, abilities: abilitiesPage, secondbrain: secondBrainPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, whatsnew: whatsNewPage };
+  const PANES = { home, activity: activityPage, memory, abilities: abilitiesPage, secondbrain: secondBrainPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, whatsnew: whatsNewPage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
@@ -1264,7 +1301,11 @@
     if (k) { next.focus(); setTimeout(() => document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus(), 200); }
   });
   // The recent list's "2m ago" stays true while it's open.
-  setInterval(() => { if (tab === 'home' && !document.hidden) render(); }, 30000);
+  setInterval(() => {
+    if (document.hidden) return;
+    if (tab === 'home' && state?.providerHealth?.limit?.until <= Date.now()) send({ type: 'panel_refresh' });
+    if (tab === 'home' || tab === 'activity') render();
+  }, 30000);
 
   // Switching on and off. main.rs calls these as it shows the window and before it hides it. One listener, and it
   // only acts on the animation that's playing now: a close cut short (the window hides on the last frame, which
@@ -1277,7 +1318,7 @@
   });
   window.__panelOpen = (fromBottom = false) => {
     body.classList.remove('shut', 'shutting', 'opening');
-    // Jarvis switches on with the panel, and waves if it's been a while.
+    // Engine switches on with the panel, and waves if it's been a while.
     if (avatar) { avatar.kit.vanish(null, true); setTimeout(() => { avatar.appear(); if (Date.now() - seen.opened > 10 * 60e3) setTimeout(() => avatar.act('wave'), 500); seen.opened = Date.now(); }, REDUCED.matches ? 0 : 120); }
     body.classList.toggle('from-bottom', !!fromBottom);
     if (REDUCED.matches) return render(null, false);
@@ -1357,7 +1398,7 @@
         { at: at - 9.4 * 60e3, kind: 'ask', text: 'what does this error mean' },
       ],
       usage: { requests: 14, tokens: 31240 },
-      facts: [{ id: 'f1', text: 'Prefers short answers in the morning' }, { id: 'f2', text: 'Working on the Jarvis 1.0 launch, due end of month' }, { id: 'f3', text: 'Has a cat called Miso' }],
+      facts: [{ id: 'f1', text: 'Prefers short answers in the morning' }, { id: 'f2', text: 'Working on the Engine launch, due end of month' }, { id: 'f3', text: 'Has a cat called Miso' }],
       commitments: [{ id: 'c1', text: 'Send the launch email', when: 'Fri 7 Nov, 10:00', overdue: false }, { id: 'c2', text: 'Book the dentist', when: 'Mon 3 Nov, 09:00', overdue: true }],
       jobs: [{ id: 'j1a2b3c', title: 'Tech news', paused: false, next: 'Thu 6 Nov, 08:00', repeat: 'weekdays', last: 'Last: Summed up 6 stories on AI chips and a Mac update', bad: false },
         { id: 'j4d5e6f', title: 'Tidy Downloads', paused: true, next: 'Paused', repeat: 'Fri', last: "Didn't run: Allow File Edits & Commands is off", bad: true }],
@@ -1367,7 +1408,7 @@
         { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
-      name: 'Engine', look: 'jarvis', looks: [['jarvis', 'Original'], ['brackets', 'Brackets'], ['diamond', 'Diamond'], ['signal', 'Signal']],
+      name: 'Engine', look: 'engine', looks: [['engine', 'Original'], ['brackets', 'Brackets'], ['diamond', 'Diamond'], ['signal', 'Signal']],
       size: 'cursor',
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.
@@ -1400,6 +1441,16 @@
     };
     if (q.has('busy')) Object.assign(s, { busy: true, status: { state: 'busy', text: 'Reading notes.md' } });
     if (q.has('empty')) Object.assign(s, { recent: [], facts: [], commitments: [], jobs: [], skills: [], connections: [], usage: null });
+    s.providerHealth = {
+      primary: { provider: 'Anthropic', model: 'Claude Haiku 5.5' }, connected: true, ready: true,
+      limit: q.has('limit') ? { kind: 'limit', until: at + 18 * 60e3, reportedReset: true } : null,
+      backup: { provider: 'Gemini', model: 'Gemini Flash' },
+    };
+    s.actionLog = {
+      active: s.busy, running: s.busy ? ['Reading a window'] : [],
+      plan: s.busy ? [{ text: 'Find the active window', state: 'ok' }, { text: 'Read the relevant text', state: 'now' }] : [],
+      recent: s.recent.filter((r) => r.kind !== 'ask'),
+    };
     if (q.has('many')) {
       const things = ['Prefers short answers', 'Drinks oat flat whites', 'Works late on Thursdays', 'Has a cat called Miso', 'Training for a 10k in March', 'Learning Japanese', 'Uses Figma for design', 'Ships on Fridays', 'Allergic to peanuts', 'Sister is called Ana'];
       s.facts = Array.from({ length: 100 }, (_, i) => ({ id: `f${i}`, text: `${things[i % things.length]}${i >= things.length ? ` (${Math.floor(i / things.length) + 1})` : ''}` }));
@@ -1431,7 +1482,7 @@
       if (cmd === 'pick_folder') return '/Users/you/Documents/Notes';
       if (cmd !== 'sidecar_send') return null;
       console.log('[preview] would send', JSON.stringify(args.msg));
-      // A look change comes back as new state, as from the sidecar, so Jarvis's reaction can be seen.
+      // A look change comes back as new state, as from the sidecar, so Engine's reaction can be seen.
       if (args.msg?.type === 'copy_problem') setTimeout(() => window.__panel({ kind: 'copied', which: 'problem', ok: q.get('copy') !== 'fail' }), 150);
       const id = args.msg?.id ?? '';
       if (id.startsWith('size:')) { s.size = id.slice(5); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }

@@ -1,4 +1,4 @@
-// What Jarvis is doing and has done, in plain words, for the panel: "Reading notes.md" while a tool runs,
+// What Engine is doing and has done, in plain words, for the panel: "Reading notes.md" while a tool runs,
 // then "Read notes.md" in the recent list. Only names a file, app or site,
 // never a path, a command or what was typed.
 // Either slash, whatever the OS: a Windows path must never show in full on a Mac, or the other way round.
@@ -65,6 +65,12 @@ export function createActivity({ max = 12, now = () => Date.now() } = {}) {
     // What it's doing right now (the newest tool still running), or null.
     doing() { return [...running.values()].filter(Boolean).at(-1)?.[0] ?? null; },
     // The request ended: the ids of tools that never reported back (it was cancelled mid-call).
-    stopped() { const left = [...running.keys()]; running.clear(); return left; },
+    active() { return [...running.values()].filter(Boolean).map(([text]) => text); },
+    stopped() {
+      const left = [...running.keys()];
+      for (const [text] of [...running.values()].filter(Boolean)) add('stopped', `Stopped: ${text}`);
+      running.clear();
+      return left;
+    },
   };
 }

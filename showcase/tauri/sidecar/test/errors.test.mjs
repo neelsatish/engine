@@ -25,7 +25,7 @@ const lines = everyLine({ who: 'ChatGPT' });
 assert.equal(new Set(lines.map((l) => l.code)).size, lines.length, 'each cause has its own code');
 for (const l of lines) assert.match(l.code, /^E[1-7][0-9A-F]$/);
 
-// ---- a cause Jarvis doesn't know: the area's code in the line, and Copy details offered
+// ---- a cause Engine doesn't know: the area's code in the line, and Copy details offered
 for (const area of AREA_NAMES) {
   const p = explain(area, new Error('zxqv never seen before'), { who: 'ChatGPT' });
   assert.equal(p.known, false);
@@ -42,7 +42,7 @@ const circular = {}; circular.self = circular;
 const NASTY = [
   '{ "error": { "message": "Incorrect thing", "type": "weird_error", "param": null, "code": "nope" } }',
   '<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr>cloudflare</body></html>',
-  'TypeError: Cannot read properties of undefined (reading \'x\')\n    at prompt (file:///Applications/Jarvis.app/sidekick.mjs:882:17)\n    at async run (node:internal/x:1:1)',
+  'TypeError: Cannot read properties of undefined (reading \'x\')\n    at prompt (file:///Applications/Engine.app/sidekick.mjs:882:17)\n    at async run (node:internal/x:1:1)',
   'x'.repeat(5000),
   `zxqv ${'{"a":"b"},'.repeat(600)}`,
   '', null, undefined, 0, 404, NaN, {}, [], circular, { message: { nested: '"quoted"' } }, Symbol('s').toString(), () => 'fn',
@@ -88,7 +88,9 @@ const CASES = [
   ['sign-in', new Error("Claude sign-in didn't finish. Try again."), 'Claude', "Claude sign-in didn't finish. Try again."],
   ['reply', new Error('401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'), 'Anthropic', 'My Anthropic login stopped working. Sign in again.'],
   ['reply', new Error('Not logged in'), 'OpenAI', 'My OpenAI login stopped working. Sign in again.'],
-  ['reply', new Error('429 Too Many Requests: rate limit reached'), 'OpenAI', "I've hit this model's usage limit. Pick another model."],
+  ['reply', new Error('429 Too Many Requests: rate limit reached'), 'OpenAI', 'Usage limit reached. Try later or switch provider.'],
+  ['reply', new Error("You've hit your 5-hour limit · resets 10:40pm (Asia/Kolkata)"), 'Claude', 'Usage limit reached. Try later or switch provider.'],
+  ['reply', new Error("You've hit your weekly limit"), 'Claude', 'Usage limit reached. Try later or switch provider.'],
   ['reply', new Error('You exceeded your current quota (insufficient_quota)'), 'OpenAI', 'This account is out of credit. Top up or switch model.'],
   ['reply', new Error('529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'), 'Anthropic', 'Anthropic is having trouble right now. Try again soon.'],
   ['reply', new Error('prompt is too long: 250000 tokens > 200000 maximum'), 'Anthropic', 'This chat got too long. Start a new one.'],
@@ -110,17 +112,17 @@ const CASES = [
   ['key', new Error("secret-tool isn't installed (it comes in libsecret-tools on Debian and Ubuntu, libsecret on Fedora and Arch)"), 'x', 'Install secret-tool (libsecret), then try again.', 'keyring'],
   ['key', new Error('401 Incorrect API key provided'), 'x', "That key didn't work. Copy it again and retry."],
   ['key', Object.assign(new Error("EACCES: permission denied, open '/Users/jane/.gg/auth.json'"), { code: 'EACCES' }), 'x', "The key didn't save to disk. Try again."],
-  ['update', 'error sending request for url (https://github.com/EricTechPro/jarvis/releases/latest/download/latest.json)', 'x', "The update didn't download. Check your internet."],
+  ['update', 'error sending request for url (https://github.com/neelsatish/engine/releases/latest/download/latest.json)', 'x', "The update didn't download. Check your internet."],
   ['update', 'Could not fetch a valid release JSON from the remote', 'x', "Couldn't check for updates. Check your internet."],
   ['update', 'The signature verification failed', 'x', "The update didn't pass its safety check. Try again later."],
   ['update', 'Permission denied (os error 13)', 'x', "I couldn't replace the app. Reinstall it from GitHub."],
   ['update', 'No space left on device (os error 28)', 'x', 'Not enough disk space for the update. Free some up.'],
   ['hearing', 'The network connection was lost.', 'x', 'Speech recognition needs the internet. Try again.'],
-  ['hearing', 'Load model from parakeet.onnx failed', 'x', "My voice model didn't load. Restart Jarvis."],
+  ['hearing', 'Load model from parakeet.onnx failed', 'x', "My voice model didn't load. Restart Engine."],
   ['screen', new Error('Screen Recording permission is off'), 'x', 'I need Screen Recording permission for that.'],
-  ['screen', new Error("Jarvis didn't answer in time."), 'x', 'The screenshot took too long. Try again.'],
+  ['screen', new Error("Engine didn't answer in time."), 'x', 'The screenshot took too long. Try again.'],
   ['diagnostics', Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }), 'x', 'Not enough disk space for the diagnostics file.'],
-  ['diagnostics', Object.assign(new Error("EACCES: permission denied, open '/Users/jane/Downloads/jarvis-diagnostics.log'"), { code: 'EACCES' }), 'x', "I couldn't write the diagnostics file there."],
+  ['diagnostics', Object.assign(new Error("EACCES: permission denied, open '/Users/jane/Downloads/engine-diagnostics.log'"), { code: 'EACCES' }), 'x', "I couldn't write the diagnostics file there."],
 ];
 for (const [area, err, who, text, store] of CASES) {
   const p = explain(area, err, { who, store });
@@ -142,11 +144,11 @@ const who = { home: '/Users/jane', user: 'jane' };
 const leaky = new Error('POST https://api.example.com/v1?api_key=SECRETVALUE failed for jane.doe@example.com with Authorization: Bearer abcdefghijklmnop123456 and sk-ant-REDACTME1234567890abcdef and eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJlLXZhbHVl in /Users/jane/.gg/auth.json {"refresh_token":"rt-0123456789"}');
 const problem = { ...explain('sign-in', leaky, { who: 'ChatGPT' }), area: 'sign-in', at: Date.UTC(2026, 10, 11, 9, 30) };
 const details = detailsText(problem, { version: '0.1.40', os: 'macOS 15.1 (darwin arm64)' }, who);
-assert.match(details, /^Jarvis error E10 \(sign-in\)\nVersion: 0\.1\.40\nOS: macOS 15\.1 \(darwin arm64\)\nTime: 2026-11-11T09:30:00\.000Z\nShown: Sign-in didn't work \(E10\)\. Try again\.\n\n/);
+assert.match(details, /^Engine error E10 \(sign-in\)\nVersion: 0\.1\.40\nOS: macOS 15\.1 \(darwin arm64\)\nTime: 2026-11-11T09:30:00\.000Z\nShown: Sign-in didn't work \(E10\)\. Try again\.\n\n/);
 for (const secret of ['SECRETVALUE', 'jane.doe', 'abcdefghijklmnop123456', 'REDACTME', 'eyJhbGciOiJSUzI1NiJ9', '/Users/jane', 'rt-0123456789']) assert.ok(!details.includes(secret), `${secret} is scrubbed`);
 assert.match(details, /POST https:\/\/api\.example\.com\/v1\?api_key=<redacted> failed for <email>/);
 assert.ok(detailsText({ ...problem, raw: 'y'.repeat(20000) }, {}, who).length < 6400, 'details stay a pasteable size');
-assert.match(detailsText(undefined), /^Jarvis error \? \(\?\)/, 'nothing to report still makes text');
+assert.match(detailsText(undefined), /^Engine error \? \(\?\)/, 'nothing to report still makes text');
 
 // Regression: prompt() kept readyAgent()'s message in a local `problem`, hiding problem(), so a failed request
 // crashed with "problem is not a function" instead of saying what went wrong.

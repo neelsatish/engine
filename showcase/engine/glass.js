@@ -1,12 +1,12 @@
 // The card look shared by the Sidekick's own UI (bubbles, the thinking tag, task tags, the step list): the same
 // stepped corners, a violet edge and dark surface and JetBrains Mono as the drawings' cards (ink.js) and the reminders.
 (() => {
-  const R = window.Jarvis;
+  const R = window.Engine;
   if (!R || typeof document === 'undefined') return;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const ACC = '#8e90f5', HOT = '#f4f2ff', MID = '#8f92ee', DEEP = '#3a3566', EDGE = 'rgba(42, 37, 64,0.6)';
   const GLASS = 'rgba(19, 16, 28,0.94)', TEXT = '#eceaf6', DIM = '#9f9ab8', CORAL = '#f0718a', NOTE = '#f2a4b5';
-  const MONO = '"JetBrains Mono", "Jarvis Arabic", ui-monospace, monospace';
+  const MONO = '"JetBrains Mono", "Engine Arabic", ui-monospace, monospace';
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const rgba = (h, a) => `rgba(${hex(h).join(',')},${a})`;
 

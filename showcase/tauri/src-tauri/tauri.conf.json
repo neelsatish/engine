@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Engine Desktop",
-  "version": "0.2.12",
-  "identifier": "com.erictech.jarvis",
+  "productName": "Engine",
+  "version": "0.2.13",
+  "identifier": "com.neelsatish.engine",
   "build": {
     "frontendDist": "../dist"
   },
@@ -32,7 +32,16 @@
     },
     "createUpdaterArtifacts": false,
     "externalBin": [
-      "binaries/jarvis-node"
+      "binaries/engine-node"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBNDc3ODZGRjlGQjlBNEIKUldSTG12djViM2hIU3ZWRjUxY3BFOHRDdSszaHZNMUFxV3FzS3ZZelVWbjFvbnJzYmZkcm4xMTcK",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://raw.githubusercontent.com/neelsatish/engine/updates/latest.json"
+      ]
+    }
   }
 }

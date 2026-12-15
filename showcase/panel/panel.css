@@ -383,9 +383,19 @@ html, body { height: 100%; background: transparent; }
 }
 
 /* Arabic and Hebrew in a list (dir=auto on the text): the Arabic font first, for its own word spacing. */
-.item .text:dir(rtl) { font-family: "Jarvis Arabic RTL", var(--mono); }
+.item .text:dir(rtl) { font-family: "Engine Arabic RTL", var(--mono); }
 
 .engine-home { display: grid; gap: 10px; }
+.provider-health { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); background: var(--panel); }
+.provider-health p { margin: 0; color: var(--ink-2); font-size: var(--t-small); overflow-wrap: anywhere; }
+.provider-health b { color: var(--ink); font-weight: 500; }
+.status-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.action-current { position: sticky; top: 0; z-index: 1; padding-block: 4px 8px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.action-running { margin: 4px 0 0; padding: 0; list-style: none; color: var(--ink-2); }
+.action-plan { margin: 0; padding-inline-start: 24px; }
+.action-plan li { padding: 4px 0; overflow-wrap: anywhere; }
+.action-plan small { display: block; color: var(--ink-3); }
+.item.stopped .mark { background: var(--danger); }
 .engine-home h2, #pane-home .ghead h2 { color: var(--pane-label); }
 .actions .btn { min-height: 40px; white-space: normal; }
 .panel-shortcut {

@@ -7,9 +7,9 @@
       "vcruntime/vcruntime140_1.dll": "vcruntime140_1.dll"
     },
     "externalBin": [
-      "binaries/jarvis-voice",
-      "binaries/jarvis-hands",
-      "binaries/jarvis-node"
+      "binaries/engine-voice",
+      "binaries/engine-hands",
+      "binaries/engine-node"
     ]
   }
 }

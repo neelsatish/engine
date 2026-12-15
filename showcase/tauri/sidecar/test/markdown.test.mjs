@@ -1,11 +1,11 @@
-// Markdown in the Sidekick's replies (showcase/jarvis/markdown.js, shared with the overlay). Run: npm test
+// Markdown in the Sidekick's replies (showcase/engine/markdown.js, shared with the overlay). Run: npm test
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
 const ctx = vm.createContext({});
-vm.runInContext(fs.readFileSync(new URL('../../../jarvis/markdown.js', import.meta.url), 'utf8'), ctx);
-const md = ctx.Jarvis.md;
+vm.runInContext(fs.readFileSync(new URL('../../../engine/markdown.js', import.meta.url), 'utf8'), ctx);
+const md = ctx.Engine.md;
 const plain = (o) => JSON.parse(JSON.stringify(o));
 
 // inline

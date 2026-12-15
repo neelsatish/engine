@@ -16,13 +16,13 @@ assert.doesNotMatch(guide, /id="looks"|id="sizes"/);
 assert.match(panel, /nav-appearance/);
 assert.doesNotMatch(guide + panel + desktop, /people\.js/);
 
-globalThis.window = { Jarvis: {} };
-new Function(src('../../../jarvis/jarvis.js'))();
-const { jarvis, engineIcons } = window.Jarvis;
-assert.deepEqual(engineIcons, ['jarvis', 'brackets', 'diamond', 'signal']);
+globalThis.window = { Engine: {} };
+new Function(src('../../../engine/engine.js'))();
+const { engine, engineIcons } = window.Engine;
+assert.deepEqual(engineIcons, ['engine', 'brackets', 'diamond', 'signal']);
 const cells = (icon, mode = null) => {
   const pixels = new Map();
-  jarvis.cursor({ L: 4, put: (x, y, level) => {
+  engine.cursor({ L: 4, put: (x, y, level) => {
     assert.ok(Number.isFinite(x) && Number.isFinite(y) && level >= 0 && level <= 4);
     const key = [Math.round(x), Math.round(y)].join(',');
     pixels.set(key, Math.max(level, pixels.get(key) ?? 0));
@@ -31,32 +31,32 @@ const cells = (icon, mode = null) => {
 };
 const signatures = engineIcons.map((id) => JSON.stringify([...cells(id)]));
 assert.equal(new Set(signatures).size, engineIcons.length, 'every icon has distinct artwork');
-assert.deepEqual(cells('jarvis'), cells('unknown'), 'legacy appearances use the original cursor');
+assert.deepEqual(cells('engine'), cells('unknown'), 'legacy appearances use the original cursor');
 for (const id of engineIcons) {
   assert.equal(cells(id).get('46,43'), 4, 'the exact pointing hotspot stays visible');
   assert.notDeepEqual(cells(id, 'listen'), cells(id), 'listening has visible feedback');
 }
 console.log('Engine cursor icon tests: passed');
 
-// Regression: a selected stage canvas showed as a grey box around Jarvis (WebKit tints selected canvases).
+// Regression: a selected stage canvas showed as a grey box around Engine (WebKit tints selected canvases).
 assert.match(src('../../../desktop.html'), /canvas \{[^}]*-webkit-user-select: none; user-select: none;[^}]*\}/);
 
 // Regression: after a drawing the Sidekick stopped following the cursor and hopped away from it instead.
 {
-  const agent = src('../../../jarvis/agent.js'), rel = agent.slice(agent.indexOf('async release()'), agent.indexOf('place: (x, y) =>'));
+  const agent = src('../../../engine/agent.js'), rel = agent.slice(agent.indexOf('async release()'), agent.indexOf('place: (x, y) =>'));
   assert.match(agent, /pen\.follow = !!station\.byCursor/, 'take() remembers whether it was following the cursor');
   assert.match(rel, /if \(pen\.follow && presence\.ptr\) station\.byCursor = presence\.ptr\.slice\(\)/, 'release() goes back to following');
 }
 
 // The bubbles, tags and step list draw with glass.js, so the overlay loads it before them.
 {
-  const page = src('../../../desktop.html'), at = (f) => page.indexOf(`jarvis/${f}`);
+  const page = src('../../../desktop.html'), at = (f) => page.indexOf(`engine/${f}`);
   assert.ok(at('glass.js') > 0 && at('glass.js') < at('agent.js') && at('glass.js') < at('agent-cards.js'), 'desktop.html loads glass.js before agent.js and agent-cards.js');
 }
 
 // Regression: the hands trailed behind the body when it moved fast (they sprang after screen points, not body ones).
 {
-  const kit = src('../../../jarvis/10-dither.js');
+  const kit = src('../../../engine/10-dither.js');
   assert.match(kit, /spring\(h\.o, tg\[0\] \* R, tg\[1\] \* R/, 'hands spring in the body\'s own space');
   assert.match(kit, /h\.y = m\.y \+ oy \+ h\.o\.y/, 'and ride its hop once');
   assert.match(kit, /lerp\(sx, bx \+ h\.o\.x, arms\)/, 'hands are drawn from where the body is drawn');

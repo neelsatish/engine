@@ -70,8 +70,10 @@ export function limitFrom(err, now = Date.now()) {
   if (!text) return null;
   const kind = CREDIT.test(text) ? 'credit' : LIMIT.test(text) ? 'limit' : BUSY.test(text) ? 'busy' : AUTH.test(text) ? 'auth' : MISSING.test(text) ? 'missing' : DOWN.test(text) ? 'down' : null;
   if (!kind) return null;
-  const at = resetAt(err, text, now) ?? now + COOLDOWN[kind];
-  return { kind, until: Math.min(now + 24 * HOUR, Math.max(now + 30_000, at)) };
+  const reset = resetAt(err, text, now);
+  const at = reset ?? now + COOLDOWN[kind];
+  const until = Math.min(now + 24 * HOUR, Math.max(now + 30_000, at));
+  return { kind, until, reportedReset: reset === until };
 }
 
 /** Why, in a few words, for telling the user (and the model taking over). */
@@ -84,17 +86,19 @@ export const isQuota = (kind) => kind === 'limit' || kind === 'credit';
 
 /** The platforms (key: the provider) and single models (key: 'provider:model') that can't be used now, until when. */
 export function createLimits({ now = () => Date.now() } = {}) {
-  const until = new Map(), kinds = new Map();
-  const live = () => { const t = now(); for (const [k, v] of until) if (v <= t) { until.delete(k); kinds.delete(k); } };
+  const entries = new Map();
+  const live = () => { const t = now(); for (const [k, v] of entries) if (v.until <= t) entries.delete(k); };
   return {
-    mark(key, ms, kind = 'limit') { if (ms >= (until.get(key) ?? 0)) { until.set(key, ms); kinds.set(key, kind); } },
-    isLimited(key) { live(); return until.has(key); },
-    until(key) { live(); return until.get(key) ?? null; },
-    kind(key) { live(); return kinds.get(key) ?? null; },
-    clear(key) { until.delete(key); kinds.delete(key); },
-    list() { live(); return [...until].map(([key, ms]) => ({ key, until: ms, kind: kinds.get(key) })); },
+    mark(key, until, kind = 'limit', reportedReset = false) {
+      if (until >= (entries.get(key)?.until ?? 0)) entries.set(key, { key, until, kind, ...(reportedReset ? { reportedReset } : {}) });
+    },
+    isLimited(key) { live(); return entries.has(key); },
+    until(key) { live(); return entries.get(key)?.until ?? null; },
+    kind(key) { live(); return entries.get(key)?.kind ?? null; },
+    clear(key) { entries.delete(key); },
+    list() { live(); return [...entries.values()]; },
     /** { until, kind } for a pick ({ provider, spec }) that's unavailable (its model first, else its platform), or null. */
-    infoFor(p) { live(); const key = until.has(p.spec) ? p.spec : until.has(p.provider) ? p.provider : null; return key ? { key, until: until.get(key), kind: kinds.get(key) } : null; },
+    infoFor(p) { live(); return entries.get(p.spec) ?? entries.get(p.provider) ?? null; },
   };
 }
 

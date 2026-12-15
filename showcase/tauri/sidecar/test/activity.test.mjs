@@ -49,8 +49,12 @@ a.start('5', 'web_search', {}); a.stopped(); assert.equal(a.doing(), null);
   b.start('s1', 'take_screenshot', { target: 'CapCut' }); b.start('p1', 'plan_steps', {}); b.start('r1', 'read_window', {});
   b.end('r1', false);
   assert.equal(b.doing(), 'Looking at CapCut', 'a tool with no line never hides the one still running');
+  assert.deepEqual(b.active(), ['Looking at CapCut']);
   assert.deepEqual(b.stopped(), ['s1', 'p1'], 'the ones that never finished, so their tags can be ended');
   assert.equal(b.doing(), null);
+  assert.deepEqual(b.active(), []);
+  assert.equal(b.recent[0].kind, 'stopped');
+  assert.equal(b.recent[0].text, 'Stopped: Looking at CapCut');
   assert.deepEqual(b.stopped(), [], 'nothing left after');
 }
 console.log('activity tests: passed');

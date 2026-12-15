@@ -1,4 +1,4 @@
-// Menu-bar-only shell for the jarvis. One transparent, always-on-top, click-through webview per
+// Menu-bar-only shell for the engine. One transparent, always-on-top, click-through webview per
 // monitor; a Node sidecar (gg-agent) is the brain and owns the tray menu, settings and logins.
 // No Dock icon (LSUIElement + Accessory policy) and no taskbar entries on Windows/Linux.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -86,7 +86,7 @@ static INK_WAIT: AtomicBool = AtomicBool::new(false);
 static WRITE_CHORD: AtomicU8 = AtomicU8::new(0);
 /// The panel hotkey used a regular key that the modifier tap poll might have missed.
 static PANEL_HOTKEY_PRESSED: AtomicBool = AtomicBool::new(false);
-/// The cursor is over something clickable in an overlay (a card, its buttons): a click there is on Jarvis, not the app below.
+/// The cursor is over something clickable in an overlay (a card, its buttons): a click there is on Engine, not the app below.
 pub(crate) static OVERLAY_HOT: AtomicBool = AtomicBool::new(false);
 
 fn is_overlay(label: &str) -> bool {
@@ -111,7 +111,7 @@ fn to_overlays(app: &AppHandle, msg: &Value) {
     if shows_answer(msg) {
         to_voice(app, &json!({ "cmd": "handoff" }));
     }
-    let js = format!("window.__jarvisHost&&__jarvisHost({msg})");
+    let js = format!("window.__engineHost&&__engineHost({msg})");
     for (label, w) in app.webview_windows() {
         if is_overlay(&label) {
             #[cfg(windows)]
@@ -137,7 +137,7 @@ fn to_onboarding(app: &AppHandle, msg: &Value) {
 
 // ---------- commands called by the page ----------
 
-/// Jarvis came on screen in this overlay (on), or left it: Esc is held only meanwhile.
+/// Engine came on screen in this overlay (on), or left it: Esc is held only meanwhile.
 #[tauri::command]
 fn esc_watch(app: AppHandle, window: WebviewWindow, on: bool) {
     let label = window.label().to_owned();
@@ -245,7 +245,7 @@ fn other_input_down() -> bool {
     false
 }
 
-/// Windows: leaves an overlay out of every capture, so Jarvis never shows up in its own screenshots, area snaps
+/// Windows: leaves an overlay out of every capture, so Engine never shows up in its own screenshots, area snaps
 /// or the pictures it reads text from.
 #[cfg(target_os = "windows")]
 fn exclude_from_capture(w: &WebviewWindow) {
@@ -340,7 +340,7 @@ fn to_sidekick_buddy(app: &AppHandle, msg: &Value) {
     if msg.get("state").and_then(Value::as_str) != Some("shown") {
         BUDDY_ON.store(false, Ordering::Relaxed);
     }
-    let js = format!("window.__jarvisBuddy&&__jarvisBuddy({msg})");
+    let js = format!("window.__engineBuddy&&__engineBuddy({msg})");
     for (label, w) in app.webview_windows() {
         if is_overlay(&label) {
             let _ = w.eval(&js);
@@ -370,7 +370,7 @@ fn set_typing(app: AppHandle, window: WebviewWindow, on: bool) {
         if !linux::unmanaged_overlay() {
             linux::activate(&window);
         }
-        // Opened from a hotkey (e.g. after an area snap), Jarvis isn't the active app and macOS 14+
+        // Opened from a hotkey (e.g. after an area snap), Engine isn't the active app and macOS 14+
         // ignores plain focus requests, so make the overlay key directly, then ask to activate.
         #[cfg(target_os = "macos")]
         if let Ok(p) = window.ns_window() {
@@ -439,11 +439,11 @@ fn diagnostics(app: &AppHandle) -> Value {
         "webview": tauri::webview_version().ok(),
         "screens": screens,
         "primary": app.primary_monitor().ok().flatten().and_then(|m| m.name().cloned()),
-        "tray_icon": app.tray_by_id("jarvis").and_then(|t| t.rect().ok().flatten()).map(rect),
+        "tray_icon": app.tray_by_id("engine").and_then(|t| t.rect().ok().flatten()).map(rect),
         "panel": panel,
         "windows": app.webview_windows().keys().cloned().collect::<Vec<_>>(),
         "voice_helper": voice_binary().map(|p| p.exists()),
-        "hands_helper": helper_binary("jarvis-hands").map(|p| p.exists()),
+        "hands_helper": helper_binary("engine-hands").map(|p| p.exists()),
         "voice_running": app.state::<Voice>().0.lock().map(|v| v.is_some()).unwrap_or(false),
         "permissions": perms,
         "microphones": mics,
@@ -452,7 +452,7 @@ fn diagnostics(app: &AppHandle) -> Value {
 
 /// Accessibility (reading and controlling other apps) is checked by the hands helper.
 fn accessibility(prompt: bool) -> &'static str {
-    let Some(bin) = helper_binary("jarvis-hands") else { return "unknown" };
+    let Some(bin) = helper_binary("engine-hands") else { return "unknown" };
     let mut cmd = Command::new(bin);
     cmd.arg("trusted");
     if prompt {
@@ -508,7 +508,7 @@ async fn perm_request(kind: String) -> Value {
 #[tauri::command]
 fn open_settings(pane: String) {
     const PANES: [&str; 6] = ["Privacy_Microphone", "Privacy_SpeechRecognition", "Privacy_ScreenCapture", "Privacy_FilesAndFolders", "Privacy_AllFiles", "Privacy_Accessibility"];
-    // explorer hands ms-settings: links to the Settings app. Taskbar: where Jarvis' tray icon is switched on.
+    // explorer hands ms-settings: links to the Settings app. Taskbar: where Engine' tray icon is switched on.
     if cfg!(windows) && (pane == "privacy-microphone" || pane == "taskbar") {
         let _ = hide_console(&mut Command::new("explorer")).arg(format!("ms-settings:{pane}")).spawn();
         return;
@@ -526,7 +526,7 @@ async fn screen_check() -> Value {
         return json!({ "unsupported": true });
     }
     tauri::async_runtime::spawn_blocking(|| {
-        let Some(bin) = helper_binary("jarvis-hands") else { return json!({ "unsupported": true }) };
+        let Some(bin) = helper_binary("engine-hands") else { return json!({ "unsupported": true }) };
         Command::new(bin)
             .arg("screencheck")
             .stdin(Stdio::null())
@@ -541,7 +541,7 @@ async fn screen_check() -> Value {
 }
 
 /// Shows the hands helper's panel under System Settings for one Privacy pane ("accessibility" or
-/// "screen"): Jarvis' icon to drag into the list, in case macOS left it out. Any other kind just
+/// "screen"): Engine' icon to drag into the list, in case macOS left it out. Any other kind just
 /// closes it. The helper waits for Settings to open and leaves once its stdin (held here) closes.
 #[tauri::command]
 fn perm_guide(app: AppHandle, kind: Option<String>) {
@@ -549,8 +549,8 @@ fn perm_guide(app: AppHandle, kind: Option<String>) {
     #[cfg(target_os = "macos")]
     {
         let Some(kind) = kind.filter(|k| k == "accessibility" || k == "screen") else { return };
-        let Some(bin) = helper_binary("jarvis-hands") else { return };
-        // The Jarvis.app around this binary; a dev build has none, so the panel shows text only.
+        let Some(bin) = helper_binary("engine-hands") else { return };
+        // The Engine.app around this binary; a dev build has none, so the panel shows text only.
         let bundle = std::env::current_exe()
             .ok()
             .and_then(|e| e.ancestors().find(|p| p.extension().is_some_and(|x| x == "app")).map(|p| p.to_string_lossy().into_owned()))
@@ -647,7 +647,7 @@ fn onboarding_finish(app: AppHandle, text: String) {
     if let Some(w) = app.get_webview_window(ONBOARDING_LABEL) {
         let _ = w.close();
     }
-    let tray = app.tray_by_id("jarvis").and_then(|t| t.rect().ok().flatten());
+    let tray = app.tray_by_id("engine").and_then(|t| t.rect().ok().flatten());
     let app2 = app.clone();
     // Let the guide window finish closing first, so the drop-in is the only thing moving.
     thread::spawn(move || {
@@ -675,7 +675,7 @@ fn intro_at_tray(app: &AppHandle, tray: Option<tauri::Rect>, text: &str) {
             None => size.width as f64 / scale - 120.0,
         };
         let msg = json!({ "kind": "intro", "x": x, "text": text });
-        let _ = w.eval(format!("window.__jarvisHost&&__jarvisHost({msg})"));
+        let _ = w.eval(format!("window.__engineHost&&__engineHost({msg})"));
         return;
     }
 }
@@ -799,7 +799,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
                 .maximizable(false)
                 .minimizable(cfg!(windows))
                 .decorations(false)
-                // macOS: the first click acts even while another app is active, instead of only activating Jarvis.
+                // macOS: the first click acts even while another app is active, instead of only activating Engine.
                 .accept_first_mouse(true)
                 .always_on_top(!cfg!(windows))
                 .skip_taskbar(!cfg!(windows))
@@ -833,7 +833,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
         }
     };
     #[cfg(not(windows))]
-    let rect = rect.or_else(|| app.tray_by_id("jarvis").and_then(|t| t.rect().ok().flatten()));
+    let rect = rect.or_else(|| app.tray_by_id("engine").and_then(|t| t.rect().ok().flatten()));
     PANEL_FROM_BOTTOM.store(place_panel(app, &w, rect), Ordering::SeqCst);
     PANEL_GEN.fetch_add(1, Ordering::SeqCst);
     PANEL_CLOSING.store(false, Ordering::SeqCst);
@@ -912,7 +912,7 @@ fn tray_scale(app: &AppHandle) -> f64 {
         .ok()
         .flatten()
     };
-    app.tray_by_id("jarvis").and_then(|t| read(&t)).filter(|k| *k > 0.0).unwrap_or(1.0)
+    app.tray_by_id("engine").and_then(|t| read(&t)).filter(|k| *k > 0.0).unwrap_or(1.0)
 }
 #[cfg(not(target_os = "macos"))]
 fn tray_scale(_app: &AppHandle) -> f64 {
@@ -929,7 +929,7 @@ fn set_panel_position(w: &WebviewWindow, x: f64, y: f64, _s: f64) {
 
 // ---------- setup guide window ----------
 
-/// While the setup guide is open Jarvis is a normal app (Dock icon, ⌘Tab), so it's easy to get
+/// While the setup guide is open Engine is a normal app (Dock icon, ⌘Tab), so it's easy to get
 /// back to after a trip to System Settings. Otherwise it lives only in the menu bar.
 fn set_dock(app: &AppHandle, visible: bool) {
     #[cfg(target_os = "macos")]
@@ -964,7 +964,7 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
         .maximizable(false)
         .minimizable(false)
         .center()
-        // macOS: the first click acts even while another app is active, instead of only activating Jarvis.
+        // macOS: the first click acts even while another app is active, instead of only activating Engine.
         .accept_first_mouse(true)
         .focused(true)
         .background_color(tauri::window::Color(14, 12, 21, 255));
@@ -1112,7 +1112,7 @@ fn move_sidekick_to(app: &AppHandle, x: f64, y: f64) {
         let _ = w.set_size(tauri::PhysicalSize::new(mon.size().width, mon.size().height.saturating_sub(1)));
     }
     let _ = w.eval(safe_js(&mon));
-    let _ = w.eval("window.__jarvisMoved&&__jarvisMoved()");
+    let _ = w.eval("window.__engineMoved&&__engineMoved()");
 }
 
 fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
@@ -1134,12 +1134,12 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         let scale = mon.scale_factor();
         let pos = mon.position().to_logical::<f64>(scale);
         let size = mon.size().to_logical::<f64>(scale);
-        let init = format!("window.JARVIS_ONLY=[{}];window.JARVIS_AUTOSOUND=true;window.JARVIS_UNIT=400;", mine.join(","));
+        let init = format!("window.ENGINE_ONLY=[{}];window.ENGINE_AUTOSOUND=true;window.ENGINE_UNIT=400;", mine.join(","));
         // Linux: the page reports its click areas (host.js). Linux and Windows: the window stops a pixel short of the
         // screen, as one of exactly its size is taken for a fullscreen app (GNOME then hides its top bar; Windows
         // draws a strip by an auto-hidden taskbar, #58).
         #[cfg(target_os = "linux")]
-        let init = format!("{init}window.JARVIS_LINUX={:?};", linux::session().name());
+        let init = format!("{init}window.ENGINE_LINUX={:?};", linux::session().name());
         #[cfg(not(target_os = "macos"))]
         let size = tauri::LogicalSize::new(size.width, size.height - 1.0);
         let label = format!("overlay-{gen}-{i}");
@@ -1162,7 +1162,7 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
             .visible_on_all_workspaces(true)
             .skip_taskbar(true)
             // macOS: a click on its bubbles and buttons (Allow, Don't allow) acts even while another app is active,
-            // instead of only activating Jarvis. It stays unfocusable: set_typing decides when it takes the keyboard.
+            // instead of only activating Engine. It stays unfocusable: set_typing decides when it takes the keyboard.
             .accept_first_mouse(true)
             .focused(false)
             .focusable(false)
@@ -1400,7 +1400,7 @@ fn safe_js(mon: &tauri::Monitor) -> String {
     // coordinates (like the window being captured).
     let (ox, oy) = (p.x as f64 / s, p.y as f64 / s);
     let notch = notch_js(ox, z.width as f64 / s, z.height as f64 / s);
-    format!("window.__jarvisSafe&&__jarvisSafe({{top:{top:.0},left:{left:.0},bottom:{bottom:.0},right:{right:.0},ox:{ox:.0},oy:{oy:.0},notch:{notch}}})")
+    format!("window.__engineSafe&&__engineSafe({{top:{top:.0},left:{left:.0},bottom:{bottom:.0},right:{right:.0},ox:{ox:.0},oy:{oy:.0},notch:{notch}}})")
 }
 
 /// A screen as the overlays were laid out for it: where it is and its size (physical pixels), and its scale.
@@ -1418,7 +1418,7 @@ fn screens(monitors: &[tauri::Monitor]) -> Vec<Screen> {
     monitors.iter().map(|m| Screen { pos: (m.position().x, m.position().y), size: (m.size().width, m.size().height), scale: m.scale_factor() }).collect()
 }
 
-/// Why the overlays need building again, or None. `have` overlays are open and `roster` Jarvis want one each, at
+/// Why the overlays need building again, or None. `have` overlays are open and `roster` Engine want one each, at
 /// most one per screen. Never with no screens: while the only display sleeps macOS lists none (it lists active
 /// displays), and the overlays already made are kept for when it wakes.
 fn overlays_stale(built: &[Screen], now: &[Screen], have: usize, roster: usize) -> Option<&'static str> {
@@ -1434,7 +1434,7 @@ fn overlays_stale(built: &[Screen], now: &[Screen], have: usize, roster: usize) 
 }
 
 /// The overlays were built at launch and when the roster changed, and never again. Started while the only display
-/// slept, Jarvis listed no screens, built no overlay and never showed Jarvis (it still talked); a screen plugged
+/// slept, Engine listed no screens, built no overlay and never showed Engine (it still talked); a screen plugged
 /// in or taken away later wasn't followed either. So every 3 s, on the main thread, they're built again when one is
 /// missing or the screens changed.
 fn watch_screens(app: AppHandle) {
@@ -1527,7 +1527,7 @@ fn pump_cursor(app: AppHandle) {
                         };
                         #[cfg(not(target_os = "macos"))]
                         let (x, y) = ((cur.0 - pos.x as f64) / scale, (cur.1 - pos.y as f64) / scale);
-                        let _ = w.eval(format!("window.__jarvisClick&&__jarvisClick({x:.1},{y:.1},{t:.1})"));
+                        let _ = w.eval(format!("window.__engineClick&&__engineClick({x:.1},{y:.1},{t:.1})"));
                     }
                 }
             }
@@ -1575,7 +1575,7 @@ fn pump_cursor(app: AppHandle) {
             }
             sent.insert(label.clone(), (x, y));
             let t = start.elapsed().as_secs_f64() * 1000.0;
-            let _ = w.eval(format!("window.__jarvisPtr&&__jarvisPtr({x:.1},{y:.1},{t:.1})"));
+            let _ = w.eval(format!("window.__enginePtr&&__enginePtr({x:.1},{y:.1},{t:.1})"));
         }
     });
 }
@@ -1607,7 +1607,7 @@ fn menu_items(app: &AppHandle, items: &[Value]) -> tauri::Result<Vec<Box<dyn IsM
 }
 
 fn set_menu(app: &AppHandle, items: &[Value]) {
-    let Some(tray) = app.tray_by_id("jarvis") else { return };
+    let Some(tray) = app.tray_by_id("engine") else { return };
     let built = menu_items(app, items).and_then(|kids| {
         let refs: Vec<&dyn IsMenuItem<Wry>> = kids.iter().map(|b| b.as_ref()).collect();
         Menu::with_items(app, &refs)
@@ -1622,8 +1622,8 @@ fn fallback_menu(app: &AppHandle, status: &str) {
     set_menu(app, &[
         json!({ "id": "status", "label": status, "enabled": false }),
         json!({ "sep": true }),
-        json!({ "id": "restart", "label": "Restart Jarvis" }),
-        json!({ "id": "quit", "label": "Quit Jarvis" }),
+        json!({ "id": "restart", "label": "Restart Engine" }),
+        json!({ "id": "quit", "label": "Quit Engine" }),
     ]);
 }
 
@@ -1637,8 +1637,9 @@ fn helper_binary(name: &str) -> Option<PathBuf> {
 }
 
 fn log_stdio(name: &str) -> Stdio {
-    std::env::var_os("JARVIS_DATA_DIR")
+    std::env::var_os("ENGINE_DATA_DIR")
         .filter(|p| !p.is_empty())
+        .or_else(|| std::env::var_os("JARVIS_DATA_DIR").filter(|p| !p.is_empty()))
         .or_else(|| std::env::var_os("HOME"))
         .or_else(|| std::env::var_os("USERPROFILE"))
         .and_then(|h| log_path(std::path::Path::new(&h), name))
@@ -1650,25 +1651,16 @@ fn log_stdio(name: &str) -> Stdio {
         .unwrap_or_else(Stdio::null)
 }
 
-/// The app's folder: ~/Jarvis. Before the rename it was ~/Roamies, which becomes ~/Jarvis the first time it's
-/// needed when there's no ~/Jarvis yet (datadir.mjs does the same, whichever runs first). If that rename fails, the
-/// old folder is used this run and the next one tries again.
+/// The sidecar migrates data. Until then, keep native logs in the old folder so migration can still see it.
 fn data_root(home: &std::path::Path) -> PathBuf {
-    let root = home.join("Jarvis");
-    let old = home.join("Roamies");
-    if root.exists() || !old.is_dir() {
+    let root = home.join("Engine Data");
+    if root.exists() {
         return root;
     }
-    match std::fs::rename(&old, &root) {
-        Ok(()) => root,
-        Err(e) => {
-            eprintln!("couldn't rename {} to {}: {e}", old.display(), root.display());
-            old
-        }
-    }
+    ["Jarvis", "Roamies"].into_iter().map(|name| home.join(name)).find(|path| path.is_dir()).unwrap_or(root)
 }
 
-/// Where the app's own logs go: ~/Jarvis/Data/logs. Until the sidecar has moved old data out of ~/.gg (datadir.mjs),
+/// Where the app's own logs go: ~/Engine Data/Data/logs. Until the sidecar has moved old data out of ~/.gg (datadir.mjs),
 /// they stay in ~/.gg, so creating the new folder here never makes that move think it's already done.
 fn log_path(home: &std::path::Path, name: &str) -> Option<PathBuf> {
     let data = data_root(home).join("Data");
@@ -1703,7 +1695,7 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
     #[cfg(target_os = "macos")]
     let (supported, on, approval) = {
         use objc2_service_management::{SMAppService, SMAppServiceStatus};
-        let in_apps = exe_s.starts_with("/Applications/") || exe_s.contains("/Applications/Jarvis.app/");
+        let in_apps = exe_s.starts_with("/Applications/") || exe_s.contains("/Applications/Engine.app/") || exe_s.contains("/Applications/Engine.app/");
         if !objc2::available!(macos = 13.0) || !installed || !in_apps {
             (false, false, false)
         } else {
@@ -1729,19 +1721,21 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
         if !installed {
             (false, false, false)
         } else {
-            let add = || { let v = format!("\"{}\"", exe.display()); reg(&["add", KEY, "/v", "Jarvis", "/t", "REG_SZ", "/d", &v, "/f"]) };
-            // Before the rename the entry was "Roamies", pointing at roamies.exe: it's replaced by "Jarvis" (this exe),
-            // so login never starts the old file.
+            let add = || { let v = format!("\"{}\"", exe.display()); reg(&["add", KEY, "/v", "Engine", "/t", "REG_SZ", "/d", &v, "/f"]) };
+            // Keep both previous startup names readable so existing installations can switch them off.
             if reg(&["query", KEY, "/v", "Roamies"]) {
                 reg(&["delete", KEY, "/v", "Roamies", "/f"]);
                 if set != Some(false) { add(); }
             }
             match set {
-                Some(true) => { add(); }
-                Some(false) => { reg(&["delete", KEY, "/v", "Jarvis", "/f"]); }
+                Some(true) => { if add() { reg(&["delete", KEY, "/v", "Jarvis", "/f"]); } }
+                Some(false) => {
+                    reg(&["delete", KEY, "/v", "Engine", "/f"]);
+                    reg(&["delete", KEY, "/v", "Jarvis", "/f"]);
+                }
                 None => {}
             }
-            (true, reg(&["query", KEY, "/v", "Jarvis"]), false)
+            (true, reg(&["query", KEY, "/v", "Engine"]) || reg(&["query", KEY, "/v", "Jarvis"]), false)
         }
     };
     #[cfg(target_os = "linux")]
@@ -1754,12 +1748,10 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
     to_sidecar(app, &json!({ "type": "login_item_status", "supported": supported, "on": on, "approval": approval }));
 }
 
-/// Update checks are off: upstream releases must never replace this build, and there is no signing key or feed.
-/// To turn them on, set this to true, register tauri_plugin_updater in main() and add plugins.updater
-/// (pubkey, endpoints) to tauri.conf.json.
-const UPDATES_ENABLED: bool = false;
+/// Development builds stay out of the production update channel.
+const UPDATES_ENABLED: bool = !cfg!(debug_assertions);
 
-/// Checks the signed update feed (latest.json on the newest GitHub release). With `install`, downloads,
+/// Checks the Engine Desktop update feed. With `install`, downloads,
 /// verifies the signature, swaps the app in place and restarts. Progress goes to the sidecar as update_status.
 fn update(app: &AppHandle, install: bool) {
     use tauri_plugin_updater::UpdaterExt;
@@ -1787,11 +1779,12 @@ fn update(app: &AppHandle, install: bool) {
             Err(e) => Err(e),
         };
         match found {
+            Err(tauri_plugin_updater::Error::ReleaseNotFound) => status("unpublished", json!({})),
             Ok(None) => status("none", json!({})),
             Ok(Some(u)) if !install => status("available", json!({ "version": u.version, "page": by_page })),
             #[cfg(target_os = "linux")]
             Ok(Some(u)) if by_page => {
-                linux::open_releases_page();
+                linux::open_release_page(&u.version);
                 status("page", json!({ "version": u.version }));
             }
             Ok(Some(u)) => {
@@ -1897,9 +1890,9 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         // Live mode (a Gemini Live call, switched on by voice_config's live): live_capture streams the open call's mic
         // (echo-cancelled 16 kHz PCM, back as live_pcm). macOS helper only.
         Some("live_capture") => to_voice(app, &json!({ "cmd": "live_capture", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
-        // `jarvis --talk` (Linux): start a take, or send the one under way.
+        // `engine --talk` (Linux): start a take, or send the one under way.
         Some("talk_toggle") => to_voice(app, &json!({ "cmd": "toggle" })),
-        // Jarvis is answering or speaking: the wake word waits, so it can't wake itself.
+        // Engine is answering or speaking: the wake word waits, so it can't wake itself.
         Some("wake_hold") => to_voice(app, &json!({ "cmd": "wake_hold", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
         // Esc while it's listening: drop the take.
         Some("listen_cancel") => to_voice(app, &json!({ "cmd": "cancel" })),
@@ -1952,7 +1945,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
     }
 }
 
-/// What a second launch asks the running app to do: `jarvis --summon | --list | --talk | --ask | --panel`. They're
+/// What a second launch asks the running app to do: `engine --summon | --list | --talk | --ask | --panel`. They're
 /// for binding to keys in the desktop's keyboard settings, the one kind of global shortcut Wayland lets every app
 /// have. None: a plain launch.
 fn cli_action(args: &[String]) -> Option<&'static str> {
@@ -1961,8 +1954,8 @@ fn cli_action(args: &[String]) -> Option<&'static str> {
 }
 
 /// A second launch quit and handed its arguments over (the single-instance plugin). A plain one summons the
-/// Jarvis and, on Windows and Linux, opens the panel: Windows 11 hides a new tray icon behind the ^ arrow and many
-/// Linux desktops show none, so opening Jarvis again from the Start menu or the app list is the way in.
+/// Engine and, on Windows and Linux, opens the panel: Windows 11 hides a new tray icon behind the ^ arrow and many
+/// Linux desktops show none, so opening Engine again from the Start menu or the app list is the way in.
 fn second_launch(app: &AppHandle, args: &[String]) {
     match cli_action(args) {
         Some("summon") => to_overlays(app, &json!({ "kind": "summon" })),
@@ -1987,7 +1980,7 @@ fn main() {
             let app2 = app.clone();
             let _ = app.run_on_main_thread(move || second_launch(&app2, &args));
         }))
-        // The updater plugin isn't registered: updates are off (UPDATES_ENABLED) and there is no signing key or feed.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(Sidecar(Mutex::new(None)))
         .manage(Roster(Mutex::new(vec!["sidekick".into()])))
@@ -2014,7 +2007,7 @@ fn main() {
             let quit = MenuItem::with_id(app, "quit", "Quit Engine", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&starting, &quit])?;
             // Left click opens the panel; right click shows the short menu.
-            let mut tray = TrayIconBuilder::with_id("jarvis")
+            let mut tray = TrayIconBuilder::with_id("engine")
                 .tooltip("Engine")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -2057,7 +2050,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to run Jarvis")
+        .expect("failed to run Engine")
         .run(|_, e| {
             if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
                 sidecar::QUITTING.store(true, Ordering::SeqCst);
@@ -2079,13 +2072,13 @@ mod tests {
     #[test]
     fn a_second_launch_says_what_it_wants_with_one_flag() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(cli_action(&args(&["jarvis"])), None, "a plain launch");
+        assert_eq!(cli_action(&args(&["engine"])), None, "a plain launch");
         for f in ["summon", "list", "talk", "ask", "panel"] {
-            assert_eq!(cli_action(&args(&["/usr/bin/jarvis", &format!("--{f}")])), Some(f));
+            assert_eq!(cli_action(&args(&["/usr/bin/engine", &format!("--{f}")])), Some(f));
         }
-        assert_eq!(cli_action(&args(&["jarvis", "--verbose", "--talk"])), Some("talk"), "other arguments are skipped");
-        assert_eq!(cli_action(&args(&["jarvis", "talk"])), None, "only as a flag");
-        assert_eq!(cli_action(&args(&["jarvis", "--talks"])), None);
+        assert_eq!(cli_action(&args(&["engine", "--verbose", "--talk"])), Some("talk"), "other arguments are skipped");
+        assert_eq!(cli_action(&args(&["engine", "talk"])), None, "only as a flag");
+        assert_eq!(cli_action(&args(&["engine", "--talks"])), None);
         assert_eq!(cli_action(&args(&["--talk"])), None, "the first argument is the program");
         assert_eq!(cli_action(&args(&[])), None);
     }
@@ -2106,18 +2099,18 @@ mod tests {
         assert!(overlays_stale(&one, &[s(0, 2560)], 1, 1).is_some(), "resolution changed");
         assert!(overlays_stale(&one, &[s(100, 1920)], 1, 1).is_some(), "moved in the arrangement");
         assert!(overlays_stale(&one, &[Screen { scale: 1.0, ..s(0, 1920) }], 1, 1).is_some(), "scale changed");
-        assert_eq!(overlays_stale(&two, &two, 1, 1), None, "two screens and one Jarvis: one overlay is all there is");
-        assert!(overlays_stale(&two, &two, 1, 2).is_some(), "two Jarvis on two screens and one overlay: build");
-        // build_overlays puts every Jarvis on one screen's overlay when there's one screen: counting one overlay per
-        // Jarvis there would rebuild every 3 s, forever.
-        assert_eq!(overlays_stale(&one, &one, 1, 2), None, "two Jarvis on one screen: one overlay holds both");
-        assert!(overlays_stale(&one, &one, 0, 2).is_some(), "two Jarvis on one screen and no overlay: build");
-        assert_eq!(overlays_stale(&one, &one, 0, 0), None, "no Jarvis: no overlay is missing");
+        assert_eq!(overlays_stale(&two, &two, 1, 1), None, "two screens and one Engine: one overlay is all there is");
+        assert!(overlays_stale(&two, &two, 1, 2).is_some(), "two Engine on two screens and one overlay: build");
+        // build_overlays puts every Engine on one screen's overlay when there's one screen: counting one overlay per
+        // Engine there would rebuild every 3 s, forever.
+        assert_eq!(overlays_stale(&one, &one, 1, 2), None, "two Engine on one screen: one overlay holds both");
+        assert!(overlays_stale(&one, &one, 0, 2).is_some(), "two Engine on one screen and no overlay: build");
+        assert_eq!(overlays_stale(&one, &one, 0, 0), None, "no Engine: no overlay is missing");
     }
 
     #[test]
     fn a_helper_log_past_its_limit_starts_again_keeping_one_old_copy() {
-        let dir = std::env::temp_dir().join(format!("jarvis-log-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("engine-log-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (log, old) = (dir.join("sidekick.log"), dir.join("sidekick.log.old"));
         std::fs::write(&log, vec![b'x'; 1000]).unwrap();
@@ -2133,36 +2126,35 @@ mod tests {
     }
 
     #[test]
-    fn app_logs_go_in_the_jarvis_data_folder_once_old_data_has_moved() {
-        let home = std::env::temp_dir().join(format!("jarvis-logpath-{}", std::process::id()));
+    fn app_logs_go_in_the_engine_data_folder_once_old_data_has_moved() {
+        let home = std::env::temp_dir().join(format!("engine-logpath-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join(".gg").join("sidekick")).unwrap();
         assert_eq!(log_path(&home, "sidekick.log"), Some(home.join(".gg").join("sidekick.log")), "old data not moved yet");
-        assert!(!home.join("Jarvis").exists(), "and Data/ isn't created early");
-        std::fs::create_dir_all(home.join("Jarvis").join("Data")).unwrap();
-        let logs = home.join("Jarvis").join("Data").join("logs");
+        assert!(!home.join("Engine Data").exists(), "and Data/ isn't created early");
+        std::fs::create_dir_all(home.join("Engine Data").join("Data")).unwrap();
+        let logs = home.join("Engine Data").join("Data").join("logs");
         assert_eq!(log_path(&home, "sidekick.log"), Some(logs.join("sidekick.log")), "after the move");
         assert!(logs.is_dir(), "the logs folder is made");
         let fresh = home.join("fresh");
         std::fs::create_dir_all(&fresh).unwrap();
-        assert_eq!(log_path(&fresh, "sidekick-voice.log"), Some(fresh.join("Jarvis").join("Data").join("logs").join("sidekick-voice.log")), "a fresh install");
+        assert_eq!(log_path(&fresh, "sidekick-voice.log"), Some(fresh.join("Engine Data").join("Data").join("logs").join("sidekick-voice.log")), "a fresh install");
         let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
-    fn the_old_roamies_folder_becomes_jarvis() {
-        let home = std::env::temp_dir().join(format!("jarvis-rename-{}", std::process::id()));
+    fn native_logs_follow_the_sidecar_data_migration() {
+        let home = std::env::temp_dir().join(format!("engine-legacy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(home.join("Roamies").join("Data").join("logs")).unwrap();
-        std::fs::write(home.join("Roamies").join("Data").join("settings.json"), "{}").unwrap();
-        let logs = home.join("Jarvis").join("Data").join("logs");
-        assert_eq!(log_path(&home, "sidekick.log"), Some(logs.join("sidekick.log")));
-        assert!(home.join("Jarvis").join("Data").join("settings.json").is_file(), "its data came along");
-        assert!(!home.join("Roamies").exists(), "renamed, not copied");
-        // Both there (say, an older copy ran again): ~/Jarvis wins and the old one is left alone.
         std::fs::create_dir_all(home.join("Roamies")).unwrap();
-        assert_eq!(data_root(&home), home.join("Jarvis"));
-        assert!(home.join("Roamies").exists());
+        assert_eq!(data_root(&home), home.join("Roamies"));
+        let legacy = home.join("Jarvis");
+        std::fs::create_dir_all(legacy.join("Data")).unwrap();
+        assert_eq!(log_path(&home, "sidekick.log"), Some(legacy.join("Data").join("logs").join("sidekick.log")));
+        let current = home.join("Engine Data");
+        assert!(!current.exists(), "only the sidecar creates the destination during migration");
+        std::fs::create_dir_all(current.join("Data")).unwrap();
+        assert_eq!(log_path(&home, "sidekick.log"), Some(current.join("Data").join("logs").join("sidekick.log")));
         let _ = std::fs::remove_dir_all(&home);
     }
 }
