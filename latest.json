@@ -1,0 +1,11 @@
+{
+  "version": "0.2.13",
+  "notes": "Engine Desktop for Windows adds provider health, a desktop action log with Stop and signed updates.",
+  "pub_date": "2026-12-15T15:22:35Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSTG12djViM2hIU2dqb2hpOHRham9FeEplZ3AvYW5ZazdMSFpXTENmZmRxM3o4QjAxSGV1aEJUazdsNncyeW1KNnZMY0NRVlJha3NENEVqZVBBc3pxeGVDbHc0ZXRyekFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzQ3OTkzCWZpbGU6RW5naW5lLXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4xMwpGLy9NY0E2MjhTYlhUdmo3RkhVYnorcmpXT2VTa3R2K1piTkZhN1R3bUtFUTFDSUx5Y244emY2aFdrQnJzZ2U1TDRwdEJaTVJTZ2RleExGdmNQZjJEQT09Cg==",
+      "url": "https://api.github.com/repos/neelsatish/engine/releases/assets/885742262"
+    }
+  }
+}
