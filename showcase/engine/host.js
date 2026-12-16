@@ -33,6 +33,7 @@
   window.__enginePtr = (x, y, t) => {
     if (!window.Engine?.ptr) return;
     cursor = [x, y];
+    Engine.cursor?.ptr(x, y);
     Engine.ink?.ptr(x, y);
     Engine.askBar?.ptr(x, y);
     const h = Engine.ptr(x, y, t);
@@ -547,14 +548,20 @@
     }
     if (m.kind === 'hands') {
       // on/off: it is acting in another app. In between: where each step lands (global screen points) and when a
-      // step takes the real cursor; the Sidekick hops there in its cursor form instead of chasing the cursor.
-      const hand = getAgent().hand;
+      // step takes the real cursor. Engine's own cursor (cursor.js) shoots out to each spot and back beside the
+      // user's cursor at the end; without it, the Sidekick hops there in its cursor form.
+      const hand = getAgent().hand, own = Engine.cursor;
       if (m.step) {
         const [x, y, w, h] = m.step.bounds, o = Engine.origin ?? { x: 0, y: 0 }, px = x + w / 2 - o.x, py = y + h / 2 - o.y;
         // A spot on another display isn't this overlay's to show.
-        if (px >= 0 && py >= 0 && px <= innerWidth && py <= innerHeight) { hand?.begin(); hand?.at(px, py); }
-      } else if (m.borrow) hand?.begin();
-      else { handsBusy = !!m.on; if (handsBusy) setHot(false); else hand?.end(); }
+        if (px >= 0 && py >= 0 && px <= innerWidth && py <= innerHeight) {
+          if (own) own.act(px, py, m.step.do, [x - o.x, y - o.y, w, h]);
+          else { hand?.begin(); hand?.at(px, py); }
+        }
+      } else if (m.borrow) {
+        // The helper moves the real cursor now: a Sidekick that's out holds still instead of chasing it.
+        if (!own || getAgent().visible) hand?.begin();
+      } else { handsBusy = !!m.on; if (handsBusy) setHot(false); else { hand?.end(); own?.done(); } }
       return;
     }
     if (m.kind === 'greet') { getAgent().act('wave'); return; }
