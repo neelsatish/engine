@@ -117,8 +117,8 @@ jobs:
         if: runner.os == 'Windows'
         run: app/binaries/engine-hands-x86_64-pc-windows-msvc.exe --smoke
 
-      # The debug app starts under a virtual X screen, moves the old-layout sidekick.json into Engine/Data, starts its
-      # sidecar (its "start" log line, in Engine/Data/logs) and keeps running; a
+      # The debug app starts under a virtual X screen, moves the old-layout sidekick.json into Engine Data/Data, starts its
+      # sidecar (its "start" log line, in Engine Data/Data/logs) and keeps running; a
       # second launch with --summon reaches it (single instance over D-Bus) and the overlay reports its click areas.
       - name: Smoke test the Linux app
         if: runner.os == 'Linux'
@@ -134,7 +134,7 @@ jobs:
           for _ in $(seq 60); do
             sleep 1
             kill -0 $pid 2>/dev/null || break
-            if grep -qs ' start ' "$ENGINE_DATA_DIR"/Engine Data/Data/logs/*.log; then started=true; break; fi
+            if grep -qs ' start ' "$ENGINE_DATA_DIR/Engine Data/Data/logs/"*.log; then started=true; break; fi
           done
           shaped=false
           if $started; then
@@ -149,7 +149,7 @@ jobs:
           alive=false; kill -0 $pid 2>/dev/null && alive=true
           kill $pid 2>/dev/null
           if ! { $started && $alive && $shaped; }; then
-            tail -40 "$RUNNER_TEMP/app.log"; tail -40 "$HOME/Engine Data/Data/logs/sidekick.log" "$ENGINE_DATA_DIR"/Engine Data/Data/logs/*.log 2>/dev/null
+            tail -40 "$RUNNER_TEMP/app.log"; tail -40 "$HOME/Engine Data/Data/logs/sidekick.log" "$ENGINE_DATA_DIR/Engine Data/Data/logs/"*.log 2>/dev/null
             echo "Engine didn't start properly (sidecar started: $started, still running: $alive, Engine on screen: $shaped)"; exit 1
           fi
           echo "Engine started its sidecar and showed Engine (pid $pid)"
@@ -164,7 +164,7 @@ jobs:
           $data = Join-Path $env:RUNNER_TEMP 'engine-data'
           $env:ENGINE_DATA_DIR = $data
           $p = Start-Process -FilePath app/target/debug/engine.exe -PassThru
-          $logs = Join-Path $data 'Engine/Data/logs'
+          $logs = Join-Path $data 'Engine Data/Data/logs'
           $started = $false
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 1
@@ -174,7 +174,7 @@ jobs:
           $alive = -not $p.HasExited
           if ($alive) { taskkill /PID $p.Id /T /F | Out-Null }
           if (-not ($started -and $alive)) {
-            Get-Content (Join-Path $env:USERPROFILE 'Engine/Data/logs/sidekick.log') -ErrorAction SilentlyContinue | Select-Object -Last 40
+            Get-Content (Join-Path $env:USERPROFILE 'Engine Data/Data/logs/sidekick.log') -ErrorAction SilentlyContinue | Select-Object -Last 40
             throw "Engine didn't start its sidecar (started: $started, still running: $alive)"
           }
           "Engine started its sidecar (pid $($p.Id))"
