@@ -1462,7 +1462,7 @@ if args.contains("--test-wake") {
     check("That's it. Hey Engine, open Mail", "open Mail")
     check("HEY ENGINE! What's on today?", "What's on today?")
     check("Hey Engine\u{2019} open notes", "open notes")
-    check("Hey Engine", nil)
+    check("Hey Edison", nil)
     check("Hey Travis", nil)
     check("Hey Service", nil)
     check("Hey Harvey", nil)

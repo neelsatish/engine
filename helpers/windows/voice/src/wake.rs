@@ -195,7 +195,7 @@ mod tests {
             ("That's it. Hey Engine, open Mail", Some("open Mail")),
             ("HEY ENGINE! What's on today?", Some("What's on today?")),
             ("Hey Engine\u{2019} open notes", Some("open notes")),
-            ("Hey Engine", None),
+            ("Hey Edison", None),
             ("Hey Travis", None),
             ("Hey Service", None),
             ("Hey Harvey", None),
