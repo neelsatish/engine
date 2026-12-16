@@ -63,14 +63,14 @@ const brain = path.join(tmp, 'Brain');
 fs.mkdirSync(path.join(brain, '_raw'), { recursive: true });
 fs.mkdirSync(path.join(brain, '_context'), { recursive: true });
 fs.writeFileSync(path.join(brain, '_context', 'index.md'), '# Index\nEngine ships v0.2.6 with the loop guard.\n');
-fs.writeFileSync(path.join(brain, '_raw', 'call.md'), 'Raw transcript: Eric said the operator hands off from Live.\n');
+fs.writeFileSync(path.join(brain, '_raw', 'call.md'), 'Raw transcript: Neel said the operator hands off from Live.\n');
 
 const ui = [];
 const noop = async () => {};
 const asked = [];
 const shown = [], committed = [];
 const made = createTools({
-  allowActions: () => true, ask: async (o) => { asked.push(o); return true; }, openUrl: noop, onCommitments: (c) => committed.push(c), showList: () => shown.push(1), fmtWhen: String, commitmentsText: () => '', userName: 'Eric',
+  allowActions: () => true, ask: async (o) => { asked.push(o); return true; }, openUrl: noop, onCommitments: (c) => committed.push(c), showList: () => shown.push(1), fmtWhen: String, commitmentsText: () => '', userName: 'Neel',
   ui: (m) => { ui.push(m); if (m.e?.type === 'draw') setImmediate(() => made.ink.started(m.e.id, m.e.seg)); },
   workdir: tmp, fileDir: () => brain, readOnly: () => [path.join(brain, '_raw')],
 });
@@ -114,7 +114,7 @@ await cp('CP-2 knowledge base: list, read, search and write notes; _raw read-onl
   assert.equal(r[5].ok, false, 'overwriting _raw/ evidence is refused');
   assert.match(r[5].result, /Blocked for safety/);
   assert.equal(r[6].ok, false, 'a new file in _raw/ is refused too');
-  assert.equal(fs.readFileSync(path.join(brain, '_raw', 'call.md'), 'utf8'), 'Raw transcript: Eric said the operator hands off from Live.\n', '_raw/ unchanged');
+  assert.equal(fs.readFileSync(path.join(brain, '_raw', 'call.md'), 'utf8'), 'Raw transcript: Neel said the operator hands off from Live.\n', '_raw/ unchanged');
   assert.ok(!fs.existsSync(path.join(brain, '_raw', 'new.md')));
   // Secrets stay off limits even inside the brain.
   fs.writeFileSync(path.join(brain, '.env'), 'KEY=nope');
@@ -195,7 +195,7 @@ if (HANDS_OK) await cp('CP-7 loop guard: 4th identical no-change scroll refused;
   const other = await play([['act_in_app', { target: 'front', steps: [{ do: 'click', id: 1 }] }], scroll]);
   assert.deepEqual(other.map((x) => x.ok), [true, true], 'a different step lets the scroll run again');
 });
-// 2b. Eric's "fill this in from what you know about me" on a Google Doc: three questions, each with a "-" line under it.
+// 2b. Neel's "fill this in from what you know about me" on a Google Doc: three questions, each with a "-" line under it.
 // The answers are in the second brain (index first, then the note it points to) and today's date is in the prompt.
 const QUESTIONS = ['1. What is my name?', '2. What is my YouTube Channel Name?', "3. What's today's date?"];
 const DOC = QUESTIONS.flatMap((q) => [q, '-']);
@@ -203,7 +203,7 @@ const TODAY = new Date().toLocaleDateString('en-CA'); // the date line sidekick.
 // A separate tool set, wired like sidekick.mjs (the loop guard with goals on, one request), for the permission and
 // v0.2.8 replays: its own Allow switch, screenshot and loop-guard state.
 const freshTools = ({ actions = true, goals = false } = {}) => {
-  const t = createTools({ allowActions: () => actions, ask: async () => true, ui: () => {}, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Eric', workdir: tmp, fileDir: () => brain, readOnly: () => [path.join(brain, '_raw')] });
+  const t = createTools({ allowActions: () => actions, ask: async () => true, ui: () => {}, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Neel', workdir: tmp, fileDir: () => brain, readOnly: () => [path.join(brain, '_raw')] });
   const g = guardTools(t.tools, { goals, request: () => 1 });
   return async (calls) => {
     const out = [];
@@ -216,8 +216,8 @@ const freshTools = ({ actions = true, goals = false } = {}) => {
 };
 const actsNow = () => handsCalls().filter((c) => c[0] === 'act').map((c) => JSON.parse(c[1]));
 if (HANDS_OK) {
-  fs.writeFileSync(path.join(brain, '_context', 'index.md'), '# Index\nEngine ships v0.2.6 with the loop guard.\n- [[youtube]]: _context/youtube.md, Eric and his channel\n');
-  fs.writeFileSync(path.join(brain, '_context', 'youtube.md'), '# YouTube\nOwner: Eric Tech\nChannel name: Eric Tech | AI Builder\nChannel: https://www.youtube.com/@EricTech\n');
+  fs.writeFileSync(path.join(brain, '_context', 'index.md'), '# Index\nEngine ships v0.2.6 with the loop guard.\n- [[youtube]]: _context/youtube.md, Neel and his channel\n');
+  fs.writeFileSync(path.join(brain, '_context', 'youtube.md'), '# YouTube\nOwner: Neel\nChannel name: Neel | AI Builder\nChannel: https://www.youtube.com/@example\n');
 }
 
 if (HANDS_OK) await cp('CP-11 fill-in from the second brain: read_window, the index, the note, then act_in_app types each answer under its question', async () => {
@@ -235,7 +235,7 @@ if (HANDS_OK) await cp('CP-11 fill-in from the second brain: read_window, the in
   for (const x of r) assert.ok(x.ok, text(x.result));
   for (const x of r) assert.match(x.result, /^In Chrome: click_text, key, key, type\./);
   const a = actsNow();
-  assert.deepEqual(a.map((x) => x.steps.find((st) => st.do === 'type').text), [' Eric Tech', ' Eric Tech | AI Builder', ` ${TODAY}`], 'each value typed');
+  assert.deepEqual(a.map((x) => x.steps.find((st) => st.do === 'type').text), [' Neel', ' Neel | AI Builder', ` ${TODAY}`], 'each value typed');
   assert.deepEqual(a.map((x) => x.steps[0].text), ['What is my name?', 'What is my YouTube Channel Name?', "What's today's date?"], 'each at its own question');
   assert.ok(a.every((x) => x.steps[1].key === 'down' && x.steps[2].key === 'end'), 'on the "-" line under it');
   fs.rmSync(textsFile);
@@ -244,14 +244,14 @@ if (HANDS_OK) await cp('CP-11 fill-in from the second brain: read_window, the in
 if (HANDS_OK) await cp('CP-11b fill-in on a canvas doc: click_text finds nothing, the words read off the screen give a real-cursor click_at', async () => {
   made.nextTurn?.();
   fs.writeFileSync(handsLog, ''); fs.writeFileSync(canvasFile, JSON.stringify(DOC));
-  const [found] = await play([['act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'key', key: 'end' }, { do: 'type', text: ' Eric Tech' }] }]]);
+  const [found] = await play([['act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'key', key: 'end' }, { do: 'type', text: ' Neel' }] }]]);
   assert.ok(found.ok, text(found.result));
   assert.match(found.result, /^In Chrome: clicked "What is my name\?" \(read off the screen\), key, key, type\./);
   assert.ok(handsCalls().some((c) => c[0] === 'ocr-find' && c[2] === 'What is my name?'), 'the window is read for the words');
   const a = actsNow();
   assert.deepEqual(a.map((x) => x.steps.map((st) => st.do)), [['click_text', 'key', 'key', 'type'], ['click_at', 'key', 'key', 'type']], 'the plan, then its rest from a click on the words');
   assert.deepEqual([a[1].steps[0].x, a[1].steps[0].y, a[1].steps[0].global, a[1].steps[0].real], [200, 159, true, true], 'the middle of the words, in screen points, with the real cursor');
-  assert.deepEqual([a[1].steps[1].key, a[1].steps[2].key, a[1].steps[3].text], ['down', 'end', ' Eric Tech']);
+  assert.deepEqual([a[1].steps[1].key, a[1].steps[2].key, a[1].steps[3].text], ['down', 'end', ' Neel']);
   // "What is my name?" is inside no other line, but "date" would be: the whole question line wins.
   fs.writeFileSync(handsLog, '');
   const [d] = await play([['act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: "What's today's date?" }, { do: 'key', key: 'down' }, { do: 'type', text: ` ${TODAY}` }] }]]);
@@ -262,25 +262,25 @@ if (HANDS_OK) await cp('CP-11b fill-in on a canvas doc: click_text finds nothing
 
 if (HANDS_OK) await cp('CP-11c permissions: with Allow File Edits off the brain is still read, act_in_app is refused with the Allow message; on, it types', async () => {
   fs.writeFileSync(handsLog, ''); fs.writeFileSync(textsFile, JSON.stringify(DOC));
-  const fill = ['act_in_app', { target: 'front', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'type', text: ' Eric Tech' }] }];
+  const fill = ['act_in_app', { target: 'front', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'type', text: ' Neel' }] }];
   const off = await freshTools({ actions: false })([
     ['read_file', { path: '_context/index.md' }], ['read_file', { path: '_context/youtube.md' }], ['search_files', { pattern: 'Owner', dir: '_context' }], ['list_files', { dir: '_context' }], ['read_window', { target: 'front' }], fill,
   ]);
   assert.deepEqual(off.map((x) => x.ok), [true, true, true, true, true, false], JSON.stringify(off.map((x) => text(x.result).slice(0, 80))));
-  assert.match(off[1].result, /Owner: Eric Tech/, 'the brain is read with actions off');
-  assert.match(off[2].result, /youtube\.md:2:Owner: Eric Tech/, 'and searched');
+  assert.match(off[1].result, /Owner: Neel/, 'the brain is read with actions off');
+  assert.match(off[2].result, /youtube\.md:2:Owner: Neel/, 'and searched');
   assert.match(off[5].result, /turn on "Allow File Edits & Commands"/, 'typing is what the switch stops, and the model is told which switch');
   assert.equal(actsNow().length, 0, 'nothing reached the hands helper');
   const on = await freshTools({ actions: true })([fill]);
   assert.ok(on[0].ok, text(on[0].result));
-  assert.deepEqual(actsNow().map((x) => x.steps.at(-1).text), [' Eric Tech'], 'with it on, it types');
+  assert.deepEqual(actsNow().map((x) => x.steps.at(-1).text), [' Neel'], 'with it on, it types');
   fs.rmSync(textsFile);
 });
 
 if (HANDS_OK) await cp('CP-11d v0.2.8 replay: click_text no_visible_text x3 then click_at on the canvas doc, guarded as sidekick.mjs wires it', async () => {
   // The log's sequence, against the same canvas doc and a goals-on loop guard (one request).
-  const tries = ['What is my name?', '1. What is my name?', 'What is my name'].map((t) => ['act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: t }, { do: 'key', key: 'down' }, { do: 'type', text: ' Eric Tech' }] }]);
-  const pixels = ['act_in_app', { target: 'browser', steps: [{ do: 'click_at', x: 200, y: 179 }, { do: 'key', key: 'end' }, { do: 'type', text: ' Eric Tech' }] }];
+  const tries = ['What is my name?', '1. What is my name?', 'What is my name'].map((t) => ['act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: t }, { do: 'key', key: 'down' }, { do: 'type', text: ' Neel' }] }]);
+  const pixels = ['act_in_app', { target: 'browser', steps: [{ do: 'click_at', x: 200, y: 179 }, { do: 'key', key: 'end' }, { do: 'type', text: ' Neel' }] }];
   fs.writeFileSync(canvasFile, JSON.stringify(DOC));
   // Now: each click_text is found by reading the screen, so nothing fails, and the click_at runs too.
   fs.writeFileSync(handsLog, '');
@@ -288,7 +288,7 @@ if (HANDS_OK) await cp('CP-11d v0.2.8 replay: click_text no_visible_text x3 then
   assert.deepEqual(now.map((x) => x.ok), [true, true, true, true, true], JSON.stringify(now.map((x) => text(x.result).slice(0, 100))));
   for (const x of now.slice(0, 3)) assert.match(x.result, /\(read off the screen\)/);
   assert.ok(!now.some((x) => [LOOP_MESSAGE, STUCK_MESSAGE].includes(text(x.result))), 'never stuck');
-  assert.deepEqual(actsNow().filter((x) => x.steps[0].do === 'click_at').map((x) => x.steps.at(-1).text), [' Eric Tech', ' Eric Tech', ' Eric Tech', ' Eric Tech'], 'every plan typed its answer');
+  assert.deepEqual(actsNow().filter((x) => x.steps[0].do === 'click_at').map((x) => x.steps.at(-1).text), [' Neel', ' Neel', ' Neel', ' Neel'], 'every plan typed its answer');
   // Even when the screen can't be read either (no OCR, as in v0.2.8): the 3 failures stop click_text, not click_at.
   fs.writeFileSync(canvasFile + '.noocr', ''); fs.writeFileSync(handsLog, '');
   const blind = await freshTools({ goals: true })([...tries, ['take_screenshot', { target: 'browser' }], pixels, tries[0]]);
@@ -318,7 +318,7 @@ if (HANDS_OK) await cp('CP-11e v0.2.9 replay: a click_at on a used-up screenshot
   assert.deepEqual(g.map((x) => x.ok), [false, false, true, true], JSON.stringify(g.map((x) => text(x.result).slice(0, 80))));
   // The Classic run (02:43:07-02:43:25): a plan typing into the Doc failed once for real (the helper's type check),
   // the next click_at hit the used-up screenshot, and the click_at after a fresh screenshot was refused as stuck.
-  const plan = { target: 'browser', steps: [{ do: 'click_at', x: 455, y: 285 }, { do: 'key', key: 'cmd+right' }, { do: 'type', text: ' Eric Tech' }] };
+  const plan = { target: 'browser', steps: [{ do: 'click_at', x: 455, y: 285 }, { do: 'key', key: 'cmd+right' }, { do: 'type', text: ' Neel' }] };
   const play2 = freshTools({ goals: true });
   await play2([['take_screenshot', { target: 'browser' }]]);
   fs.writeFileSync(canvasFile + '.actfail', 'Step 3: typed, but the text field still shows "\u200b\u200b", so I stopped before the next step.');
@@ -421,7 +421,7 @@ await cp('CP-8 subagents: researcher report reaches the chat; operator runs scre
   const events = [];
   let onEnd = null;
   const mgr = createAgents({
-    fork, root: agentsRoot(), userName: 'Eric', home: tmp, runner: fileURLToPath(new URL('../agentrun.mjs', import.meta.url)), safety: { checkRead, checkWrite, checkOpen },
+    fork, root: agentsRoot(), userName: 'Neel', home: tmp, runner: fileURLToPath(new URL('../agentrun.mjs', import.meta.url)), safety: { checkRead, checkWrite, checkOpen },
     config: { model: async () => ({ provider: 'anthropic', model: 'fake', route: 'api' }), creds: async () => ({}), allowActions: () => true, image: () => null, open: async () => {}, reveal: async () => {} },
     ui: (m) => {
       if (m.kind === 'hands') return;
@@ -468,7 +468,7 @@ await cp('CP-8 subagents: researcher report reaches the chat; operator runs scre
 
 // 7. Safety holds with actions switched off: nothing writes or acts, the model is told how to turn them on; looking still works.
 await cp('CP-5/CP-6 allowActions off: act_in_app and write refused with the Allow message; take_screenshot and read_window still work', async () => {
-  const off = createTools({ allowActions: () => false, ask: async () => true, ui: () => {}, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Eric', workdir: tmp, fileDir: () => brain });
+  const off = createTools({ allowActions: () => false, ask: async () => true, ui: () => {}, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Neel', workdir: tmp, fileDir: () => brain });
   const w = off.tools.find((t) => t.name === 'write_file');
   await assert.rejects(w.execute({ path: '_context/off.md', content: 'x' }, { toolCallId: 'o1' }), /switched off/);
   assert.ok(!fs.existsSync(path.join(brain, '_context', 'off.md')));

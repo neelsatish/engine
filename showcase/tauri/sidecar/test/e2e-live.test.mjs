@@ -66,18 +66,18 @@ fs.mkdirSync(path.join(brainDir, '_context'), { recursive: true });
 fs.writeFileSync(path.join(brainDir, '_context', 'goals.md'), '# Goals\nShip Engine v0.2.6 by Friday.\n');
 fs.writeFileSync(path.join(brainDir, '_raw', 'call.txt'), 'raw evidence');
 fs.writeFileSync(path.join(brainDir, '_context', 'index.md'), '# Index\n- [[youtube]]: _context/youtube.md, the channel\n');
-fs.writeFileSync(path.join(brainDir, '_context', 'youtube.md'), '# YouTube\nOwner: Eric Tech\nChannel: https://www.youtube.com/@EricTech\n');
+fs.writeFileSync(path.join(brainDir, '_context', 'youtube.md'), '# YouTube\nOwner: Neel\nChannel: https://www.youtube.com/@example\n');
 
 const overlay = [], callUi = [], sends = [], outcomes = [], events = [], lists = [];
 const noop = async () => {};
 let actionsOn = true;
-// null: Allow prompts are skipped (Eric's setting); otherwise every Allow prompt gets this answer.
+// null: Allow prompts are skipped (Neel's setting); otherwise every Allow prompt gets this answer.
 let allowAnswer = null; const allowAsked = [];
 let liveCall = null;
 // Wired the way sidekick.mjs wires it: while a call is open, draw's lines are said by her and its overlay segments
 // are held by the call until her voice for them starts.
 const made = createTools({
-  allowActions: () => actionsOn, ask: async (q) => { allowAsked.push(q?.placeholder); return allowAnswer ?? true; }, openUrl: noop, onCommitments: noop, showList: async () => { lists.push('shown'); }, fmtWhen: String, commitmentsText: () => '', userName: 'Eric',
+  allowActions: () => actionsOn, ask: async (q) => { allowAsked.push(q?.placeholder); return allowAnswer ?? true; }, openUrl: noop, onCommitments: noop, showList: async () => { lists.push('shown'); }, fmtWhen: String, commitmentsText: () => '', userName: 'Neel',
   speak: (line) => (liveCall?.open ? liveCall.say(line) : false),
   ui: (m) => {
     if (liveCall?.holdDraw(m)) return;
@@ -88,7 +88,7 @@ const made = createTools({
 });
 let onEnd = null;
 const mgr = createAgents({
-  fork, root: agentsRoot(), userName: 'Eric', home: tmp, runner: fileURLToPath(new URL('../agentrun.mjs', import.meta.url)), safety: { checkRead, checkWrite, checkOpen },
+  fork, root: agentsRoot(), userName: 'Neel', home: tmp, runner: fileURLToPath(new URL('../agentrun.mjs', import.meta.url)), safety: { checkRead, checkWrite, checkOpen },
   config: { model: async () => ({ provider: 'anthropic', model: 'fake', route: 'api' }), creds: async () => ({}), allowActions: () => true, image: () => null, open: async () => {}, reveal: async () => {} },
   ui: (m) => {
     if (m.kind === 'hands') return;
@@ -148,14 +148,14 @@ await cp('CP-1 Live call opens, answers in text and voice, Esc hangs up', async 
   assert.ok(callUi.some((m) => m.kind === 'live' && m.state === 'listening'), 'the call reaches listening');
   assert.deepEqual(sends.filter((m) => m.type === 'live_capture').at(-1), { type: 'live_capture', on: true }, 'the mic is on');
   const before = callUi.length;
-  sess.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] }, outputTranscription: { text: 'Hi Eric,' } } });
+  sess.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] }, outputTranscription: { text: 'Hi Neel,' } } });
   sess.server({ serverContent: { outputTranscription: { text: ' ready.' } } });
   sess.server({ serverContent: { turnComplete: true } });
   const after = callUi.slice(before);
   assert.ok(after.some((m) => m.kind === 'speech' && m.pcm === 'AAAA'), 'her voice reaches the player');
   const ev = after.filter((m) => m.kind === 'agent').map((m) => m.e);
   assert.deepEqual(ev.map((e) => e.type), ['start', 'text', 'text', 'done']);
-  assert.equal(ev.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Hi Eric, ready.');
+  assert.equal(ev.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'Hi Neel, ready.');
   assert.equal(liveCall.hangUp('esc'), true);
   assert.equal(liveCall.open, false);
   assert.equal(sess.closed, true, 'Esc closes the socket');
@@ -163,7 +163,7 @@ await cp('CP-1 Live call opens, answers in text and voice, Esc hangs up', async 
   assert.deepEqual(sends.filter((m) => m.type === 'live_capture').at(-1), { type: 'live_capture', on: false }, 'the mic is off');
 });
 
-// The rest runs in one open call, the way Eric uses it.
+// The rest runs in one open call, the way Neel uses it.
 await openCall();
 
 await cp('CP-3 every core tool is declared to Live and a plain tool round-trips', async () => {
@@ -314,18 +314,18 @@ if (HANDS) {
       assert.match(r.output, /Name:/, 'the window after the step comes back to check');
     }
     const typed = acts().map((x) => x.steps.find((st) => st.do === 'type')?.text);
-    assert.deepEqual(typed, [' Eric Tech', ' https://www.youtube.com/@EricTech'], 'each value typed into its line');
+    assert.deepEqual(typed, [' Neel', ' https://www.youtube.com/@example'], 'each value typed into its line');
     assert.deepEqual(acts().map((x) => x.steps[0].text), ['Name:', 'Channel URL:']);
     fs.rmSync(textsFile);
   });
 
-  // Eric's Google Doc (v0.2.8): "1. What is my name?" with a "-" line under it. Docs draws its page in a canvas, so
+  // Neel's Google Doc (v0.2.8): "1. What is my name?" with a "-" line under it. Docs draws its page in a canvas, so
   // click_text found no such text three times and the loop guard then refused the click_at he tried next.
   await cp('CP-11b fill-in on a canvas doc: click_text falls back to the words read off the screen', async () => {
     fs.writeFileSync(callLog, '');
     fs.writeFileSync(canvasFile, JSON.stringify(['1. What is my name?', '-', '2. What is my YouTube Channel Name?', '-']));
     await call('read_window', { target: 'front' });
-    const r = await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'key', key: 'end' }, { do: 'type', text: 'Eric Tech' }] });
+    const r = await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'key', key: 'end' }, { do: 'type', text: 'Neel' }] });
     assert.equal(r.error, undefined, r.error);
     assert.ok(handsCalls().some((c) => c[0] === 'ocr-find' && c[2] === 'What is my name?'), 'the window is read for the words');
     const last = acts().at(-1);
@@ -345,7 +345,7 @@ if (HANDS) {
     // Words read off the screen that could delete, pay, send or sign out ask first, as the helper does for a click_text.
     fs.writeFileSync(canvasFile, JSON.stringify(['Delete draft', 'Keep editing']));
     fs.writeFileSync(callLog, ''); allowAnswer = "Don't allow";
-    assert.match((await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'draft' }] })).error ?? '', /Eric said no, so I didn't click "Delete draft"/);
+    assert.match((await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'draft' }] })).error ?? '', /Neel said no, so I didn't click "Delete draft"/);
     assert.equal(acts().length, 1, 'nothing clicked');
     allowAnswer = 'Allow';
     assert.equal((await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'draft' }] })).error, undefined);
@@ -357,11 +357,11 @@ if (HANDS) {
     fs.rmSync(canvasFile);
   });
 
-  // Eric's doc, his three questions; the answers come from the brain.
+  // Neel's doc, his three questions; the answers come from the brain.
   const DOC = ['1. What is my name?', '-', '2. What is my YouTube Channel Name?', '-', "3. What's today's date?", '-'];
   await cp('CP-11c permissions: with Allow File Edits off the brain is still read, act_in_app is refused with the Allow message; on, it types', async () => {
     fs.writeFileSync(callLog, ''); fs.writeFileSync(textsFile, JSON.stringify(DOC));
-    const fill = { target: 'front', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'type', text: ' Eric Tech' }] };
+    const fill = { target: 'front', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'type', text: ' Neel' }] };
     actionsOn = false;
     try {
       const idx = await call('read_file', { path: '_context/index.md' });
@@ -370,8 +370,8 @@ if (HANDS) {
       const rw = await call('read_window', { target: 'front' });
       for (const r of [idx, note, found, rw]) assert.equal(r.error, undefined, r.error);
       assert.match(idx.output, /_context\/youtube\.md/);
-      assert.match(note.output, /Owner: Eric Tech/, 'the brain is read with actions off');
-      assert.match(found.output, /youtube\.md:2:Owner: Eric Tech/, 'and searched');
+      assert.match(note.output, /Owner: Neel/, 'the brain is read with actions off');
+      assert.match(found.output, /youtube\.md:2:Owner: Neel/, 'and searched');
       assert.match(rw.output, /What is my name\?/);
       const off = await call('act_in_app', fill);
       assert.match(off.error ?? '', /turn on "Allow File Edits & Commands"/, 'typing is what the switch stops, and the model is told which switch');
@@ -379,14 +379,14 @@ if (HANDS) {
     } finally { actionsOn = true; }
     const on = await call('act_in_app', fill);
     assert.equal(on.error, undefined, on.error);
-    assert.deepEqual(acts().map((x) => x.steps.at(-1).text), [' Eric Tech'], 'with it on, it types');
+    assert.deepEqual(acts().map((x) => x.steps.at(-1).text), [' Neel'], 'with it on, it types');
     fs.rmSync(textsFile);
   });
 
   await cp('CP-11d v0.2.8 replay: click_text no_visible_text x3 then click_at on the canvas doc, guarded as sidekick.mjs wires it', async () => {
     // A second call on its own tools, guarded with goals on as sidekick.mjs does (one turn), so the stuck rule is live.
     const goalTools = () => {
-      const t = createTools({ allowActions: () => true, ask: async () => true, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Eric', ui: () => {}, fileDir: () => brainDir, readOnly: () => [path.join(brainDir, '_raw')], skipAllow: () => true });
+      const t = createTools({ allowActions: () => true, ask: async () => true, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Neel', ui: () => {}, fileDir: () => brainDir, readOnly: () => [path.join(brainDir, '_raw')], skipAllow: () => true });
       return guardTools(t.tools, { goals: true, request: () => 1 });
     };
     const callOn = async (gt) => {
@@ -396,8 +396,8 @@ if (HANDS) {
       await until(() => sessions.length === before + 1);
       return { lc, sess: sessions.pop() }; // off the list, so s() stays the main call
     };
-    const tries = ['What is my name?', '1. What is my name?', 'What is my name'].map((t) => ({ target: 'browser', steps: [{ do: 'click_text', text: t }, { do: 'key', key: 'down' }, { do: 'type', text: ' Eric Tech' }] }));
-    const pixels = { target: 'browser', steps: [{ do: 'click_at', x: 200, y: 179 }, { do: 'key', key: 'end' }, { do: 'type', text: ' Eric Tech' }] };
+    const tries = ['What is my name?', '1. What is my name?', 'What is my name'].map((t) => ({ target: 'browser', steps: [{ do: 'click_text', text: t }, { do: 'key', key: 'down' }, { do: 'type', text: ' Neel' }] }));
+    const pixels = { target: 'browser', steps: [{ do: 'click_at', x: 200, y: 179 }, { do: 'key', key: 'end' }, { do: 'type', text: ' Neel' }] };
     const run = async (sess, plans) => {
       const out = [];
       for (const [name, args] of plans) out.push(await call(name, args, undefined, sess));
@@ -410,7 +410,7 @@ if (HANDS) {
     const now = await run(a.sess, [...tries.map((p) => ['act_in_app', p]), ['take_screenshot', { target: 'browser' }], ['act_in_app', pixels]]);
     assert.deepEqual(now.map((r) => r.error), [undefined, undefined, undefined, undefined, undefined], JSON.stringify(now));
     for (const r of now.slice(0, 3)) assert.match(r.output, /\(read off the screen\)/);
-    assert.deepEqual(acts().filter((x) => x.steps[0].do === 'click_at').map((x) => x.steps.at(-1).text), [' Eric Tech', ' Eric Tech', ' Eric Tech', ' Eric Tech'], 'every plan typed its answer');
+    assert.deepEqual(acts().filter((x) => x.steps[0].do === 'click_at').map((x) => x.steps.at(-1).text), [' Neel', ' Neel', ' Neel', ' Neel'], 'every plan typed its answer');
     a.lc.hangUp('esc');
     // Even when the screen can't be read either (no OCR, as in v0.2.8): the 3 failures stop click_text, not click_at.
     fs.writeFileSync(canvasFile + '.noocr', ''); fs.writeFileSync(callLog, '');

@@ -23,7 +23,7 @@ export const SWITCH_TO_CLASSIC = 'Switch to Classic';
 // gets no voice until after it). A guess: needs a calibration pass on a real call, with a real mic and speakers.
 export const DRAW_HOLD_MS = 5000;
 // ponytail: cutting in on her locally (story 10). Mic loudness (RMS, fraction of full scale) held this long while her
-// reply plays stops it before Gemini's `interrupted` arrives. A guess: needs a real-mic calibration pass by Eric (echo
+// reply plays stops it before Gemini's `interrupted` arrives. A guess: needs a real-mic calibration pass by Neel (echo
 // cancellation leaves some of her own voice in; too low and she cuts herself off, too high and she talks over him).
 export const CUT_IN = { rms: 0.04, holdMs: 150 };
 // After a hang-up the wake word waits until her voice sent so far has had time to play, plus this long, so her goodbye

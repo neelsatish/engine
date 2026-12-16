@@ -1,6 +1,8 @@
 # Third-party notices
 
-Roamies is licensed under [AGPL-3.0](LICENSE). It builds on the components below, each under its own license.
+Engine is licensed under [AGPL-3.0](LICENSE). It builds on the components below, each under its own license.
+
+Portions of Engine are derived from [Roamies](https://github.com/KenKaiii/Roamies) by Ken Kai and [Jarvis](https://github.com/EricTechPro/jarvis) by EricTechPro, both AGPL-3.0. Their copyright notices are kept where they appear in the source.
 
 | Component | How it's used | License |
 | --------- | ------------- | ------- |

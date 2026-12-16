@@ -60,7 +60,7 @@
         { "kind": "fixed", "title": "⌃⌘ shortcuts left alone", "text": "⌃⌘Q, ⌃⌘F, ⌃⌘Space and ⌃⌘-clicks no longer open a call or pause your music." },
         { "kind": "fixed", "title": "Newest circle only", "text": "Only your newest circle goes out, even one that closes as you let go." },
         { "kind": "new", "title": "Second brain in setup", "text": "Setup asks where your notes live. I can make a folder for them on your Desktop." },
-        { "kind": "improved", "title": "Named after you", "text": "A new second brain is named after you, with OS on the end, like EricTech OS." },
+        { "kind": "improved", "title": "Named after you", "text": "A new second brain is named after you, with OS on the end, like Neel OS." },
         { "kind": "improved", "title": "Quicker new second brain", "text": "Create a New One now starts on your Desktop, with that name." },
         { "kind": "fixed", "title": "Setup keeps your folders", "text": "Running setup again on the same second brain keeps the folders you picked." },
         { "kind": "new", "title": "Hey Engine in Live", "text": "With the wake word on, saying Hey Engine in Live opens a call, like a tap of the keys." },
