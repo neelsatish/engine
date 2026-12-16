@@ -1,16 +1,21 @@
 # AGENTS.md
 
-Engine (based on Roamies): a Tauri 2 desktop app (Rust shell in `showcase/tauri/src-tauri`), a Node sidecar that runs the
-agent (`showcase/tauri/sidecar`), shared browser JS in `showcase/engine`, macOS Swift helpers built by
-`src-tauri/build.rs`, and two Windows helpers built by `build.sh` for Windows targets: voice
-(`src-tauri/voice-win`, Rust + Parakeet; `--transcribe <wav>` and `--test-audio <wav>` test speech without a
-Windows PC, see the top of its `main.rs`) and hands (`src-tauri/hands-win`, the twin of `hands/main.swift`: same
-commands and JSON, over Win32, UI Automation and Windows OCR). Only hands-win's `logic.rs` builds off Windows, so
+Engine: a Tauri 2 desktop app. The layout:
+
+- `app/`: the Rust shell (windows, tray, hotkeys, updater; `tauri.conf.json`).
+- `brain/`: the Node sidecar that runs the agent (models, tools, safety, second brain, voice replies).
+- `ui/`: the web pages the shell shows: `desktop.html` with `ui/overlay/` (the on-screen character, bubbles and
+  drawings), `ui/panel/` (settings) and `ui/onboarding/` (the setup guide). `build.sh` copies them into `dist/`.
+- `helpers/macos/`: Swift helpers (voice, hands, shared), compiled by `app/build.rs`.
+- `helpers/windows/`: Rust helpers built by `build.sh`: voice (`helpers/windows/voice`, Parakeet;
+  `--transcribe <wav>` and `--test-audio <wav>` test speech without a Windows PC, see the top of its `main.rs`) and
+  hands (`helpers/windows/hands`, the twin of `helpers/macos/hands/main.swift`: same commands and JSON, over Win32,
+  UI Automation and Windows OCR). Only the hands helper's `logic.rs` builds off Windows, so
 `cargo test` there runs its checks anywhere; `engine-hands --smoke` drives Notepad on a real Windows desktop (CI).
 From a Mac, `cargo xwin check --target x86_64-pc-windows-msvc` type-checks the Windows code with the real SDK.
 
-Linux (beta) uses the same voice helper (`voice-win` builds for Linux too: ALSA mic, talk keys over X11, and a
-`toggle` command for `engine --talk` on Wayland) and no hands helper. Its shell code is `src-tauri/src/linux.rs`:
+Linux (beta) uses the same voice helper (`helpers/windows/voice` builds for Linux too: ALSA mic, talk keys over X11, and a
+`toggle` command for `engine --talk` on Wayland) and no hands helper. Its shell code is `app/src/linux.rs`:
 every window is an X11 window (`GDK_BACKEND=x11` on Wayland, through XWayland), the overlay lets clicks through by
 region (the page reports its click areas, `host.js` → `set_hit_rects`) instead of following the cursor, and
 screenshots, copying, Open at Login and AppImage-only updates live there. Debug aids: `ENGINE_TRACE=1` prints the
@@ -19,7 +24,7 @@ overlay's click areas, and in debug builds `ENGINE_TEST_AUDIO=<wav>` stands in f
 ## Commands
 
 ```sh
-cd showcase/tauri/sidecar && npm ci     # install sidecar deps
+cd brain && npm ci                      # install sidecar deps
 npm test                                # sidecar tests (reply stream, storage, pointing, safety, voice model download)
 npm run build                           # bundle the sidecar into dist/
 cd .. && ./build.sh dev                 # web files + sidecar + debug `cargo build`
@@ -50,9 +55,9 @@ curl installers`. Types: ✨ feat · 🐛 fix · 🔧 chore · ♻️ refactor �
 
 ## Rules
 
-- Every tool that touches files, commands, URLs or other apps goes through `showcase/tauri/sidecar/safety.mjs`
+- Every tool that touches files, commands, URLs or other apps goes through `brain/safety.mjs`
   (tested in `test/safety.test.mjs`); the hands helpers also refuse to type or click in the apps in `HANDS_OFF`
-  (by bundle id in `hands/main.swift`, by program name in `hands-win/src/logic.rs`).
+  (by bundle id in `helpers/macos/hands/main.swift`, by program name in `helpers/windows/hands/src/logic.rs`).
   Add a test case with every rule change.
 - In-app updates read `latest.json` from the `updates` branch. `.github/workflows/update-feed.yml` advances it
   when a stable `engine-v*` release is published. Update payloads are signed with the key in the

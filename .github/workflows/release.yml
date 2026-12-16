@@ -61,7 +61,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: showcase/tauri
+        working-directory: .
     steps:
       - uses: actions/checkout@v7
 
@@ -69,14 +69,14 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: showcase/tauri/sidecar/package-lock.json
+          cache-dependency-path: brain/package-lock.json
 
       - name: Install sidecar dependencies
-        working-directory: showcase/tauri/sidecar
+        working-directory: brain
         run: npm ci
 
       - name: Test sidecar
-        working-directory: showcase/tauri/sidecar
+        working-directory: brain
         run: npm test
 
       - uses: dtolnay/rust-toolchain@stable
@@ -86,9 +86,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            showcase/tauri/src-tauri -> target
-            showcase/tauri/src-tauri/voice-win -> target
-            showcase/tauri/src-tauri/hands-win -> target
+            app -> target
+            helpers/windows/voice -> target
+            helpers/windows/hands -> target
           key: ${{ matrix.target }}
 
       - name: Install the Tauri CLI
@@ -202,7 +202,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $setup = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          $setup = Get-ChildItem "app/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
           if (-not $setup) { throw 'No installer was built' }
           $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode) { throw "The installer failed (exit code $($p.ExitCode))" }
@@ -245,25 +245,25 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          DMG=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -1)
+          DMG=$(ls app/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -1)
           xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
           xcrun stapler staple "$DMG"
 
       - name: Check the signature and notarization
         if: runner.os == 'macOS' && env.HAS_NOTARY == 'true'
         run: |
-          APP=$(ls -d src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app | head -1)
+          APP=$(ls -d app/target/${{ matrix.target }}/release/bundle/macos/*.app | head -1)
           codesign --verify --deep --strict --verbose=2 "$APP"
           xcrun stapler validate "$APP"
           spctl --assess --type execute --verbose "$APP"
-          DMG=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -1)
+          DMG=$(ls app/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -1)
           xcrun stapler validate "$DMG"
           spctl -a -t open --context context:primary-signature -v "$DMG"
 
       - name: Check the app signature and DMG layout
         if: runner.os == 'macOS'
         run: |
-          APP=$(ls -d src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app | head -1)
+          APP=$(ls -d app/target/${{ matrix.target }}/release/bundle/macos/*.app | head -1)
           codesign --verify --deep --strict --verbose=2 "$APP"
           # Signed with a certificate (not ad-hoc): the app and every helper must name it in their designated
           # requirement, or macOS drops the privacy grants on the next update.
@@ -275,7 +275,7 @@ jobs:
             done
           fi
           # The installer window layout lives in .DS_Store; without it the DMG opens as a plain folder.
-          DMG=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -1)
+          DMG=$(ls app/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -1)
           MNT=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$MNT" "$DMG" >/dev/null
           ls -la "$MNT"
@@ -292,7 +292,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          VER=$(node -p "require('./app/tauri.conf.json').version")
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" == engine-v* ]]; then
             [ "$TAG" = "engine-v$VER" ] || { echo "::error::Tag $TAG doesn't match the version in tauri.conf.json ($VER)"; exit 1; }
@@ -305,7 +305,7 @@ jobs:
           fi
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --draft --title "Engine $VER" --generate-notes || true
           shopt -s nullglob
-          B=src-tauri/target/${{ matrix.target }}/release/bundle
+          B=app/target/${{ matrix.target }}/release/bundle
           case "${{ matrix.target }}" in
             aarch64-apple-darwin) P=macos-arm64 ;;
             x86_64-apple-darwin) P=macos-x64 ;;
@@ -343,7 +343,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VER=$(node -p "require('./showcase/tauri/src-tauri/tauri.conf.json').version")
+          VER=$(node -p "require('./app/tauri.conf.json').version")
           TAG="${GITHUB_REF_NAME}"; [[ "$TAG" == engine-v* ]] || TAG="engine-v$VER"
           mkdir -p sigs
           gh release download "$TAG" -p '*.sig' -D sigs 2>/dev/null || true
