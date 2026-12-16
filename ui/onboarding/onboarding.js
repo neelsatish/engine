@@ -8,7 +8,18 @@
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  document.getElementById('setup-wordmark').textContent = Engine.engineWordmark;
+  // The wordmark as solid pixel blocks (like the panel's), drawn from the shared bitmap in engine.js.
+  (() => {
+    const svg = document.getElementById('setup-wordmark'), NS = 'http://www.w3.org/2000/svg';
+    const rows = Engine.engineWordmark.split('\n'), cols = Math.max(...rows.map((r) => r.length));
+    const cells = rows.flatMap((r, y) => [...r].map((c, x) => (c === ' ' ? '' : `M${x} ${y}h1v1h-1z`)));
+    svg.setAttribute('viewBox', `0 0 ${cols + 0.3} ${rows.length + 0.3}`);
+    svg.innerHTML = `<defs><linearGradient id="wm-velvet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b9bbff"/><stop offset=".55" stop-color="#8f92ee"/><stop offset="1" stop-color="#6f7fc4"/>
+      </linearGradient></defs>
+      <path class="shade" transform="translate(.3 .3)"/><path class="face" fill="url(#wm-velvet)"/>`;
+    svg.querySelectorAll('path').forEach((p) => p.setAttribute('d', cells.join('')));
+  })();
   const invoke = window.__TAURI__?.core?.invoke ?? preview();
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
   const sfx = (name, arg) => Engine.sfx?.play(name, arg);

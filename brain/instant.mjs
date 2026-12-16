@@ -1,0 +1,125 @@
+// Instant commands: a small English grammar matched before any model call, so "scroll down", "next tab" or
+// "open Spotify" happens at once instead of after a model round trip. Ported in spirit from Freefall's instant.py
+// (github.com/walidboulanouar/freefall, MIT, Copyright (c) 2026 Freefall contributors; see THIRD_PARTY_NOTICES.md).
+//
+//   scroll up|down [N times | a little | a lot | more]     act_in_app scroll (N wheel notches, default 5)
+//   scroll up|down [half a | a | N] page(s) · page up|down  act_in_app key pageup/pagedown (half a page: 3 notches)
+//   scroll to the top|bottom                               act_in_app scroll to_end
+//   next tab · previous tab                                ctrl+tab · ctrl+shift+tab
+//   zoom in · zoom out · undo                              cmd+= · cmd+- · cmd+z (ctrl off macOS)
+//   go back · go forward · reload · new tab · find         browser only (the front app must be a browser)
+//   press <keys>                                           act_in_app key ("press control shift t")
+//   open <app or site>                                     the open tool ("open Spotify", "open youtube.com")
+//   again · a little more · one more                       the last scroll again, within 15 s of it
+//
+// Anything else, including a phrase that only starts like one of these ("open the settings and turn on dark mode",
+// "scroll down to the pricing"), returns null and goes to the model as before. The commands run through the same
+// tools (and so the same safety checks and the Allow File Edits & Commands switch) as a model's calls would.
+
+export const REPEAT_MS = 15_000;
+const DEFAULT_NOTCHES = 5;
+const MAX_NOTCHES = 30;
+const MAX_PAGES = 10;
+const MAX_OPEN_CHARS = 60;
+
+// Words that make a phrase a task for the model rather than an instant command.
+const TASKY = /\b(and|then|in|into|on|onto|to|with|for|from|at|about|after|before|until|so|that|which|if|while|when)\b|[,;:!?]/i;
+const ARTICLE = /^(a|an|the|my|some|this|that|these|those|his|her|their|our|your|new)\b/i;
+const OPEN_NAME = /^[\w .'&+~/-]+$/;
+const POLITE = /^(?:(?:please|hey engine|engine|okay|ok|can you|could you|would you|will you|just)[,\s]+)+/i;
+const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const num = (w) => (w == null ? null : /^\d+$/.test(w) ? Number(w) : NUM[w.toLowerCase()] ?? null);
+
+export const BROWSERS = new Set(['chrome', 'google chrome', 'msedge', 'edge', 'microsoft edge', 'brave', 'brave browser', 'firefox',
+  'opera', 'vivaldi', 'chromium', 'arc', 'zen', 'zen browser', 'librewolf', 'waterfox', 'floorp', 'thorium', 'safari', 'orion', 'dia', 'comet']);
+/** Is the front window (hands' `front`: { app, exe?, url? }) a web browser? A page address means yes. */
+export const isBrowserFront = (f) => !!f && (!!f.url || [f.exe, f.app].some((n) => BROWSERS.has(String(n ?? '').toLowerCase().replace(/\.exe$/, ''))));
+
+/** The words as a person said them, without politeness, punctuation at the end or extra spaces. */
+export function cleanPhrase(text) {
+  let t = String(text ?? '').replace(/\s+/g, ' ').trim();
+  t = t.replace(/[.!?…]+$/, '').trim();
+  t = t.replace(POLITE, '').replace(/[,\s]+please$/i, '').trim();
+  return t.replace(/[.!?…]+$/, '').trim();
+}
+
+const MODS = { ctrl: 'ctrl', control: 'ctrl', cmd: 'cmd', command: 'cmd', alt: 'alt', option: 'alt', opt: 'alt', shift: 'shift', win: 'win', windows: 'win' };
+const KEYS = new Set(['enter', 'return', 'tab', 'space', 'escape', 'esc', 'backspace', 'delete', 'home', 'end', 'pageup', 'pagedown',
+  'up', 'down', 'left', 'right', 'insert']);
+/** "control shift T", "Ctrl+Shift+T", "page down", "F5" → "ctrl+shift+t", or null when it isn't a key chord. */
+export function parseKeys(words) {
+  const t = String(words).toLowerCase().replace(/\bpage\s+(up|down)\b/g, 'page$1').replace(/\s+plus\s+/g, '+').replace(/\bthe\s+/g, '').replace(/\s+(?:key|button)$/, '').trim();
+  const parts = t.split(/\s*\+\s*|\s+/).filter(Boolean);
+  if (!parts.length || parts.length > 4) return null;
+  const key = parts.at(-1), mods = parts.slice(0, -1);
+  if (!mods.every((m) => MODS[m])) return null;
+  const k = key;
+  if (!(/^[a-z0-9]$/.test(k) || /^f([1-9]|1[0-2])$/.test(k) || KEYS.has(k))) return null;
+  return [...new Set(mods.map((m) => MODS[m])), k].join('+');
+}
+
+/**
+ * The instant command for what they said, or null (the model answers). → { steps } (act_in_app on the front window)
+ * or { open } (the open tool), with label (past tense, for the note the model gets next time), browserOnly and
+ * scroll (to repeat). `last` is the previous instant command and when it ran.
+ */
+export function instantCommand(text, { platform = process.platform, last = null, now = Date.now() } = {}) {
+  const t = cleanPhrase(text);
+  if (!t || t.length > 80) return null;
+  const mac = platform === 'darwin';
+  const key = (k, label, browserOnly = false) => ({ steps: [{ do: 'key', key: k }], label, browserOnly });
+  const scroll = (direction, amount, label) => ({ steps: [{ do: 'scroll', direction, amount }], label, scroll: { direction, amount } });
+  let m;
+
+  // Again: the last scroll, within a moment of it.
+  if (/^(?:again|(?:a\s+)?(?:little|bit)\s+more|a\s+bit\s+more|(?:one|some)\s+more|more|keep\s+going)$/i.test(t)) {
+    if (!last?.cmd?.scroll || now - last.at > REPEAT_MS) return null;
+    const half = /little|bit/i.test(t);
+    const { direction, amount } = last.cmd.scroll;
+    const a = half ? Math.max(1, Math.round(amount / 2)) : amount;
+    return scroll(direction, a, `scrolled ${direction} again`);
+  }
+  // Scroll by notches.
+  if ((m = /^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more|some))?$/i.exec(t))) {
+    const dir = m[1].toLowerCase();
+    const n = m[2] ? num(m[2]) : m[3] ? (/lot/i.test(m[3]) ? 15 : /little|bit/i.test(m[3]) ? 2 : DEFAULT_NOTCHES) : DEFAULT_NOTCHES;
+    return scroll(dir, Math.min(MAX_NOTCHES, Math.max(1, n)), `scrolled ${dir}`);
+  }
+  // Scroll by pages.
+  if ((m = /^(?:scroll|go|move)\s+(up|down)\s+(?:by\s+)?(?:(half)\s+(?:a\s+|of\s+a\s+)?|(a|an|one|two|three|four|five|\d{1,2})\s+(?:full\s+|whole\s+)?)(?:page|screen)s?$/i.exec(t))) {
+    const dir = m[1].toLowerCase();
+    if (m[2]) return scroll(dir, 3, `scrolled ${dir} half a page`);
+    const pages = Math.min(MAX_PAGES, Math.max(1, num(m[3]) ?? 1));
+    return { steps: Array.from({ length: pages }, () => ({ do: 'key', key: `page${dir}` })), label: `went ${dir} ${pages === 1 ? 'a page' : `${pages} pages`}`, browserOnly: false };
+  }
+  if ((m = /^page\s+(up|down)$/i.exec(t))) return key(`page${m[1].toLowerCase()}`, `went ${m[1].toLowerCase()} a page`);
+  if ((m = /^(?:scroll|go|jump)\s+(?:all\s+the\s+way\s+)?(?:to\s+|up\s+to\s+|down\s+to\s+)?the\s+(top|bottom)(?:\s+of\s+(?:the|this)\s+page)?$/i.exec(t))) {
+    const dir = m[1].toLowerCase() === 'top' ? 'up' : 'down';
+    return { steps: [{ do: 'scroll', direction: dir, to_end: true }], label: `scrolled to the ${m[1].toLowerCase()}`, browserOnly: false };
+  }
+  // Tabs, zoom, undo: one key chord.
+  if ((m = /^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev|last)\s+tab$/i.exec(t))) {
+    return /next/i.test(m[1]) ? key('ctrl+tab', 'went to the next tab') : key('ctrl+shift+tab', 'went to the previous tab');
+  }
+  if ((m = /^zoom\s+(in|out)$/i.exec(t))) return key(m[1].toLowerCase() === 'in' ? 'cmd+=' : 'cmd+-', `zoomed ${m[1].toLowerCase()}`);
+  if (/^undo(?:\s+(?:that|it|this))?$/i.test(t)) return key('cmd+z', 'undid the last change');
+  // Browser shortcuts: these keys mean other things in other apps (ctrl+r is Reply in Outlook), so browsers only.
+  if (/^(?:go\s+)?back(?:\s+a\s+page)?$/i.test(t)) return key(mac ? 'cmd+[' : 'alt+left', 'went back a page', true);
+  if (/^go\s+forward(?:\s+a\s+page)?$/i.test(t)) return key(mac ? 'cmd+]' : 'alt+right', 'went forward a page', true);
+  if (/^(?:reload|refresh)(?:\s+(?:the|this)\s+page)?$/i.test(t)) return key('cmd+r', 'reloaded the page', true);
+  if (/^(?:open\s+)?(?:a\s+)?new\s+tab$/i.test(t)) return key('cmd+t', 'opened a new tab', true);
+  if (/^(?:find|(?:open|show)\s+(?:the\s+)?find(?:\s+bar)?|find\s+on\s+(?:this|the)\s+page)$/i.test(t)) return key('cmd+f', 'opened the find bar', true);
+  // Press <keys>.
+  if ((m = /^(?:press|hit|push)\s+(.+)$/i.exec(t))) {
+    const k = parseKeys(m[1]);
+    return k ? key(k, `pressed ${k}`) : null;
+  }
+  // Open <app or site>.
+  if ((m = /^(?:open(?:\s+up)?|launch)\s+(.+)$/i.exec(t))) {
+    const name = m[1].trim();
+    if (name.length > MAX_OPEN_CHARS || TASKY.test(name) || ARTICLE.test(name) || !OPEN_NAME.test(name)) return null;
+    if (/^(?:it|that|this|them|one|something|anything|everything|settings?)$/i.test(name)) return null;
+    return { open: name, label: `opened ${name}`, browserOnly: false };
+  }
+  return null;
+}

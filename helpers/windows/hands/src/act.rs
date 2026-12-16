@@ -176,6 +176,9 @@ struct Ctx {
     i: usize,
     clicked_spot: bool,
     switched: bool,
+    /// The plan's lead_ms: how long each step that lands on a spot waits after saying where, so Engine's own cursor
+    /// on the overlay (cursor.js) gets there as the click or typing happens. 0: no wait.
+    lead: u64,
 }
 
 fn s_str<'a>(s: &'a Value, k: &str) -> Option<&'a str> {
@@ -258,7 +261,11 @@ impl Ctx {
                 d["secure"] = true.into();
             }
         }
+        let spot = d.get("bounds").is_some();
         progress(d);
+        if spot && self.lead > 0 {
+            ms(self.lead);
+        }
     }
 
     /// Puts the cursor in a field, replaces its text and reads back what it shows. A native field takes the value
@@ -597,6 +604,24 @@ impl Ctx {
                         }
                     }
                 }
+                // UI Automation first; only when it has nothing (words drawn on a canvas or in a picture, an app with no
+                // accessibility) the window's pixels are read and the words clicked where they show, instead of
+                // failing back to the model for a screenshot and a click_at.
+                if hit.is_none() && !q.is_empty() && s_str(s, "near").is_none_or(|v| v.is_empty()) {
+                    if let Some(r) = ocr_spot(&self.w, &q) {
+                        if risky(&q) && !confirmed {
+                            return Err(format!("Stopped before clicking \"{q}\": it could delete, pay, send or sign out, and the user hasn't said yes to that. Tell them, and let them click it themselves."));
+                        }
+                        let (x, y) = (r.mid_x(), r.mid_y());
+                        self.emit_step("click_text", None, Some((x, y)), &q, None);
+                        self.real_click(x, y)?;
+                        self.clicked_spot = true;
+                        self.done.push(format!("clicked \"{q}\" (found by reading the screen)"));
+                        ms(150);
+                        self.controls = walk(&self.w);
+                        return Ok(());
+                    }
+                }
                 let (Some((e, text)), false) = (hit, q.is_empty()) else {
                     return Err(format!("Step {n}: no visible text \"{q}\" in {}. Check the exact words with a screenshot or read_window.", self.w.app));
                 };
@@ -907,6 +932,16 @@ fn empty_node(el: windows::Win32::UI::Accessibility::IUIAutomationElement, passw
     }
 }
 
+/// Where Windows OCR reads `q` in the window's pixels (screen points), the first match inside the window, if any.
+fn ocr_spot(w: &Win, q: &str) -> Option<Rect> {
+    let found = crate::ocr::ocr_find(Some(w), q, false).ok()?;
+    found.iter().find_map(|m| {
+        let b: Vec<f64> = m["bounds"].as_array()?.iter().filter_map(Value::as_f64).collect();
+        let r = Rect::new(*b.first()?, *b.get(1)?, *b.get(2)?, *b.get(3)?);
+        (!r.is_empty() && w.r.contains(r.mid_x(), r.mid_y())).then_some(r)
+    })
+}
+
 /// After a click or key press the page may be loading: re-read until the controls stop changing (max ~1 s).
 fn settle(w: &Win) -> Vec<(Node, Value)> {
     let sig = |c: &[(Node, Value)]| c.iter().map(|c| format!("{}|{}", c.1["role"], c.1["label"])).collect::<Vec<_>>();
@@ -943,7 +978,8 @@ pub fn act(arg: &str) -> ! {
     if !bg && !bring_to_front(&w) {
         out(json!({ "ok": false, "error": format!("Couldn't bring {} to the front, so nothing was typed or clicked. Ask the user to click its window once, then try again.", w.app), "done": [] }));
     }
-    let mut c = Ctx { controls: walk(&w), w, target, done: vec![], i: 0, clicked_spot: false, switched: false };
+    let lead = plan.get("lead_ms").and_then(Value::as_u64).unwrap_or(0).min(300);
+    let mut c = Ctx { controls: walk(&w), w, target, done: vec![], i: 0, clicked_spot: false, switched: false, lead };
     progress(json!({ "ev": "start", "window": win_info(&c.w), "steps": steps.len() }));
     let dos: Vec<&str> = steps.iter().map(|s| s_str(s, "do").unwrap_or("")).collect();
     let early = react_waits(&dos);
