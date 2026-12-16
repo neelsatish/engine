@@ -181,6 +181,18 @@ export const imageBlock = async (file, mediaType) => {
   return { type: 'image', mediaType, data };
 };
 
+// Engine's own cursor on the overlay (cursor.js) flies to each spot an act plan lands on. The helper waits this long
+// after saying where, so the cursor arrives as the click or typing happens instead of just after it.
+export const CURSOR_LEAD_MS = 90;
+/** An act plan (JSON) with the cursor's lead added; anything that isn't a plan object goes through untouched. */
+export function withLead(json, lead = CURSOR_LEAD_MS) {
+  let plan;
+  try { plan = JSON.parse(json); } catch { return json; }
+  return plan && typeof plan === 'object' && !Array.isArray(plan) ? JSON.stringify({ ...plan, lead_ms: lead }) : json;
+}
+/** What the cursor does on arrival for a step: 'type' (fields), 'scroll', or 'click' (everything else). */
+export const stepKind = (what) => (['type', 'fill', 'set'].includes(what) ? 'type' : what === 'scroll' ? 'scroll' : 'click');
+
 // deps: what the tools need from the app (settings, overlay, input bubble, menu). State lives per instance.
 const BROWSERS = /^(browser|safari|google chrome|chrome|arc|firefox|microsoft edge|edge|brave browser|brave|opera|vivaldi)$/i;
 const ADDRESS = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i;
@@ -301,14 +313,15 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     // Acting in an app may take the real cursor: meanwhile clicks go through the overlay, even where the Sidekick or
     // its bubble sits on the spot being clicked.
     const acting = args[0] === 'act';
-    if (acting) ui({ kind: 'hands', on: true });
-    // While it acts, the Sidekick hops to where each step lands. Only the spot is passed on, never what is typed.
+    if (acting) { ui({ kind: 'hands', on: true }); args = [args[0], withLead(args[1]), ...args.slice(2)]; }
+    // While it acts, Engine's cursor (cursor.js) flies to where each step lands. Only the spot and the kind of step
+    // are passed on, never what is typed.
     const onLine = acting ? (line) => {
       if (line[0] !== '@') return;
       let ev;
       try { ev = JSON.parse(line.slice(1)); } catch { return; }
       if (ev.ev === 'borrow') ui({ kind: 'hands', borrow: true });
-      else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds } });
+      else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds, do: stepKind(ev.do) } });
     } : undefined;
     let r;
     try { r = await runHands(args, { timeout: 120_000, onLine }); } finally { if (acting) ui({ kind: 'hands', on: false }); }
