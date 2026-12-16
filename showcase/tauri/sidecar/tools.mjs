@@ -17,6 +17,7 @@ import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeat
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
+import { WIN_OPEN_ENCODED, siteFor } from './winapps.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free (livebrain.mjs). */
@@ -39,12 +40,9 @@ export const run = (cmd, args, { onLine, ...opts } = {}) => new Promise((res) =>
   });
 });
 // Windows "open": Start-Process gets the target (and the app to open it in) through environment variables, so
-// nothing in them is ever parsed as a command (cmd's start split URLs at "&", and quotes in names broke it). A
-// failure says "Unable to find application", as macOS's open does.
-// Start-Process only finds programs on PATH or in App Paths; Store apps and per-user installs (Spotify, Roblox, #81)
-// are found by their Start menu name and started through shell:AppsFolder.
-const WIN_OPEN = "try { if ($env:ENGINE_OPEN_APP) { Start-Process -FilePath $env:ENGINE_OPEN_APP -ArgumentList ('\"' + $env:ENGINE_OPEN + '\"') -ErrorAction Stop } else { Start-Process -FilePath $env:ENGINE_OPEN -ErrorAction Stop } } catch { $e = $_; $n = $env:ENGINE_OPEN; $a = $null; if (-not $env:ENGINE_OPEN_APP -and $n -notmatch '[\\\\/:]') { $w = [WildcardPattern]::Escape($n); $all = @(Get-StartApps -ErrorAction SilentlyContinue); $a = $all | Where-Object { $_.Name -eq $n } | Select-Object -First 1; if (-not $a) { $a = $all | Where-Object { $_.Name -like ($w + '*') } | Select-Object -First 1 }; if (-not $a) { $a = $all | Where-Object { $_.Name -like ('*' + $w + '*') } | Select-Object -First 1 } }; if ($a) { Start-Process -FilePath ('shell:AppsFolder\\' + $a.AppID) } else { [Console]::Error.WriteLine('Unable to find application: ' + $e.Exception.Message); exit 1 } }";
-export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-NonInteractive', '-Command', WIN_OPEN], { env: { ...process.env, ENGINE_OPEN: target, ENGINE_OPEN_APP: app } });
+// nothing in them is ever parsed as a command (cmd's start split URLs at "&", and quotes in names broke it). Names
+// Start-Process can't start are found like the Start menu would (winapps.mjs).
+export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', WIN_OPEN_ENCODED], { env: { ...process.env, ENGINE_OPEN: target, ENGINE_OPEN_APP: app } });
 // run_command's shell. Windows: cmd /d /s /c "…" passed as is (what Node's shell: true does); handed over as a plain
 // argument, Node escaped its quotes as \" which cmd doesn't read, so any command with quotes in it broke.
 export const shellFor = (command, platform = process.platform, env = process.env) => (platform === 'win32'
@@ -1049,6 +1047,8 @@ A drawing stays until the user clears it or the window changes; your next drawin
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
         if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(t) && !/\.app$/i.test(t)) t = `https://${t}`;
+        // A site said by name ("YouTube", "Gmail") is its web address, not an app that isn't installed.
+        else if (siteFor(t)) t = siteFor(t);
         const isFile = /^[~/.]/.test(t) && await fs.stat(expand(t)).then((s) => s.isFile() && (s.mode & 0o111) !== 0, () => false);
         allowed(checkOpen(t, HOME, { executable: isFile }));
         agentChangesScreen();
