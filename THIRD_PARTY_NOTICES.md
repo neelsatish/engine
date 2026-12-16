@@ -17,6 +17,7 @@ Portions of Engine are derived from [Roamies](https://github.com/KenKaiii/Roamie
 | [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), [ONNX export by istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) | Windows speech model, downloaded at setup, not bundled | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Microsoft Visual C++ runtime (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) | installed beside the Windows helpers, which need it | Microsoft Visual Studio redistributable code terms |
 | [parakeet-rs](https://github.com/altunenes/parakeet-rs) 0.4.3 | runs the speech model in the Windows voice helper | MIT OR Apache-2.0 |
+| [Freefall](https://github.com/walidboulanouar/freefall), Copyright (c) 2026 Freefall contributors | the instant-command grammar (`showcase/tauri/sidecar/instant.mjs`) and the change-gated screenshot idea (`frames.mjs`) are adapted from it | MIT |
 
 ## Full dependency list
 

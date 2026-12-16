@@ -68,6 +68,7 @@ import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
+import { instantCommand, isBrowserFront } from './instant.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
@@ -1473,7 +1474,40 @@ const liveCall = createLiveCall({
 });
 // news: the agent ids this system turn passes on.
 const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;
+// Instant commands (instant.mjs): "scroll down", "next tab", "open Spotify" run straight away, with no model call.
+// The next request's message says what was done meanwhile, so the model knows. ENGINE_INSTANT=0 turns them off.
+let lastInstant = null, instantDone = [];
+const takeInstantNote = () => { const d = instantDone; instantDone = []; return d.length ? `Done instantly since the last message, without you: ${d.join('; ')}.` : null; };
+async function runInstant(text) {
+  if (process.env.ENGINE_INSTANT === '0' || config.lite) return false;
+  const cmd = instantCommand(text, { last: lastInstant });
+  if (!cmd) return false;
+  const tool = (name) => tools.find((t) => t.name === name);
+  // Acting in apps needs the hands helper and the Allow switch; without them the model explains what's missing.
+  if (cmd.steps && (!tool('act_in_app') || !config.allowActions)) return false;
+  if (cmd.browserOnly && !isBrowserFront(await frontData().catch(() => null))) return false;
+  const t0 = Date.now(), turn = startRequest(), ctx = { toolCallId: `instant-${turn}`, signal: AbortSignal.timeout(20_000) };
+  try {
+    if (cmd.open) await tool('open').execute({ target: cmd.open }, ctx);
+    else await tool('act_in_app').execute({ target: 'front', steps: cmd.steps }, ctx);
+  } catch (e) {
+    // Not installed, no such window, refused: the model takes the request as usual and can say why.
+    logLine('instant_failed', { turn, did: cmd.label, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) });
+    return false;
+  }
+  lastInstant = { cmd, at: Date.now() };
+  instantDone.push(cmd.label);
+  logLine('instant', { turn, did: cmd.label, ms: Date.now() - t0 });
+  activity.asked(text);
+  const said = `${cmd.label[0].toUpperCase()}${cmd.label.slice(1)}.`;
+  ui({ kind: 'agent', e: { type: 'start' } });
+  ui({ kind: 'agent', e: { type: 'text', text: said } });
+  ui({ kind: 'agent', e: { type: 'done' } });
+  menu();
+  return true;
+}
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
+  if (!news && !intro && !image && !retryInfo && !String(text).startsWith('(') && await runInstant(String(text))) return;
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
   nextMessageLearn(turnWords);
@@ -1542,7 +1576,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // The first spoken request of the day carries the morning briefing (brief.mjs).
     const brief = intro ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
-    const onScreen = [takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
+    const onScreen = [takeInstantNote(), takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
     const along = desk.along(text, { intro: !!intro, news: !!news, agentish });
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;

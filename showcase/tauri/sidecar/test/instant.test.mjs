@@ -1,0 +1,86 @@
+// Instant commands (instant.mjs): the phrases that run without a model, and the ones that must still go to it.
+// Run: npm test
+import assert from 'node:assert/strict';
+import { REPEAT_MS, cleanPhrase, instantCommand, isBrowserFront, parseKeys } from '../instant.mjs';
+
+const win = (text, o = {}) => instantCommand(text, { platform: 'win32', ...o });
+const mac = (text, o = {}) => instantCommand(text, { platform: 'darwin', ...o });
+
+// Speech transcripts: capitals, a full stop, politeness.
+assert.equal(cleanPhrase('  Please scroll down.  '), 'scroll down');
+assert.equal(cleanPhrase('Hey Engine, next tab please!'), 'next tab');
+assert.equal(cleanPhrase('Can you zoom in?'), 'zoom in');
+
+// Scrolling.
+assert.deepEqual(win('Scroll down.').steps, [{ do: 'scroll', direction: 'down', amount: 5 }]);
+assert.deepEqual(win('scroll up 3 times').steps, [{ do: 'scroll', direction: 'up', amount: 3 }]);
+assert.deepEqual(win('scroll down a little').steps, [{ do: 'scroll', direction: 'down', amount: 2 }]);
+assert.deepEqual(win('scroll down a lot').steps, [{ do: 'scroll', direction: 'down', amount: 15 }]);
+assert.deepEqual(win('scroll down 99').steps, [{ do: 'scroll', direction: 'down', amount: 30 }], 'capped');
+assert.deepEqual(win('scroll down two pages').steps, [{ do: 'key', key: 'pagedown' }, { do: 'key', key: 'pagedown' }]);
+assert.deepEqual(win('scroll down half a page').steps, [{ do: 'scroll', direction: 'down', amount: 3 }]);
+assert.deepEqual(win('page up').steps, [{ do: 'key', key: 'pageup' }]);
+assert.deepEqual(win('scroll to the top').steps, [{ do: 'scroll', direction: 'up', to_end: true }]);
+assert.deepEqual(win('go to the bottom of the page').steps, [{ do: 'scroll', direction: 'down', to_end: true }]);
+
+// Again: only right after a scroll.
+const first = win('scroll down');
+const last = { cmd: first, at: 1000 };
+assert.deepEqual(win('again', { last, now: 2000 }).steps, [{ do: 'scroll', direction: 'down', amount: 5 }]);
+assert.deepEqual(win('a little more', { last, now: 2000 }).steps, [{ do: 'scroll', direction: 'down', amount: 3 }]);
+assert.equal(win('again', { last, now: 1000 + REPEAT_MS + 1 }), null, 'too long after');
+assert.equal(win('again', { last: { cmd: win('next tab'), at: 1000 }, now: 2000 }), null, 'only scrolls repeat');
+assert.equal(win('again'), null);
+
+// Keys.
+assert.deepEqual(win('next tab').steps, [{ do: 'key', key: 'ctrl+tab' }]);
+assert.deepEqual(win('go to the previous tab').steps, [{ do: 'key', key: 'ctrl+shift+tab' }]);
+assert.deepEqual(win('zoom in').steps, [{ do: 'key', key: 'cmd+=' }]);
+assert.deepEqual(win('undo that').steps, [{ do: 'key', key: 'cmd+z' }]);
+assert.equal(win('next tab').browserOnly, false);
+
+// Browser shortcuts: per platform, and marked browser only.
+assert.deepEqual(win('go back').steps, [{ do: 'key', key: 'alt+left' }]);
+assert.deepEqual(mac('go back').steps, [{ do: 'key', key: 'cmd+[' }]);
+assert.deepEqual(win('go forward').steps, [{ do: 'key', key: 'alt+right' }]);
+for (const p of ['go back', 'reload the page', 'refresh', 'new tab', 'open a new tab', 'find', 'open the find bar']) {
+  assert.equal(win(p)?.browserOnly, true, p);
+}
+
+// Press <keys>.
+assert.equal(parseKeys('control shift T'), 'ctrl+shift+t');
+assert.equal(parseKeys('Ctrl+Shift+T'), 'ctrl+shift+t');
+assert.equal(parseKeys('page down'), 'pagedown');
+assert.equal(parseKeys('the escape key'), 'escape');
+assert.equal(parseKeys('F5'), 'f5');
+assert.equal(parseKeys('command plus s'), 'cmd+s');
+assert.equal(parseKeys('the big red button'), null);
+assert.equal(parseKeys('shift'), null, 'a modifier alone is no key');
+assert.deepEqual(win('Press Enter.').steps, [{ do: 'key', key: 'enter' }]);
+assert.equal(win('press the thing on the left'), null);
+
+// Open.
+assert.deepEqual(win('Open Spotify.'), { open: 'Spotify', label: 'opened Spotify', browserOnly: false });
+assert.equal(win('launch notepad').open, 'notepad');
+assert.equal(win('open youtube.com').open, 'youtube.com');
+for (const p of ['open the settings and turn on dark mode', 'open my downloads folder', 'open Spotify and play jazz',
+  'open it', 'open settings', 'open a file called notes', 'open Chrome, then search for cats', 'open gmail in Firefox',
+  'start a timer', 'open https://example.com/a?b=c']) {
+  assert.equal(win(p), null, p);
+}
+
+// Everything else goes to the model.
+for (const p of ['scroll down to the pricing', 'what is on my screen', 'next tab and close it', 'go back to the inbox',
+  'find Jev on this page', 'click the save button', 'type hello', 'zoom in on the chart', 'back up my files', '']) {
+  assert.equal(win(p), null, p);
+}
+
+// Is the front window a browser?
+assert.equal(isBrowserFront({ app: 'Google Chrome', exe: 'chrome' }), true);
+assert.equal(isBrowserFront({ app: 'Microsoft Edge', exe: 'msedge' }), true);
+assert.equal(isBrowserFront({ app: 'Safari' }), true);
+assert.equal(isBrowserFront({ app: 'Some App', url: 'https://x.com' }), true);
+assert.equal(isBrowserFront({ app: 'Outlook', exe: 'olk' }), false);
+assert.equal(isBrowserFront(null), false);
+
+console.log('instant: ok');
