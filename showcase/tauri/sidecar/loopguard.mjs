@@ -6,17 +6,17 @@
 // title and controls as they are after the steps; a screenshot's picture), so nothing extra is captured for it.
 import { createHash } from 'node:crypto';
 
-// ponytail: identical calls that saw nothing change before the next one is refused. 3 because Eric's Live call
+// ponytail: identical calls that saw nothing change before the next one is refused. 3 because Neel's Live call
 // scrolled a page behind a modal 17 times; a real retry rarely needs more than two. Raise it if real retries get cut off.
 export const LOOP_LIMIT = 3;
 export const LOOP_MESSAGE = `nothing changed after ${LOOP_LIMIT} tries: stop, take_screenshot, look at what's actually on screen and try a different step (e.g. open the control first), or ask the user.`;
 
 // ponytail: with goals on, the same goal failing twice, or 3 failed act_in_app calls, ends act_in_app for the request.
-// Eric's Live call tried one goal (tick Public, then Save) 12 ways in one turn; raise these if real work gets cut off.
+// Neel's Live call tried one goal (tick Public, then Save) 12 ways in one turn; raise these if real work gets cut off.
 export const GOAL_LIMIT = 2;
 export const FAIL_LIMIT = 3;
 // ponytail: checks that ran nothing (a stale screenshot) that are free per request before they count as failures, so
-// take_screenshot then a stale click_at can't alternate forever. Eric's v0.2.9 Live call needed 2 in one turn.
+// take_screenshot then a stale click_at can't alternate forever. Neel's v0.2.9 Live call needed 2 in one turn.
 export const RAN_NOTHING_FREE = 3;
 export const STUCK_MESSAGE = "these app steps keep failing: stop, take_screenshot once to see what's actually on screen, then either hand it to the operator (send_agent with type operator and a complete brief) or tell the user what's blocking it. No more act_in_app this request.";
 // A goal: act_in_app's first click, by its text or id, so rewordings of one attempt count as one. Clicks by screenshot

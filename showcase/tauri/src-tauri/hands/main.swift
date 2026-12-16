@@ -1547,7 +1547,7 @@ case "--self-test":
     check("typing in a real text field", mayType(editable: true, focusRole: "AXTextField", clickedSpot: false))
     // Regression (v0.2.9, Classic and Live, 2026-11-27): Google Docs types through a focused hidden "Document content"
     // text area that only ever holds zero-width spaces, so "the field still shows \u{200B}\u{200B}" stopped every fill.
-    check("typing into a web document's hidden input counts", typingTook(before: "\u{200B}\u{200B}", now: "\u{200B}\u{200B}", text: "Eric Tech"))
+    check("typing into a web document's hidden input counts", typingTook(before: "\u{200B}\u{200B}", now: "\u{200B}\u{200B}", text: "Neel"))
     // Regression (v0.2.10, Classic, 2026-11-27): YouTube Studio's empty reply box gave no value to read back, so the
     // check was skipped, "typed text" was reported, Reply was clicked on an empty box and Engine said it had replied.
     // str() reads an empty value as nil (see str), so an empty field, before or after typing, is nil here, never "".
@@ -1559,7 +1559,7 @@ case "--self-test":
     check("click_text \"Add a reply...\" finds \"Add a reply…\"", textFold("Add a reply\u{2026}").contains(textFold("Add a reply...")) && matchScore(textFold("Add a reply\u{2026}"), textFold("Add a reply...")) == 0)
     check("reading the screen tries both spellings of …", dotSpellings("Add a reply...").contains("Add a reply\u{2026}") && dotSpellings("Add a reply\u{2026}").contains("Add a reply...") && dotSpellings("Upload") == ["Upload"])
     check("a field that kept its old text still stops", !typingTook(before: "old search", now: "old search", text: "new"))
-    check("a field that shows the typing counts", typingTook(before: "", now: "Eric Tech", text: "Eric Tech"))
+    check("a field that shows the typing counts", typingTook(before: "", now: "Neel", text: "Neel"))
     // Review of #33: the pause before keys after a click_at was only for the OCR fallback's click; the model's own
     // click_at on a Google Doc then "key down" lost the key the same way.
     check("keys right after a click_at wait for the page", pauseAfterClick(next: "key") && pauseAfterClick(next: "type"))

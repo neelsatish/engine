@@ -165,7 +165,7 @@ assert.equal(LOOP_LIMIT, 3);
   assert.ok(!JSON.stringify(lines).includes('secret'), 'no screen or user text is logged (app names are)');
 }
 
-// By goal (Eric's Live call, 2026-11-26): 12 act_in_app calls in one turn chasing one goal (tick Public, then Save),
+// By goal (Neel's Live call, 2026-11-26): 12 act_in_app calls in one turn chasing one goal (tick Public, then Save),
 // each phrased differently, so no two were identical and the guard above never tripped. With goals on (the chat and
 // Live), the same first click failing twice, or three failed act_in_app calls in one request, stops act_in_app until
 // the next request; a screenshot still runs.
@@ -224,7 +224,7 @@ assert.equal(LOOP_LIMIT, 3);
   assert.equal(await page('Phone number', true), 'ok', 'the retry on the next page still runs');
 }
 
-// A call counts toward the request it started in. Live's act_in_app doesn't block the call, so Eric can speak (a new
+// A call counts toward the request it started in. Live's act_in_app doesn't block the call, so Neel can speak (a new
 // request) while one still runs; when it fails late, it doesn't eat into the new request's tries.
 {
   let req = 1; const gates = [];
@@ -241,7 +241,7 @@ assert.equal(LOOP_LIMIT, 3);
   gates[3](new Error('timed out')); await c;
 }
 
-// Eric's Google Doc (v0.2.8 Live): click_text on the question failed three times (the page is a canvas), then a
+// Neel's Google Doc (v0.2.8 Live): click_text on the question failed three times (the page is a canvas), then a
 // click_at from a fresh screenshot, a different way to reach it, was refused before it ran. Clicking by screenshot
 // pixels gets its own two tries once the text tries are spent; words keep their limit, and so do the pixels.
 {
@@ -251,8 +251,8 @@ assert.equal(LOOP_LIMIT, 3);
     { name: 'take_screenshot', execute: async () => 'Screenshot.' },
   ], { request: () => 1, goals: true });
   const go = (steps) => act.execute({ target: 'browser', steps }, {}).then(() => 'ok', (e) => e.message);
-  const ct = (text) => [{ do: 'click_text', text }, { do: 'key', key: 'down' }, { do: 'type', text: 'Eric Tech' }];
-  const at = (x, y) => [{ do: 'click_at', x, y }, { do: 'key', key: 'down' }, { do: 'type', text: 'Eric Tech' }];
+  const ct = (text) => [{ do: 'click_text', text }, { do: 'key', key: 'down' }, { do: 'type', text: 'Neel' }];
+  const at = (x, y) => [{ do: 'click_at', x, y }, { do: 'key', key: 'down' }, { do: 'type', text: 'Neel' }];
   await go(ct('What is my name?')); await shot.execute({}, {}); await go(ct('What is my name?')); await go(ct('1. What is my name?'));
   await shot.execute({}, {});
   assert.notEqual(await go(at(405, 170)), STUCK_MESSAGE, 'the click_at after the text tries runs');
@@ -279,13 +279,13 @@ assert.equal(LOOP_LIMIT, 3);
 // anything quoted (screen text, what was typed), web addresses, emails and paths taken out, at most 200 characters.
 {
   const { state, call, lines } = setup();
-  state.fail = 'Step 1: "What is my name?" appears 2 times on screen, so I didn\'t guess which. Take a screenshot and use click_at on the one you mean. See https://docs.google.com/x for eric@example.com in /Users/eric/Doc.txt ' + 'x'.repeat(300);
+  state.fail = 'Step 1: "What is my name?" appears 2 times on screen, so I didn\'t guess which. Take a screenshot and use click_at on the one you mean. See https://docs.google.com/x for neel@example.com in /Users/neel/Doc.txt ' + 'x'.repeat(300);
   await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'What is my name?' }] }, 'r1').catch(() => {});
   const out = lines.at(-1);
   assert.equal(out.reason, 'ambiguous');
   assert.match(out.error, /^Step 1: "…" appears 2 times on screen, so I didn't guess which\./);
   assert.ok(out.error.length <= 200, `${out.error.length} chars`);
-  for (const w of ['What is my name', 'docs.google', 'eric@', '/Users/eric']) assert.ok(!JSON.stringify(lines).includes(w), `${w} is not logged`);
+  for (const w of ['What is my name', 'docs.google', 'neel@', '/Users/neel']) assert.ok(!JSON.stringify(lines).includes(w), `${w} is not logged`);
   // A tool that isn't a screen tool (run_command's errors hold command output) logs only the code.
   const [cmd] = guardTools([{ name: 'run_command', execute: async () => { throw new Error('ls: private-folder: No such file'); } }], { log: (k, d) => lines.push(d) });
   await cmd.execute({ command: 'ls' }, {}).catch(() => {});

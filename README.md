@@ -4,7 +4,7 @@
 
 <h1>Engine Desktop</h1>
 
-<p>A voice and screen assistant with a pixel-art control panel, built on <a href="https://github.com/EricTechPro/jarvis">Jarvis</a>.</p>
+<p>A voice and screen assistant with a pixel-art control panel.</p>
 
 <p>
 <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1f883d?style=flat-square">
@@ -132,10 +132,10 @@ Risky things start off. Defaults:
 
 - Based on [Roamies](https://github.com/KenKaiii/Roamies) by Ken Kai
 - Agent: Ken Kai's [gg-framework](https://github.com/KenKaiii/gg-framework)
-- Modified by Eric Tech, 2026-11-22: renamed, second brain, updater off
+- Some parts adapted from Jarvis (AGPL-3.0); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - License: [AGPL-3.0](LICENSE). Share source if you ship changes
 - Other licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
 <sub>Art by Ken Kai. Not affiliated with Marvel, Disney or Valve. [Takedown request](https://github.com/neelsatish/engine/issues)</sub>
 
-<p align="center"><sub>Made by Eric Tech</sub></p>
+<p align="center"><sub>Made by <a href="https://github.com/neelsatish">Neel</a></sub></p>

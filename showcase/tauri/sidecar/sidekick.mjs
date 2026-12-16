@@ -99,7 +99,7 @@ const sayOut = say;
 const VERSION = process.env.ENGINE_VERSION || '0.0.0';
 const UPDATE_REPO = 'neelsatish/engine';
 const HOME = os.homedir();
-// The default second brain's folder name, "<First> OS" (EricTech OS on Eric's Mac), read once.
+// The default second brain's folder name, "<First> OS" (Neel OS on Neel's Mac), read once.
 const BRAIN_NAME = brainName(accountNames({ user: (() => { try { return os.userInfo().username; } catch { return ''; } })() }));
 // The chat works from ~/Engine Data: commands run there and files given without a full path land there (Data/ and
 // Skills/ inside it stay write-protected by safety.mjs). Made up front so Claude Code always has a folder to start in.
