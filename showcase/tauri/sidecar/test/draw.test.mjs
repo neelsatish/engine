@@ -1,6 +1,6 @@
-// The draw tool's schema, places, parts, SMILES and picture fetching. Run: npm test
+// The draw tool's schema, places, parts and picture fetching. Run: npm test
 import assert from 'node:assert/strict';
-import { DrawArgs, LIMITS, checkDraw, createParts, describeParts, faviconFor, fitWindow, parseSmiles, photoFor, resolveTargets, shapeRadius, windowSized } from '../draw.mjs';
+import { DrawArgs, LIMITS, checkDraw, createParts, describeParts, faviconFor, fitWindow, photoFor, resolveTargets, shapeRadius, windowSized } from '../draw.mjs';
 
 // ---- schema and limits
 const ok = (a) => DrawArgs.safeParse(a).success;
@@ -20,7 +20,6 @@ assert.match(checkDraw({ beats: [{ say: 'x', marks: [{ kind: 'trace', points: [[
 assert.match(checkDraw({ beats: [{ say: 'x', marks: [{ kind: 'note', text: 'n' }], wait: 'click' }] })[0], /wait needs a mark/);
 assert.match(checkDraw({ beats: [{ say: 'x', marks: [{ kind: 'button', text: 'Next' }] }] })[0], /needs action/);
 assert.match(checkDraw({ beats: [{ say: 'x', marks: [{ kind: 'emote', name: 'dance' }] }] })[0], /needs name/);
-assert.match(checkDraw({ beats: [{ say: 'x', marks: [{ kind: 'molecule', smiles: 'C[C@H]O' }] }] })[0], /not a supported bracket atom/);
 assert.match(checkDraw({ edit: [{ do: 'recolor', part: 'p1' }] })[0], /recolor needs tone/);
 assert.match(checkDraw({ edit: [{ do: 'erase' }] })[0], /needs part/);
 assert.deepEqual(checkDraw({ edit: [{ do: 'clear' }] }), [], 'start over needs no part');
@@ -50,7 +49,7 @@ console.log('shape radius tests: passed');
     { kind: 'frame', at: { x: 10, y: 10, w: 50, h: 20 } },
     { kind: 'trace', points: [[0, 0], [10, 0], [10, 10]] },
     { kind: 'connect', at: { text: 'Format' }, to: { x: 5, y: 5 } },
-    { kind: 'molecule', smiles: 'CCO' },
+    { kind: 'flow', nodes: [{ id: 'a', text: 'A' }, { id: 'b', text: 'B' }], links: [{ from: 'a', to: 'b' }] },
     { kind: 'note', text: 'remember' },
   ], wait: 'click' }];
   const [b] = await resolveTargets(beats, look);
@@ -62,7 +61,7 @@ console.log('shape radius tests: passed');
   assert.deepEqual(b.marks[3].at.rect, [-30, 40, 100, 40], 'pixels with w, h: x, y is the centre, both corners mapped');
   assert.deepEqual(b.marks[4].points, [[0, 40], [20, 40], [20, 60]], 'paths map every point');
   assert.deepEqual(b.marks[5].to.rect, [-4, 36, 28, 28]);
-  assert.equal(b.marks[6].mol.atoms.length, 3, 'molecules are parsed for the overlay');
+  assert.ok(b.marks[6].lay, 'flows are laid out for the overlay');
   assert.equal(b.marks[7].at, undefined, 'cards need no place');
   await assert.rejects(resolveTargets([{ say: 'x', marks: [{ kind: 'ring', at: { text: 'Missing' } }] }], look), /beat 1 mark 1 \(ring\): No button reads "Missing"/);
   // With the app's controls known, a pixel loop near one snaps to it; text and point marks don't ask.
@@ -164,29 +163,6 @@ console.log('shape radius tests: passed');
   console.log('draw parts tests: passed');
 }
 
-// ---- SMILES
-{
-  const hs = (s) => parseSmiles(s).atoms.map((a) => a.el + (a.h || '')).join(' ');
-  assert.equal(hs('CCO'), 'C3 C2 O1', 'ethanol');
-  assert.equal(hs('c1ccccc1'), 'C1 C1 C1 C1 C1 C1', 'benzene');
-  assert.equal(hs('c1cc[nH]c1'), 'C1 C1 C1 N1 C1', 'pyrrole');
-  assert.equal(hs('Cn1cnc2c1c(=O)n(C)c(=O)n2C'), 'C3 N C1 N C C C O N C3 C O N C3', 'caffeine');
-  assert.equal(hs('O=C=O'), 'O C O', 'carbon dioxide');
-  assert.equal(hs('C#N'), 'C1 N', 'hydrogen cyanide');
-  const nh4 = parseSmiles('[NH4+]').atoms[0];
-  assert.deepEqual(nh4, { el: 'N', arom: false, charge: 1, h: 4 }, 'bracket atom with charge');
-  assert.equal(parseSmiles('[O-]C=O').atoms[0].charge, -1);
-  assert.equal(parseSmiles('[Fe+2]').atoms[0].charge, 2);
-  assert.equal(parseSmiles('C1CC%10CC1%10').bonds.length, 6, 'two-digit ring closures');
-  assert.deepEqual(parseSmiles('C=C').bonds, [{ a: 0, b: 1, order: 2 }]);
-  assert.equal(parseSmiles('c1ccccc1').bonds.filter((b) => b.order === 1.5).length, 6, 'aromatic bonds');
-  assert.equal(parseSmiles('CC(C)(C)C').bonds.length, 4, 'branches');
-  for (const bad of ['', 'C[C@H](O)C', 'CC.O', 'C/C=C/C', 'C1CC', 'C(C', 'C)C', '[13C]', 'C=', 'Xx', 'C==C'])
-    assert.throws(() => parseSmiles(bad), /SMILES|empty/, `refuses ${JSON.stringify(bad)}`);
-  assert.throws(() => parseSmiles('C'.repeat(LIMITS.atoms + 1)), /more than/);
-  console.log('smiles tests: passed');
-}
-
 // ---- photos and favicons go through the URL rules, with size caps
 {
   const calls = [];
@@ -243,22 +219,13 @@ console.log('shape radius tests: passed');
   console.log('timeline schema tests: passed');
 }
 
-// ---- the kinds with a structure of their own: flow, table, bars, map, math, geometry, quiz, photo labels, moving parts
+// ---- the kinds with a structure of their own: flow, table, bars, geometry, quiz, photo labels
 {
-  const { checkFlow, findCountry, flowLayers, parseTex, resolveRegion, CARDS } = await import('../draw.mjs');
+  const { checkFlow, flowLayers, CARDS } = await import('../draw.mjs');
   const one = (mark) => checkDraw({ beats: [{ say: 'x', marks: [mark] }] });
   const fine = (mark, why) => { assert.ok(ok({ beats: [{ say: 'x', marks: [mark] }] }), `${why}: fits the schema`); assert.deepEqual(one(mark), [], why); };
-  for (const k of ['flow', 'table', 'bars', 'map', 'math', 'geometry', 'quiz']) assert.ok(CARDS.includes(k), `${k} is a card`);
-
-  // moving parts
-  fine({ kind: 'model', title: 'Piston', parts: [{ shape: 'cylinder', label: 'piston', motion: { do: 'slide', to: [0, 0.6, 0], secs: 2 } }, { shape: 'torus', motion: { do: 'spin', axis: 'z' } }, { shape: 'sphere', motion: { do: 'orbit', around: [0, 0, 0] } }, { shape: 'box', motion: { do: 'pulse' } }] }, 'a model whose parts move');
-  assert.match(one({ kind: 'model', parts: [{ shape: 'box', label: 'rod', motion: { do: 'slide' } }] })[0], /part 1 \(rod\): slide needs to/);
-  assert.match(one({ kind: 'model', parts: [{ shape: 'box', motion: { do: 'spin', secs: 0 } }] })[0], /secs \(one full cycle\) must be between/);
-  assert.ok(!ok({ beats: [{ say: 'x', marks: [{ kind: 'model', parts: [{ shape: 'box', motion: { do: 'explode' } }] }] }] }), 'unknown motion');
-  assert.match(one({ kind: 'model' })[0], /needs parts/);
-  // Regression: a live run gave size: 2 for a cylinder and the whole drawing was refused for it.
-  assert.deepEqual(DrawArgs.parse({ beats: [{ say: 'x', marks: [{ kind: 'model', parts: [{ shape: 'sphere', size: 2 }] }] }] }).beats[0].marks[0].parts[0].size, [2, 2, 2], 'one number for a size is that size every way');
-  assert.ok(!ok({ beats: [{ say: 'x', marks: [{ kind: 'model', parts: [{ shape: 'sphere', size: [1, 2] }] }] }] }), 'a size of two numbers is still wrong');
+  for (const k of ['flow', 'table', 'bars', 'geometry', 'quiz']) assert.ok(CARDS.includes(k), `${k} is a card`);
+  for (const k of ['map', 'math', 'molecule', 'model']) assert.ok(!CARDS.includes(k), `${k} was removed`);
 
   // flow
   const nodes = ['a', 'b', 'c', 'd'].map((id) => ({ id, text: id.toUpperCase() }));
@@ -303,63 +270,6 @@ console.log('shape radius tests: passed');
   assert.match(one({ kind: 'photo', query: 'Acoustic guitar', labels: [{ text: 'neck', x: 220, y: 90 }] })[0], /label 1 \("neck"\): x and y are fractions of the picture/);
   console.log('table, bars and label tests: passed');
 
-  // maps
-  fine({ kind: 'map', region: 'Europe', shade: [{ name: 'Portugal', tone: 'teal' }], pins: [{ name: 'Lisbon', lat: 38.7, lon: -9.1 }, { name: 'Porto', lat: 41.1, lon: -8.6 }], routes: [{ from: 'Lisbon', to: 'Porto' }] }, 'a map');
-  assert.equal(findCountry('usa'), findCountry('United States of America'), 'a country goes by its usual names');
-  assert.equal(findCountry('Côte d’Ivoire'), findCountry('ivory coast'), 'accents and case don’t matter');
-  assert.equal(findCountry('the Netherlands'), findCountry('Holland'));
-  assert.throws(() => findCountry('Portugual'), /no country outline for "Portugual" \(nearest: Portugal\)/, 'a slip gets the nearest names');
-  assert.throws(() => findCountry('Singapore'), /mark a city, a state or a small country with a pin/, 'no outline at this scale: use a pin');
-  assert.throws(() => findCountry('England'), /part of United Kingdom/);
-  assert.deepEqual(resolveRegion({ region: 'europe' }).view, [-25, 34, 45, 72], 'a continent by name');
-  const pt = resolveRegion({ shade: [{ name: 'Portugal', tone: 'teal' }] });
-  assert.equal(pt.shade[0].name, 'Portugal');
-  assert.ok(pt.view[0] < -9.5 && pt.view[2] > -6.4 && pt.view[2] - pt.view[0] >= 7, 'with no region the view fits what is shaded, with its neighbours in view');
-  const fr = resolveRegion({ region: 'France' }).view;
-  assert.ok(fr[0] > -10 && fr[2] < 15, 'France fits France, not French Guiana too');
-  const two = resolveRegion({ region: 'Portugal, Spain' }).view, es = resolveRegion({ region: 'Spain' }).view;
-  assert.ok(two[0] < es[0] + 0.01 && two[2] >= es[2] - 2, 'several countries: all of them fit');
-  assert.ok(resolveRegion({ region: 'Fiji' }).view[2] > 180, 'a country on the date line stays in one piece');
-  assert.deepEqual(resolveRegion({ pins: [{ name: 'Lisbon', lat: 38.7, lon: -9.1 }] }).view, [-12.6, 35.2, -5.6, 42.2], 'a lone pin gets room round it');
-  assert.match(one({ kind: 'map', region: 'Narnia' })[0], /region: no country outline for "narnia"[^\n]*Regions by name: world, africa, europe/);
-  assert.match(one({ kind: 'map', shade: [{ name: 'Atlantis' }] })[0], /no country outline for "Atlantis"/);
-  assert.match(one({ kind: 'map', region: 'world', pins: [{ name: 'X', lat: 120, lon: 0 }] })[0], /pin "X": lat must be between -90 and 90/);
-  assert.match(one({ kind: 'map', region: 'world', pins: [{ name: 'A', lat: 0, lon: 0 }], routes: [{ from: 'A', to: 'B' }] })[0], /route 1: no pin is named "B" \(pins: "A"\)/);
-  assert.match(one({ kind: 'map' })[0], /needs region, shade/);
-  console.log('map tests: passed');
-
-  // maths
-  const flat = (n) => (n.t === 's' ? n.s : n.t === 'row' ? n.c.map(flat).join(' ') : n.t === 'frac' ? `(${flat(n.a)})/(${flat(n.b)})` : n.t === 'sqrt' ? `√${n.n ? `[${flat(n.n)}]` : ''}(${flat(n.a)})` : n.t === 'script' ? `${flat(n.a)}${n.sub ? `_(${flat(n.sub)})` : ''}${n.sup ? `^(${flat(n.sup)})` : ''}` : n.t === 'fence' ? `${n.l}${flat(n.a)}${n.r}` : n.t === 'text' ? `"${n.s}"` : n.t === 'over' ? `${n.m}(${flat(n.a)})` : n.t === 'box' ? `[${flat(n.a)}]` : '␣');
-  const tex = (s) => flat(parseTex(s));
-  assert.equal(tex('3x + 7 = 22'), '3 x + 7 = 22');
-  assert.equal(tex('x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}'), 'x = (− b ± √(b^(2) − 4 a c))/(2 a)', 'the quadratic formula');
-  assert.equal(tex('\\frac12 + x^2_i'), '(1)/(2) + x_(i)^(2)', 'one thing after a command needs no braces; a power and a subscript share a base');
-  assert.equal(tex('x^10'), 'x^(1) 0', 'without braces a power is one digit, as in LaTeX');
-  assert.equal(tex('\\sqrt[3]{27} = 3'), '√[3](27) = 3');
-  assert.equal(tex('\\left(\\frac{a}{b}\\right)^{n}'), '((a)/(b))^(n)', 'sized brackets take a power');
-  assert.equal(tex('\\alpha + \\beta \\le 90^\\circ'), 'α + β ≤ 90 °', 'Greek, symbols, and a raised ring as a degree sign');
-  assert.equal(tex('$E = mc^2$'), 'E = m c^(2)', 'a wrapping $ is dropped');
-  assert.equal(tex('\\(a \\times b\\)'), 'a × b', 'so is \\( \\)');
-  assert.equal(tex('\\text{area} = \\pi r^2'), '"area" = π r^(2)');
-  assert.equal(tex('\\vec{F} = m\\vec{a}'), 'vec(F) = m vec(a)');
-  assert.equal(tex('\\boxed{x = 5}'), '[x = 5]');
-  assert.equal(tex('\\sum_{i=1}^{n} i'), '∑_(i = 1)^(n) i');
-  assert.equal(tex('\\sin\\theta \\, \\mathrm{d}x'), 'sin θ ␣ d x', 'functions, spaces, and styles read past');
-  assert.equal(tex('\\displaystyle \\mathbb{R}'), 'ℝ');
-  assert.equal(parseTex('12.5').k, 'num', 'a whole number is one thing');
-  // Regression: the first live run wrote "3(5) + 7 = 22 \checkmark" and the whole drawing was refused.
-  assert.equal(tex('3(5) + 7 = 22 \\checkmark'), '3 ( 5 ) + 7 = 22 ✓');
-  assert.equal(tex('\\binom{n}{k} \\lt \\textcolor{red}{x} \\cancel{y}'), '((n)/(k)) < x cancel(y)', 'more of what models write: binomials, a colour read past, a struck term');
-  assert.equal(parseTex('\\binom{n}{k}').a.bar, false, 'a binomial has no bar');
-  for (const [bad, why] of [['\\begin{matrix}a\\end{matrix}', /\\begin\{…\} blocks[^\n]*one line per step/], ['a & b', /& \(tables and lined-up equations\) is not supported/], ['a \\\\ b', /a new line\) is not supported: put each line in its own step/],
-    ['\\foo{x}', /\\foo is not supported \(supported: \\frac/], ['\\frac{1}{', /a \{ without its \}/], ['x}', /a \} without its \{/], ['\\left( x', /a \\left without its \\right/], ['x \\right)', /a \\right without its \\left/],
-    ['\\frac', /something is missing at the end/], ['\\sqrt[3{x}', /a \[ without its \]/], ['', /The math is empty/], ['\\left< x \\right>', /need a bracket after them/], ['x'.repeat(0) + '{'.repeat(20) + 'x' + '}'.repeat(20), /nested too deep/]]) assert.throws(() => parseTex(bad), why, `refused: ${bad}`);
-  assert.throws(() => parseTex(Array(LIMITS.tex + 5).fill('x').join('+')), /too long for one step/);
-  fine({ kind: 'math', title: 'Solve', steps: [{ tex: '3x + 7 = 22' }, { tex: '3x = 15', note: 'take 7 from both sides' }, { tex: 'x = 5' }] }, 'worked steps');
-  assert.match(one({ kind: 'math', steps: [{ tex: 'x = 1' }, { tex: '\\begin{cases} 1 \\end{cases}' }] })[0], /\(math\): step 2: Can't read math/, 'the step is named');
-  assert.match(one({ kind: 'math' })[0], /needs steps/);
-  console.log('math tests: passed');
-
   // geometry and quizzes
   const tri = [{ id: 'A', x: 0, y: 0 }, { id: 'B', x: 4, y: 0 }, { id: 'C', x: 1, y: 3 }];
   fine({ kind: 'geometry', vertices: tri, lines: [{ from: 'A', to: 'B', label: 'c' }, { from: 'B', to: 'C' }, { from: 'C', to: 'A', dash: true }], angles: [{ at: 'A', from: 'B', to: 'C', label: 'α' }], circles: [{ at: 'A', r: 1 }] }, 'a figure');
@@ -387,34 +297,16 @@ console.log('shape radius tests: passed');
   // what reaches the overlay is already worked out
   const [b] = await resolveTargets([{ say: 'x', marks: [
     { kind: 'flow', nodes: nodes.slice(0, 2), links: [{ from: 'a', to: 'b' }] },
-    { kind: 'map', shade: [{ name: 'portugal' }] },
-    { kind: 'math', steps: [{ tex: 'x^2' }] },
     { kind: 'quiz', questions: [{ ...q, answer: ' mercury' }] },
   ] }], {});
   assert.deepEqual(b.marks[0].lay.layers, [['a'], ['b']], 'a flow arrives with its layers');
-  assert.equal(b.marks[1].shade[0].name, 'Portugal'); assert.equal(b.marks[1].view.length, 4, 'a map with its view and countries');
-  assert.equal(b.marks[2].steps[0].tree.t, 'script', 'maths as a tree');
-  assert.equal(b.marks[3].questions[0].right, 1, 'a quiz with which option is right');
+  assert.equal(b.marks[1].questions[0].right, 1, 'a quiz with which option is right');
   const parts = createParts();
-  parts.assign([{ marks: [{ kind: 'table', columns: ['Name', 'Speed'], rows: [['a', 'b']] }, { kind: 'math', steps: [{ tex: 'x = 5' }] }, { kind: 'map', region: 'Europe' }] }]);
-  assert.equal(parts.describe(), 'p1 table “Name, Speed”, p2 math “x = 5”, p3 map “Europe”', 'new cards are named in the result');
+  parts.assign([{ marks: [{ kind: 'table', columns: ['Name', 'Speed'], rows: [['a', 'b']] }, { kind: 'bars', bars: [{ label: 'Everest', value: 8849 }, { label: 'K2', value: 8611 }] }, { kind: 'flow', nodes: [{ id: 'a', text: 'Start' }], links: [] }] }]);
+  assert.equal(parts.describe(), 'p1 table “Name, Speed”, p2 bars “Everest”, p3 flow “Start”', 'new cards are named in the result');
   console.log('worked-out card tests: passed');
 }
 
-// ---- the outlines the overlay draws are the countries the sidecar checks names against, in the same order
-{
-  const { readFileSync } = await import('node:fs');
-  const { COUNTRIES } = await import('../countries.mjs');
-  const win = { Engine: {} };
-  new Function('window', readFileSync(new URL('../../../engine/world.js', import.meta.url), 'utf8'))(win);
-  const world = win.Engine.world;
-  assert.deepEqual(world.countries.map((c) => c[0]), COUNTRIES.map((c) => c.n), 'world.js and countries.mjs list the same countries in the same order');
-  assert.ok(world.countries.every(([, rings]) => rings.length && rings.every((r) => r.length >= 6 && r.length % 2 === 0)), 'every country has an outline');
-  // Portugal's outline starts inside the box a map of it fits.
-  const pt = COUNTRIES.findIndex((c) => c.n === 'Portugal'), [x, y] = world.countries[pt][1][0], b = COUNTRIES[pt].b;
-  assert.ok(x / world.q >= b[0] - 0.1 && x / world.q <= b[2] + 0.1 && y / world.q >= b[1] - 0.1 && y / world.q <= b[3] + 0.1, 'outlines are in degrees × q');
-  console.log('world outline tests: passed');
-}
 { // Gemini Flash-Lite's shapes (#81, from a user's log): a lone mark's fields on its beat or on the call, label for a
   // button's text. Each is moved into marks, so the card draws instead of failing or drawing nothing.
   const tidy = (a) => DrawArgs.parse(a);

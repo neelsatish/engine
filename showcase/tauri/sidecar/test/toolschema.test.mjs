@@ -50,13 +50,12 @@ assert.ok(!/"(oneOf|anyOf|allOf)"/.test(drawSchema), 'draw is one flat object sc
   await assert.rejects(see.execute({}), /Give query/, 'see_photo needs something to look at');
   await assert.rejects(see.execute({ url: 'http://127.0.0.1:8080/cam.png' }), /Blocked for safety/, 'see_photo goes through the URL rules');
 }
-// What the model reads is what the schema takes: every new card's fields are there, and the text has real backslashes.
+// What the model reads is what the schema takes: every new card's fields are there.
 {
   const d = tools.find((t) => t.name === 'draw'), mark = resolveToolSchema(d).properties.beats.items.properties.marks.items.properties;
-  for (const f of ['nodes', 'links', 'columns', 'rows', 'bars', 'unit', 'labels', 'region', 'shade', 'pins', 'routes', 'steps', 'vertices', 'lines', 'angles', 'circles', 'questions']) assert.ok(mark[f], `a mark can have ${f}`);
-  for (const k of ['flow', 'table', 'bars', 'map', 'math', 'geometry', 'quiz']) assert.ok(mark.kind.enum.includes(k), `${k} is a kind of mark`);
-  assert.ok(mark.parts.items.properties.motion, 'a part can move');
-  assert.ok(d.description.includes('\\frac{a}{b}, \\sqrt{x}') && d.description.includes('no \\begin, & or \\\\ line breaks'), 'the LaTeX in the description reaches the model with single backslashes');
+  for (const f of ['nodes', 'links', 'columns', 'rows', 'bars', 'unit', 'labels', 'vertices', 'lines', 'angles', 'circles', 'questions']) assert.ok(mark[f], `a mark can have ${f}`);
+  for (const k of ['flow', 'table', 'bars', 'geometry', 'quiz']) assert.ok(mark.kind.enum.includes(k), `${k} is a kind of mark`);
+  for (const f of ['region', 'shade', 'pins', 'routes', 'steps', 'smiles', 'parts']) assert.ok(!mark[f], `maps, maths, molecules and 3D models are gone (${f})`);
   assert.ok(d.description.includes('At most 4 cards show at once (one more closes the oldest)'), 'the model knows only a few cards stay up');
   assert.ok(d.description.length < 9000, `the draw description stays a readable size (${d.description.length})`);
 }
