@@ -44,7 +44,7 @@ export const langLine = (code) => {
 
 /**
  * tools: the tool array (or a function returning it, read on every connect and call). system: a function returning the
- * prompt Classic would send (personality, memory, second brain, focus, crew). The rest goes to createLive (key, model,
+ * prompt Classic would send (personality, memory, second brain, crew). The rest goes to createLive (key, model,
  * voice, connect). speechLang: 'auto' or a locale like 'ar-SA' (a value or a function, read on every connect); a locale
  * is named in the prompt. Native-audio Live models take their language from the conversation and the system
  * instruction (the Live API guide), so it isn't sent as speechConfig.languageCode.

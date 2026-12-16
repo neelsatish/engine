@@ -498,10 +498,8 @@
     jst.mouth = playing ? (jst.voice > 0.35 ? 'talk2' : jst.voice > 0.08 ? 'talk1' : null) : st.mode === 'error' ? 'frown' : null;
     jst.brow = st.mode === 'think' || st.mode === 'tool' ? 'raised' : null;
     const k = { put, L, th: () => 0 };
-    const person = R.people?.[st.look];
-    // The lens shows whoever was picked: a person (head and shoulders), else ENGINE's globe (the blob only without engine.js).
-    if (person) person.body(k, CELLS / 2 - 0.5, CELLS / 2 + 3, 10, jst);
-    else if (R.engine) R.engine.body(k, CELLS / 2 - 0.5, CELLS / 2 - 0.5, 10.5, jst);
+    // The lens shows Engine's V8 (the blob only without engine.js).
+    if (R.engine) R.engine.body(k, CELLS / 2 - 0.5, CELLS / 2 - 0.5, 10.5, jst);
     else blob(put, jst);
     for (const [k, l] of buf) {
       gctx.fillStyle = PAL[clamp(l, 1, L)];
@@ -774,9 +772,9 @@
   R.notch = {
     enabled: false,
     get style() { return drop() ? 'drop' : 'spread'; },
-    // The name on the capsule: the look's own (ENGINE, Sarah, …).
+    // The name on the capsule (ENGINE by default).
     set name(v) { $('.nc-mark').textContent = String(v || 'ENGINE'); if (st.open) apply(shape); },
-    // The look in the lens: 'engine' (also for any look that's gone) or a person ('sarah', 'adrian', 'rita', 'ultren', 'glayos').
+    // The look in the lens: 'engine' (also for any look that's gone).
     set look(v) { st.look = String(v || 'engine'); jst.swing = null; },
     set style(v) {
       const d = v === 'drop';
