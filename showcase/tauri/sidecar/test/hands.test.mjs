@@ -56,13 +56,13 @@ assert.ok(!calls().some((c) => c[0] === 'locate'), 'no locate round trip before 
 assert.equal(calls().find((c) => c[0] === 'capture').length, 4, 'no preview thumbnail requested');
 
 // While it acts, the overlay hears where each step lands (in order) and when the real cursor is taken, between
-// "on" and "off". Never what is typed.
+// "on" and "off", with the kind of step for Engine's cursor (cursor.js). Never what is typed.
 {
   const seen = [];
   const made = createTools({ allowActions: () => true, ui: (m) => { if (m.kind === 'hands') seen.push(m); }, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
   await made.hands('act', JSON.stringify({ app: 'HopTest', steps: [{ do: 'click', id: 1 }, { do: 'key', key: 'cmd+a' }, { do: 'type', text: 'my secret words' }] }));
-  assert.deepEqual(seen, [{ kind: 'hands', on: true }, { kind: 'hands', step: { bounds: [100, 200, 80, 24] } }, { kind: 'hands', borrow: true },
-    { kind: 'hands', step: { bounds: [300, 400, 200, 30] } }, { kind: 'hands', on: false }]);
+  assert.deepEqual(seen, [{ kind: 'hands', on: true }, { kind: 'hands', step: { bounds: [100, 200, 80, 24], do: 'click' } }, { kind: 'hands', borrow: true },
+    { kind: 'hands', step: { bounds: [300, 400, 200, 30], do: 'type' } }, { kind: 'hands', on: false }]);
   assert.ok(!JSON.stringify(seen).includes('secret'), 'typed text never reaches the overlay');
   // Reading a window is not acting: nothing is sent.
   seen.length = 0;
