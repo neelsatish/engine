@@ -12,6 +12,7 @@ import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWri
 import { CARDS, DrawArgs, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, resolveTargets, wholeLines } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
+import { createFrameGate } from './frames.mjs';
 import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
@@ -264,6 +265,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
   let axNudged = 0;
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
+  const frames = createFrameGate(); // a picture the model already has isn't sent again (frames.mjs)
   let lastRead = null; // { win, controls } from the latest read_window, to catch ids that went stale
   // Bumped for every new request: what was seen before it may be another page, tab or app by now.
   let turn = 0;
@@ -366,6 +368,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     lastShot = !size || !bounds ? null : shotFits(area, ...size) ? { ...shotMap(area, ...size, scale), bounds, win: res.window?.id ?? null, turn } : { unmapped: true, turn };
     const what = res.window ? `the ${res.window.app} window${res.window.title ? ` "${res.window.title}"` : ''}` : 'the whole screen';
     const dims = lastShot?.unmapped ? ` (it doesn't line up with the window on screen, so don't point or click by its pixels; use visible words)` : size ? shotUnits(...size, scale) : '';
+    const data = await fs.readFile(file).catch(() => null);
+    if (data && frames.unchanged({ key: res.window?.id ?? spec, turn, data, bounds: area })) {
+      fs.unlink(file).catch(() => {});
+      return `Screenshot of ${what}: exactly the same as your last screenshot of it in this request (nothing on it changed, not even a pixel), so it isn't sent again; that picture still shows it${dims}. If you just acted there, that step changed nothing on screen.`;
+    }
     return { content: [{ type: 'text', text: `Screenshot of ${what}${dims}.` }, await imageBlock(file, 'image/jpeg')] };
   }
   // target: "screen", "front" (the window you're working in), an app name ("browser", "Safari", "Figma"),
