@@ -82,7 +82,7 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
     g.click(g.$('next').disabled ? 'skip' : 'next');
     await tick(5);
   }
-  const order = ['step-welcome', 'step-perms', 'step-brain', 'step-ai', 'step-voice', 'step-demo', 'step-keys', 'step-chat', 'step-secondbrain', 'step-find'];
+  const order = ['step-welcome', 'step-perms', 'step-brain', 'step-ai', 'step-voice', 'step-demo', 'step-keys', 'step-secondbrain', 'step-find'];
   assert.deepEqual(g.steps(), order.map((_, i) => i), 'CP-11: every step, in order, none skipped or repeated');
   assert.deepEqual(g.visible(), ['step-find'], 'CP-11: ends on Find me');
   assert.ok(g.sent.some((m) => m.type === 'ob_done'), 'CP-11: Done finishes setup');
@@ -190,9 +190,9 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
 {
   const g = openGuide({ brainAuto: false });
   await tick();
-  g.reply(state({ step: 8 }));
+  g.reply(state({ step: 7 }));
   await tick();
-  assert.deepEqual(g.visible(), ['step-secondbrain'], 'the second brain step is step 8');
+  assert.deepEqual(g.visible(), ['step-secondbrain'], 'the second brain step is step 7');
   assert.match(g.$('h-secondbrain').textContent, /Your second brain/);
   const radios = [...g.$('brain-choices').querySelectorAll('[role="radio"]')];
   assert.deepEqual(radios.map((b) => b.querySelector('span').textContent), ['Create one on the Desktop', 'Use an existing folder', 'Skip for now'], 'three choices');
@@ -214,7 +214,7 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
 {
   const g = openGuide({ brainAuto: false, pick: '/Users/sam/Notes' });
   await tick();
-  g.reply(state({ step: 8 }));
+  g.reply(state({ step: 7 }));
   await tick();
   const radio = (name) => [...g.$('brain-choices').querySelectorAll('[role="radio"]')].find((b) => b.textContent.startsWith(name));
   radio('Use an existing folder').onclick();
@@ -246,7 +246,7 @@ const FAKE_KEY = 'sk-cp12-GUIDE-0123456789abcdef';
   // Back on it with one already saved (a resumed setup): that folder, picked.
   const h = openGuide();
   await tick();
-  h.reply(state({ step: 8, brain: { root: '/Users/sam/Notes', desktop: '/Users/sam/Desktop/Sam OS' } }));
+  h.reply(state({ step: 7, brain: { root: '/Users/sam/Notes', desktop: '/Users/sam/Desktop/Sam OS' } }));
   await tick();
   const checked = [...h.$('brain-choices').querySelectorAll('[role="radio"]')].find((b) => b.getAttribute('aria-checked') === 'true');
   assert.match(checked.textContent, /^Use an existing folder/, 'a saved one opens as Use an existing folder');

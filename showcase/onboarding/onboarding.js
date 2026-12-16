@@ -144,7 +144,6 @@
   // Ask About an Area and circling while talking: macOS and Windows (the sidecar says which this computer has).
   const canSnap = () => state?.snap ?? isMac();
   const canCircle = () => state?.circle ?? isMac();
-  const MODE = new URLSearchParams(location.search).get('mode');
   const at = (name) => STEPS[cur]?.name === name;
 
   // Keycaps for shortcuts: Apple's symbols and order on a Mac, the key names on Windows and Linux.
@@ -717,8 +716,8 @@
     drawMeter(dt) {
       voice.level += (voice.target - voice.level) * Math.min(1, dt * (voice.target > voice.level ? 30 : 8));
       voice.target *= Math.exp(-dt * 3);
-      const inChat = at('chat'), meter = inChat ? $('chat-meter') : $('meter');
-      if (!(inChat ? $('chat-talk').classList.contains('on') : voice.listening)) { if (meter.childElementCount) meter.replaceChildren(); return; }
+      const meter = $('meter');
+      if (!voice.listening) { if (meter.childElementCount) meter.replaceChildren(); return; }
       voice.bars.push(voice.level); if (voice.bars.length > 14) voice.bars.shift();
       if (meter.childElementCount !== voice.bars.length) meter.replaceChildren(...voice.bars.map(() => el('i')));
       [...meter.children].forEach((b, i) => { b.style.height = `${2 + voice.bars[i] * 12}px`; });
@@ -913,8 +912,6 @@
     ['Search the web', 'Answers, with where they came from.'],
     ['Graphs', 'Numbers turned into charts.'],
     ['Timelines', 'Events in order, at a glance.'],
-    ['Science', 'Molecules drawn from their formula.'],
-    ['3D models', 'Little models that turn.'],
     ['Plans and lists', 'To-dos that keep you on track.'],
   ];
   const demo = {
@@ -1016,223 +1013,6 @@
     leave() { poseFn = null; },
   };
 
-  // ---------------------------------------------------------------- the get-to-know-you chat
-  // Four questions from the AI (sidekick.mjs runs it): each reply shows as a reaction, the question as the
-  // heading and a nudge under the answer box. Answer by typing (Enter sends) or holding the talk keys: the words
-  // appear in the box as you speak and send when you let go. The end lists what it learned, each removable.
-  // How a turn appears. Words come in as the model streams them and are sorted the way the sidecar splits a
-  // turn (intro.mjs splitTurn): sentences before the last question are the reaction, that question is the
-  // heading, anything after it the nudge. A sentence shows only once it's complete, so a question never starts
-  // out in the reaction and jumps up. Each slot reveals its words one at a time, in reading order (reaction,
-  // heading, nudge), at a steady pace that speeds up to catch up, so uneven chunks never show as lurches.
-  const SENTENCES = /[^.!?…]+(?:[.!?…]+["'”’)]*|$)/g;
-  const splitStream = (raw, final) => {
-    const parts = raw.replace(/\s+/g, ' ').match(SENTENCES)?.map((x) => x.trim()).filter(Boolean) ?? [];
-    // The last sentence counts once it has its stop and the stream has moved past it (or the reply is over).
-    if (!final && parts.length && (!/[.!?…]["'”’)]*$/.test(parts.at(-1)) || !/\s$/.test(raw))) parts.pop();
-    let qi = -1;
-    for (let i = parts.length - 1; i >= 0; i--) if (parts[i].includes('?')) { qi = i; break; }
-    return qi < 0 ? { lead: parts.join(' '), question: null, hint: '' } : { lead: parts.slice(0, qi).join(' '), question: parts[qi], hint: parts.slice(qi + 1).join(' ') };
-  };
-  const reveal = (() => {
-    const slots = {};
-    const slot = (id) => (slots[id] ??= { el: $(id), words: [], n: 0, stale: false });
-    const word = (w, fresh) => el('span', { className: fresh ? 'chat-w in' : 'chat-w', textContent: w });
-    const paint = (s, n, fresh = false) => {
-      for (let i = s.n; i < n; i++) s.el.append(...(i ? [' '] : []), word(s.words[i], fresh));
-      s.n = n;
-    };
-    let raf = 0, last = 0, acc = 0;
-    const order = ['chat-lead', 'chat-q', 'chat-hint'];
-    const tick = (t) => {
-      raf = 0;
-      const dt = last ? Math.min(0.1, (t - last) / 1000) : 0; last = t;
-      const s = order.map(slot).find((x) => x.next || x.n < x.words.length);
-      if (!s) { last = 0; return; }
-      // Its turn: last turn's dimmed text gives way to the new text's first word in the same frame.
-      if (s.next) { s.words = s.next; s.next = null; s.stale = false; s.el.classList.remove('stale'); s.el.replaceChildren(); s.n = 0; paint(s, 1, !REDUCED()); acc = 0; onReveal(); raf = requestAnimationFrame(tick); return; }
-      // About 11 words a second (a bit faster than they're read), quicker when it's behind.
-      const behind = s.words.length - s.n;
-      acc += dt * (11 + Math.max(0, behind - 4) * 2.5);
-      const k = Math.floor(acc);
-      if (k > 0 || REDUCED()) { acc -= k; paint(s, Math.min(s.words.length, s.n + (REDUCED() ? behind : Math.max(1, k))), !REDUCED()); }
-      onReveal();
-      raf = requestAnimationFrame(tick);
-    };
-    let onReveal = () => {};
-    return {
-      set onReveal(f) { onReveal = f; },
-      // Aim a slot at its text. Shown words that still match stay; new ones reveal. A changed word (the final
-      // text tidied a little) is put right in place, without starting over. A stale slot (last turn's heading,
-      // left dim until the new one starts) is cleared first, so the new text reveals from its first word.
-      to(id, text) {
-        const s = slot(id), words = text ? text.split(' ') : [];
-        // Stale: the new text waits (s.next) until the reveal reaches this slot, in reading order.
-        if (s.stale) { if (words.length) { s.next = words; if (!raf) raf = requestAnimationFrame(tick); } return; }
-        const keep = Math.min(s.n, words.length);
-        if (s.words.slice(0, keep).some((w, i) => w !== words[i]) || keep < s.n) { s.words = words; s.el.replaceChildren(); s.n = 0; paint(s, keep); }
-        s.words = words;
-        if (!raf && s.n < words.length) raf = requestAnimationFrame(tick);
-      },
-      // Show a slot's text at once (a fixed line, not something being said).
-      now(id, text) { const s = slot(id); s.stale = false; s.next = null; s.el.classList.remove('stale'); s.words = text ? text.split(' ') : []; s.el.replaceChildren(); s.n = 0; paint(s, s.words.length); },
-      // Keep what it says, dimmed, until something new starts in it.
-      dim(id) { const s = slot(id); if (s.n) { s.stale = true; s.el.classList.add('stale'); } },
-      shown: (id) => slot(id).n,
-      done: () => order.every((id) => !slot(id).next && slot(id).n >= slot(id).words.length),
-    };
-  })();
-  const REDUCED = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  reveal.onReveal = () => chat.slots();
-
-  const chat = {
-    status: 'idle', // idle → thinking ⇄ asking → done | skipped | no_model | failed
-    n: 0, total: 4, text: '', facts: [], heard: false, before: '', fixed: '',
-    enter() {
-      if (chat.status === 'idle') {
-        chat.status = 'thinking';
-        send({ type: 'chat_start' });
-        setTimeout(() => at('chat') && act('wave'), 700);
-      }
-      chat.voiceHint();
-      chat.render();
-    },
-    leave() { poseFn = null; Engine.voiceOut?.stop(); },
-    over: () => ['done', 'skipped', 'no_model', 'failed'].includes(chat.status),
-    nav() {
-      const over = chat.over();
-      $('next').textContent = over ? (cur === STEPS.length - 1 ? 'Done' : 'Continue') : 'Send';
-      $('next').disabled = !over && (chat.status !== 'asking' || !$('chat-input').value.trim());
-      $('back').disabled = cur === 0 || !over;
-      $('skip').hidden = over;
-      $('skip').textContent = 'Skip these questions';
-    },
-    next() { if (chat.over()) return false; chat.send(); return true; },
-    skip() {
-      if (chat.over()) return false;
-      send({ type: 'chat_skip' });
-      chat.status = 'skipped';
-      Engine.voiceOut?.stop();
-      chat.render();
-      if (MODE === 'chat') finish();
-      return true;
-    },
-    send(text = $('chat-input').value.trim()) {
-      if (!text || chat.status !== 'asking') return;
-      Engine.voiceOut?.stop();
-      send({ type: 'chat_answer', text });
-      $('chat-input').value = '';
-      chat.text = '';
-      chat.status = 'thinking';
-      reveal.to('chat-lead', ''); reveal.to('chat-hint', ''); reveal.dim('chat-q');
-      chat.render();
-    },
-    on(msg) {
-      if (msg.kind === 'chat') {
-        const e = msg.e;
-        if (e.type === 'start') chat.text = '';
-        else if (e.type === 'text') { chat.text += e.text; if (chat.status === 'thinking') chat.stream(false); }
-        else if (e.type === 'emote' && at('chat')) act(e.action);
-        return;
-      }
-      if (msg.kind === 'chat_state') {
-        if (msg.status === 'busy') return;
-        chat.status = msg.status;
-        if (msg.n != null) { chat.n = msg.n; chat.total = msg.total; }
-      } else if (msg.kind === 'chat_turn') {
-        Object.assign(chat, { status: 'asking', n: msg.n, total: msg.total, lead: msg.lead, question: msg.question, hint: msg.hint });
-        // The sidecar's split is the final word; it matches what's streamed, so this only finishes it off.
-        reveal.to('chat-lead', msg.lead || ''); reveal.to('chat-q', msg.question || 'Tell me more?'); reveal.to('chat-hint', msg.hint || '');
-        $('chat-say').textContent = [msg.lead, msg.question].filter(Boolean).join(' ');
-        if (at('chat')) setTimeout(() => $('chat-input').focus({ preventScroll: true }), 50);
-      } else if (msg.kind === 'chat_done') {
-        Object.assign(chat, { status: msg.skipped ? 'skipped' : 'done', done: msg.text ?? '', facts: msg.facts ?? [] });
-        if (!msg.skipped) { reveal.to('chat-lead', chat.done); reveal.to('chat-hint', ''); reveal.dim('chat-q'); reveal.to('chat-q', 'Nice to meet you'); $('chat-say').textContent = `Nice to meet you. ${chat.done}`; }
-        if (at('chat') && !msg.skipped) act('hype');
-      } else if (msg.kind === 'chat_facts') chat.facts = msg.facts ?? [];
-      chat.render();
-    },
-    // Which slots show: "Thinking" holds the reaction's place until its first words arrive (same height, so
-    // nothing below moves), and the nudge appears with its first word.
-    slots() {
-      const busy = chat.status === 'thinking' && !reveal.shown('chat-lead');
-      $('chat-busy').hidden = !busy;
-      $('chat-lead').hidden = busy;
-      // The nudge keeps its two lines reserved while the chat runs (visibility, not display), so it appearing
-      // never pushes the answer box up.
-      $('chat-hint').hidden = chat.over();
-      $('chat-hint').classList.toggle('empty', !reveal.shown('chat-hint'));
-    },
-    // What's streamed so far, sorted into its slots.
-    stream(final) {
-      const t = splitStream(chat.text, final);
-      reveal.to('chat-lead', t.lead);
-      if (t.question) reveal.to('chat-q', t.question);
-      reveal.to('chat-hint', t.hint);
-      chat.render();
-    },
-    render() {
-      const st = chat.status, asking = st === 'asking', thinking = st === 'thinking';
-      $('chat-count').textContent = chat.over() ? '' : `Question ${Math.min(chat.total, chat.n + 1)} of ${chat.total}`;
-      // On its own (from the menu), the LED bar counts the questions instead of the setup steps.
-      if (MODE === 'chat') {
-        const done = chat.over() ? chat.total : chat.n;
-        if ($('progress').childElementCount !== chat.total) $('progress').replaceChildren(...Array.from({ length: chat.total }, () => el('li')));
-        [...$('progress').children].forEach((li, j) => { li.className = j < done ? 'done' : ''; if (j === done) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
-      }
-      // Fixed lines (not something it's saying) show at once; a turn's words reveal as they stream (above).
-      const FIXED = {
-        skipped: ['Maybe later', 'No problem. Get to Know Me is in the Engine panel any time.'],
-        no_model: ['I need a brain first', 'Connect an AI account in the Engine panel, then try Get to Know Me again.'],
-        failed: ["That didn't work", "I couldn't reach the AI. Try Get to Know Me from the Engine panel in a moment."],
-      };
-      if (FIXED[st] && chat.fixed !== st) { chat.fixed = st; reveal.now('chat-q', FIXED[st][0]); reveal.now('chat-lead', FIXED[st][1]); reveal.now('chat-hint', ''); }
-      else if (thinking && !chat.n && !reveal.shown('chat-q')) reveal.now('chat-q', 'Getting to know you');
-      $('chat-form').hidden = chat.over();
-      $('chat-input').disabled = !asking;
-      chat.slots();
-      if (at('chat') && !$('chat-talk').classList.contains('on')) poseFn = thinking ? POSE.think() : asking ? POSE.wait() : null;
-      $('chat-facts').hidden = st !== 'done' || !chat.facts.length;
-      $('chat-facts-list').replaceChildren(...chat.facts.map((f) => {
-        const b = el('button', { className: 'link', type: 'button', textContent: 'Remove' });
-        b.setAttribute('aria-label', `Forget: ${f.text}`);
-        b.onclick = () => { send({ type: 'chat_forget', id: f.id }); chat.facts = chat.facts.filter((x) => x.id !== f.id); chat.render(); };
-        return el('li', { className: 'px row fact-row' }, el('span', { className: 'fact', textContent: f.text, title: f.text }), b);
-      }));
-      nav();
-    },
-    // The talk keys answer too: hold, speak, let go.
-    voiceHint() {
-      const can = !!(state?.voice && state.keys && (isMac() || state.voiceModel?.status === 'ready'));
-      $('chat-talk').hidden = !can;
-      if (can) $('chat-talk-keys').replaceChildren(capsEl(capsFor(state.keys.talk)));
-    },
-    voice(msg) {
-      const input = $('chat-input'), talk = $('chat-talk');
-      if (chat.status !== 'asking') return;
-      if (msg.type === 'state' && msg.state === 'listening') {
-        chat.heard = false; chat.before = input.value; input.value = ''; input.placeholder = 'Listening…';
-        talk.classList.add('on'); poseFn = POSE.listen(); sfx('listen'); Engine.voiceOut?.stop();
-      } else if (msg.type === 'level') voice.target = clamp(msg.v, 0, 1);
-      else if (msg.type === 'partial') input.value = msg.text;
-      else if (msg.type === 'final') {
-        chat.heard = true; talk.classList.remove('on'); input.placeholder = 'Type your answer…';
-        sfx('heard'); chat.send(String(msg.text ?? '').trim());
-      } else if (msg.type === 'state' && msg.state === 'idle') {
-        talk.classList.remove('on'); input.placeholder = 'Type your answer…';
-        if (!chat.heard && !input.value) input.value = chat.before;
-        if (chat.status === 'asking') poseFn = POSE.wait();
-      } else if (msg.type === 'error') {
-        talk.classList.remove('on'); input.placeholder = 'Type your answer…'; input.value = chat.before;
-        poseFn = POSE.wait();
-        quip(msg.code === 'permission' ? 'I can’t hear you yet' : 'Didn’t catch that');
-      }
-      nav();
-    },
-  };
-  $('chat-form').addEventListener('submit', (e) => { e.preventDefault(); chat.send(); });
-  $('chat-input').addEventListener('input', () => nav());
-
   // ---------------------------------------------------------------- second brain
   // A folder of their notes the chat works from (secondbrain.mjs). Create one on the Desktop is the default: the
   // sidecar makes ~/Desktop/<First> OS, or fills in what's missing when it's already there. Continue saves the
@@ -1327,13 +1107,11 @@
     { name: 'voice', enter: 'materialize', next: 'Continue', onEnter: replies.enter, onLeave: replies.leave, ready: () => replies.ready(), skip: true },
     { name: 'demo', enter: 'crt', next: 'Continue', onEnter: demo.enter, onLeave: demo.leave },
     { name: 'keys', enter: 'materialize', next: 'Continue', onEnter: keys.enter, onLeave: keys.leave },
-    { name: 'chat', enter: 'crt', next: 'Send', onEnter: () => chat.enter(), onLeave: () => chat.leave(), nav: () => chat.nav(), onNext: () => chat.next(), onSkip: () => chat.skip() },
     // Before Find me, so a straight run through makes the default one on the Desktop.
     { name: 'secondbrain', enter: 'materialize', next: 'Continue', onEnter: brain.enter, ready: () => brain.ready(), onNext: () => brain.next() },
     { name: 'find', enter: 'drop', next: 'Done', onEnter: find.enter, onLeave: find.leave },
   ];
-  // ?mode=chat: only the get-to-know-you chat (from the menu's Get to Know Me…).
-  const STEPS = MODE === 'chat' ? ALL.filter((s) => s.name === 'chat') : ALL;
+  const STEPS = ALL;
   const sectionOf = (s) => $(`step-${s.name}`);
   for (const s of ALL) if (!STEPS.includes(s)) sectionOf(s).hidden = true;
   const sections = STEPS.map(sectionOf);
@@ -1376,7 +1154,6 @@
     $('next').disabled = true;
     STEPS[cur]?.onLeave?.();
     if (!reduced.matches) { sidekick.vanish('materialize'); await wait(700); }
-    if (MODE === 'chat') return invoke('guide_close');
     send({ type: 'ob_done' });
     const canTalk = state?.voice && state.keys && (isMac() || state.voiceModel?.status === 'ready');
     const talk = canTalk ? capsFor(state.keys.talk).join(isMac() ? '' : '+') : null;
@@ -1409,7 +1186,7 @@
         state = msg;
         $('lite-switch').setAttribute('aria-checked', String(!!msg.lite));
         if (Engine.sfx) Engine.sfx.enabled = msg.sound !== false;
-        if (first) go(MODE === 'chat' ? 0 : clamp(msg.step | 0, 0, STEPS.length - 1));
+        if (first) go(clamp(msg.step | 0, 0, STEPS.length - 1));
         else { if (at('perms')) perms.render(); if (at('ai')) ai.render(); if (at('voice')) replies.render(); if (at('keys')) keys.render(); }
         break;
       }
@@ -1434,10 +1211,8 @@
         break;
       case 'say': quip(msg.text, 3); break;
       case 'showcase': demo.on(msg); break;
-      case 'voice': if (at('chat')) chat.voice(msg); else voice.on(msg); break;
+      case 'voice': voice.on(msg); break;
       case 'speech': Engine.voiceOut?.handle(msg); break;
-      case 'chat': case 'chat_state': case 'chat_turn': case 'chat_done': case 'chat_facts': chat.on(msg); break;
-      case 'mode': if (msg.mode === 'chat' && !at('chat')) { const i = STEPS.findIndex((s) => s.name === 'chat'); if (i >= 0) go(i); } break;
       case 'voice_model':
         if (!state) break;
         state.voiceModel = { status: msg.status, done: msg.done, total: msg.total, error: msg.error, size: msg.size };
@@ -1546,39 +1321,14 @@
         if (m.summon) k.summon = m.summon; if (m.snap) k.snap = m.snap;
         reply({ kind: 'keys', keys: k });
       }
-      else if (m.type === 'chat_start' || m.type === 'chat_answer') {
-        // A canned chat: &chat=nomodel previews not being signed in.
-        if (q.get('chat') === 'nomodel') return reply({ kind: 'chat_state', status: 'no_model' }, 300);
-        const turns = [
-          ["[wave] Hi Ken, I'm Engine! I'm here to help you get things done and keep you on track. I've got four quick questions.", 'What are you working on these days?', ''],
-          ['Night shifts and NP exam prep, that is a lot to juggle.', 'What does a normal week look like for you?', 'Could be the hospital, flashcards in Anki, or something else entirely.'],
-          ['Phone, Anki and Google Docs, a tight little setup.', "What's the actual thing you're going for right now?", 'Could be passing the boards, a new role, or something else entirely.'],
-          ['Passing the boards in March, love it.', 'Okay, last one: have you used AI helpers before?', ''],
-        ];
-        const n = (st.chatN = m.type === 'chat_start' ? 0 : (st.chatN ?? 0) + 1);
-        reply({ kind: 'chat_state', status: 'thinking', n, total: 4 });
-        reply({ kind: 'chat', e: { type: 'start' } }, 100);
-        if (n >= 4) {
-          reply({ kind: 'chat_done', text: 'ChatGPT a couple of times, nice. Thanks for telling me about yourself, Ken! Passing your NP boards in March is a great place to start.', facts: [
-            { id: 'a', text: 'Ken is a night-shift nurse studying for the NP board exam.' }, { id: 'b', text: "Ken's goal: pass the NP boards in March." },
-            { id: 'c', text: 'Ken uses his phone, Anki and Google Docs to study.' }, { id: 'd', text: 'Ken has used ChatGPT a couple of times.' }] }, 1400);
-        } else {
-          // Streamed a few words at a time, as a model sends it, then the turn split into its parts.
-          const [lead, question, hint] = turns[n];
-          const words = [lead.replace('[wave] ', ''), question, hint].filter(Boolean).join(' ').split(' ');
-          let t = 500;
-          for (let i = 0; i < words.length; i += 3) { t += 70 + ((i * 37) % 90); reply({ kind: 'chat', e: { type: 'text', text: (i ? ' ' : '') + words.slice(i, i + 3).join(' ') } }, t); }
-          reply({ kind: 'chat_turn', n, total: 4, lead: lead.replace('[wave] ', ''), question, hint }, t + 250);
-        }
-      } else if (m.type === 'ob_showcase') {
+      else if (m.type === 'ob_showcase') {
         // A card a beat, then done (&showcase=fail: it can't draw).
         clearTimeout(showcase.at); showcase.n = 0;
         if (q.get('showcase') === 'fail') { showcase.at = setTimeout(() => window.__onboard?.({ kind: 'showcase', phase: 'failed' }), 1200); return; }
         // Then gone, as when the cards fade (the window stays put in a browser).
-        const tick = () => { const n = showcase.n++; window.__onboard?.(n < 7 ? { kind: 'showcase', phase: 'beat', beat: n } : n === 7 ? { kind: 'showcase', phase: 'done' } : { kind: 'showcase', phase: 'gone' }); if (n < 8) showcase.at = setTimeout(tick, n < 7 ? 1600 : 2500); };
+        const tick = () => { const n = showcase.n++; window.__onboard?.(n < 5 ? { kind: 'showcase', phase: 'beat', beat: n } : n === 5 ? { kind: 'showcase', phase: 'done' } : { kind: 'showcase', phase: 'gone' }); if (n < 8) showcase.at = setTimeout(tick, n < 7 ? 1600 : 2500); };
         showcase.at = setTimeout(tick, 600);
       } else if (m.type === 'ob_showcase_stop') clearTimeout(showcase.at);
-      else if (m.type === 'chat_skip') { /* nothing comes back */ }
       else if (m.type === 'set_actions') { st.actions = m.on; }
       else if (m.type === 'set_login') { st.login = m.on; }
       else if (m.type === 'ob_autolisten') { st.autoListen = m.on; }

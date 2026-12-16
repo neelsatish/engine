@@ -27,7 +27,6 @@ const FIRST = [
   'markdown.test.mjs',
   'caret.test.mjs',
   'tagplace.test.mjs',
-  'intro.test.mjs',
   'speech.test.mjs',
   'fish.test.mjs',
   'gemini.test.mjs',

@@ -358,36 +358,7 @@ input:focus-visible { outline: none; }
 .recap dt { white-space: nowrap; }
 .recap dd { margin: 0; color: var(--ink-2); }
 
-/* ---------- get to know you ---------- */
-.count { margin: 0 0 8px; min-height: 14px; font: 700 11px/1.25 var(--mono); font-stretch: 87.5%; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
-#step-chat h1 { font-size: 24px; line-height: 1.15; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.chat-lead { min-height: 1.55em; margin-bottom: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-.chat-lead[hidden] { display: none; }
-/* "Thinking" stands in for the reaction until its first words arrive: the same height, so nothing moves. */
-.chat-busy { display: flex; align-items: center; gap: 8px; min-height: 1.55em; margin: 0 0 14px; }
-/* The answer box sits at the bottom of the step, so a reaction that grows line by line above it never moves it. */
-#step-chat:not([hidden]) { display: flex; flex-direction: column; }
-.chat-form { margin-top: auto; padding-top: 4px; }
-/* A turn's words: each comes in white and settles to the text colour, like the speech bubble's letters. */
-.chat-w.in { animation: word-in 240ms steps(4, end) both; }
-@keyframes word-in { 0% { opacity: 0; } 25% { opacity: 0.55; color: #ffffff; } 60% { opacity: 1; color: #ffffff; } 100% { opacity: 1; } }
-/* Last turn's question, waiting for the new one: it stays (no flash of an empty heading), dimmed. */
-#chat-q.stale { opacity: 0.35; transition: opacity 160ms steps(3, end); }
-@media (prefers-reduced-motion: reduce) { .chat-w.in { animation: none; } #chat-q.stale { transition: none; } }
-.chat-hint { margin: 8px 0 0; font-size: 11px; line-height: 1.45; color: var(--ink-3); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.chat-hint { min-height: calc(2 * 1.45em); }
-.chat-hint.empty { visibility: hidden; }
-.chat-hint[hidden], .chat-talk[hidden], .chat-facts[hidden], .waiting[hidden] { display: none; }
-.chat-talk { display: flex; align-items: center; gap: 6px; min-height: 26px; margin: 10px 0 0; font-size: 12px; line-height: 1.3; color: var(--ink-2); white-space: nowrap; }
-.chat-talk .cap { min-width: 22px; height: 22px; padding: 0 5px 2px; font-size: 11px; }
-.chat-talk.on { color: var(--accent); }
-.chat-talk .meter { margin-left: 4px; }
-.chat-facts h2 { margin: 2px 0 8px; }
-#chat-facts-list { grid-template-columns: minmax(0, 1fr); }
-.fact-row { min-height: 0; min-width: 0; }
-.fact-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
-.fact { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-size: 12px; line-height: 1.35; }
-.fact-row .link { flex: none; }
+.waiting[hidden] { display: none; }
 
 /* ---------- footer ---------- */
 .nav { display: flex; align-items: center; gap: 14px; padding-top: 16px; }

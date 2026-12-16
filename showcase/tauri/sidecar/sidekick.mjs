@@ -42,7 +42,7 @@ import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voice
 import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
-import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
+import { stripNote, showcaseBeats } from './showcase.mjs';
 import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
 import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
@@ -77,16 +77,13 @@ const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 let onboarding = false;
 let firedReminders = []; // [{ id, at }]: what went off lately, so "snooze" alone knows which (snooze.mjs)
 let syncInfo = { at: null, error: null }, syncing = null, syncSoonTimer = null, syncKey = null, syncAllowOnce = false; // memory sync (below)
-let intro = null; // the get-to-know-you chat, while it's on
-// The get-to-know-you chat runs in the guide window: its replies and voice go there, not to the desktop.
-// A reply's voice keeps going where it started, even after the chat ends mid-sentence; "stop" goes to both.
+// A reply's voice that started in the guide window keeps going there; "stop" goes to both.
 const guideVoices = new Set();
 const ui = (msg) => {
   if (msg.kind === 'speech') {
     if (msg.stop) { send({ type: 'onboard', msg }); return send({ type: 'ui', msg }); }
     if (guideVoices.has(msg.id)) { if (msg.end) guideVoices.delete(msg.id); return send({ type: 'onboard', msg }); }
   }
-  if (intro && msg.kind === 'agent') return send({ type: 'onboard', msg: { kind: 'chat', e: msg.e } });
   send({ type: 'ui', msg });
 };
 const ob = (msg) => send({ type: 'onboard', msg });
@@ -139,7 +136,7 @@ const DEFAULTS = {
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, look: DEFAULT_LOOK, introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, look: DEFAULT_LOOK,
   voiceMode: DEFAULT_VOICE_MODE, // how I talk: 'classic' (speech to text, the brain, text to speech) or 'live' (a Gemini Live call)
   liveVoice: null, // the Gemini Live voice (a prebuilt one); null follows the look's Gemini voice
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
@@ -1084,19 +1081,6 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
     .finally(() => { if (--queued === 0) maybeCompact(); });
   return running;
 }
-// The welcome tour: job tickets for what it can do and a medal for their goal, spoken when replies are.
-let tourPending = null, tours = 0;
-async function playTour() {
-  const t = tourPending;
-  if (!t || busy) return;
-  tourPending = null;
-  const voice = VOICE_ON() ? speech.start() : null;
-  turnVoice = voice;
-  // Like the rest of the app's drawings it can be cleared, and it also goes by itself a while after it's done.
-  try { await ink.show(tourBeats(userName, lookName(), t.goal, { mac: MAC }), `tour-${++tours}`, { fade: 45 }); }
-  catch (e) { console.error('tour', e); }
-  finally { if (turnVoice === voice) turnVoice = null; voice?.end(); }
-}
 // The setup guide's showcase: a fixed drawing of what it can do, while the guide steps aside. The guide follows
 // along (each beat as it starts, done when drawn) and comes back once every card is gone: faded 2.5 s after the end,
 // closed, cleared with Esc, or the screen changed.
@@ -1186,13 +1170,13 @@ const syncSession = () => {
 };
 
 // ---------- folding old turns (compaction) ----------
-// After a finished request, with nothing queued and no intro chat on: if the last model call's real input (from
+// After a finished request, with nothing queued: if the last model call's real input (from
 // usage) passed 75 % of the request budget, older turns are summarised in the background and replaced by the
 // summary, raw turns archived locally. fitContext's hard trim and the overflow retry stay as safety nets.
 let lastInput = null; // { session, tokens, measured } from the newest model call
 let compacting = null, pendingFold = null;
 function maybeCompact() {
-  if (compacting || intro || busy || queued || !session?.messages.length || !config.model) return;
+  if (compacting || busy || queued || !session?.messages.length || !config.model) return;
   const tokens = lastInput?.session === session.id ? lastInput.tokens : 0;
   const trigger = compactTrigger(requestBudget());
   if (tokens < trigger) return;
@@ -1427,12 +1411,12 @@ function holdWake(on) {
   if (WAKE_OK) send({ type: 'wake_hold', on });
 }
 const listenSecs = () => listenWait(config.listenSecs);
-const autoListenOn = () => VOICE_OK && !!config.voice && !!config.autoListen && voiceReady() && !intro;
+const autoListenOn = () => VOICE_OK && !!config.voice && !!config.autoListen && voiceReady();
 // The agents' news waits for a quiet moment (desk.tick): nothing running or queued, not listening, the last reply
 // typed out and said (reply_said, or 90 s), no field open, and none of that changing for 1.5 s.
 let voiceBusy = false, saidPending = false, saidCap = null;
 const desk = newsDesk({
-  gates: () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy || liveCall.busy(), saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn }),
+  gates: () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy || liveCall.busy(), saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, loggingIn: !!loggingIn }),
   news: () => agents.news(), markTold: (ids) => agents.markTold(ids), userName,
   // An open Live call takes the news itself (at its next quiet moment); otherwise it's a Classic system turn.
   enqueue: (text, ids) => { if (liveCall.news(text)) desk.started(ids); else enqueue(text, { news: ids }); }, say: (text, mood) => say(text, mood),
@@ -1466,10 +1450,10 @@ const liveCall = createLiveCall({
   },
 });
 // news: the agent ids this system turn passes on.
-const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;
+const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady();
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
-  turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
+  turnWords = news || String(text).startsWith('(') ? '' : String(text);
   nextMessageLearn(turnWords);
   skillsUsed.clear();
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
@@ -1484,12 +1468,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
   holdWake(true);
-  if (!intro && !text.startsWith('(')) activity.asked(text);
+  if (!text.startsWith('(')) activity.asked(text);
   menu();
   controller = new AbortController();
   agent.setSignal(controller.signal);
   // "Send an agent to…": the agents' corner hatches one instead of the thought cloud while the brief is written.
-  const agentish = !intro && !news && wantsAgent(text);
+  const agentish = !news && wantsAgent(text);
   turnImage = image;
   ui({ kind: 'agent', e: { type: 'start', ...(agentish ? { agentish: true } : {}) } });
   let hatching = agentish;
@@ -1497,7 +1481,6 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
   const voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
   turnVoice = voice;
-  if (voice && intro) guideVoices.add(voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
   let stalled = false, watch = null, learnAfter = false;
   try {
@@ -1534,13 +1517,13 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const soon = frontSoon; frontSoon = null;
     frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
     // The first spoken request of the day carries the morning briefing (brief.mjs).
-    const brief = intro ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
+    const brief = briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
     const onScreen = [takeQuizNote(), ink.listNote()].filter(Boolean).join(' '); // a quiz's score, lists changed on their cards
     // They spoke first: untold news rides along with their message, so it's never announced separately afterwards.
-    const along = desk.along(text, { intro: !!intro, news: !!news, agentish });
+    const along = desk.along(text, { news: !!news, agentish });
     const stamped = `[${stampNow()}] ${text}${onScreen ? `\n(${onScreen})` : ''}${along}`;
-    const nudge = !agentish && !intro && !news && !handoff ? delegateNote(text, crewNow(), config.delegate) : '';
+    const nudge = !agentish && !news && !handoff ? delegateNote(text, crewNow(), config.delegate) : '';
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because })}` : toAgent;
     const sent = brief ? `${asked}\n(${brief.note})` : asked;
@@ -2315,7 +2298,6 @@ function panelState() {
     sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },  sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
-    intro: !!intro,
     // The latest error anyone saw, for Copy last error.
     problem: lastProblem ? { code: lastProblem.code, at: lastProblem.at } : null,
   };
@@ -2653,7 +2635,6 @@ async function onMenu(id, via) {
   else if (id === 'logs') fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => openUrl(LOG_DIR)).catch(() => {});
   else if (id === 'diagnostics') saveDiagnostics();
   else if (id === 'setup') send({ type: 'onboarding' });
-  else if (id === 'intro') send({ type: 'onboarding', mode: 'chat' });
   else if (id === 'snap') areaSnap();
   else if (id === 'list') showList({ seconds: 20 });
   else if (id.startsWith('mic:') && VOICE_OK) { config.mic = id.slice(4, 304); saveConfig(); micPick(); menu(); }
@@ -2748,65 +2729,6 @@ function takeSnap() {
   return s.image;
 }
 
-// ---------- getting to know them (a step of the setup guide, or the guide opened from the menu) ----------
-// Engine asks in the guide window; they type or hold the talk keys (the guide gets the words and sends them
-// here). The chat is its own conversation; when it ends, a memory pass over it saves what it learned as facts.
-let introKnown = new Set(); // facts that existed before the chat, so the end can show only what it learned
-let beforeIntro = null; // the conversation the chat interrupted: it carries on afterwards
-const introFacts = () => listFacts().filter((f) => !introKnown.has(f.id)).map((f) => ({ id: f.id, text: f.text }));
-async function startIntro() {
-  if (intro) return ob({ kind: 'chat_state', status: 'busy' });
-  await refreshAuth();
-  if (!ensureModel()) return ob({ kind: 'chat_state', status: 'no_model' });
-  intro = { n: 0 };
-  introKnown = new Set(listFacts().map((f) => f.id));
-  beforeIntro = session?.messages.length ? session : null;
-  freshSession(null);
-  session.kind = 'intro';
-  ob({ kind: 'chat_state', status: 'thinking', n: 0, total: QUESTIONS });
-  await enqueue(openNote(userName, lookName()));
-  introTurn();
-}
-// However it ends, the chat's notes and questions don't steer what comes next (what it learned is in memory):
-// the conversation from before it carries on, or a clean one if there wasn't one.
-// Resolves once the memory pass over the chat is done (right away if they never answered).
-function endIntro() {
-  if (!intro) return Promise.resolve([]);
-  const answered = intro.n > 0;
-  intro = null;
-  controller?.abort();
-  const learned = freshSession(answered ? 'intro' : null);
-  if (beforeIntro) session = beforeIntro;
-  beforeIntro = null;
-  menu();
-  return learned;
-}
-// After each reply: the next question, or the end (all answered, they wanted out, or it failed).
-async function introTurn() {
-  const me = intro;
-  if (!me) return;
-  if (lastFailed) { endIntro(); return ob({ kind: 'chat_state', status: 'failed' }); }
-  const last = me.n >= QUESTIONS || (me.n > 0 && endsChat(lastReply));
-  if (last) {
-    config.introDone = true; saveConfig();
-    const text = plain(lastReply);
-    await endIntro(); // chat_done lists what the memory pass learned
-    // The drawn tour plays on the desktop once the guide window is closed.
-    tourPending = { goal: goalFrom(introFacts()) };
-    return ob({ kind: 'chat_done', text, facts: introFacts() });
-  }
-  ob({ kind: 'chat_turn', n: me.n, total: QUESTIONS, ...splitTurn(lastReply) });
-}
-async function introAnswer(text) {
-  const me = intro;
-  if (!me || !text || busy) return;
-  if (wantsSkip(text)) { endIntro(); config.introDone = true; saveConfig(); return ob({ kind: 'chat_done', skipped: true, facts: [] }); }
-  const n = ++me.n;
-  ob({ kind: 'chat_state', status: 'thinking', n, total: QUESTIONS });
-  await enqueue(answerTurn(n, userName, text));
-  if (intro === me) await introTurn();
-}
-
 // ---------- setup guide ----------
 function obState() {
   const current = getModel(config.model);
@@ -2880,16 +2802,12 @@ async function filesStatus(request) {
 let keysBefore = null;
 async function onGuide(m) {
   if (m.type === 'ob_hello') { onboarding = true; await refreshAuth(); await voiceKeysLoaded; obState(); }
-  else if (m.type === 'ob_closed') { onboarding = false; endIntro(); stopShowcase(); if (tourPending) setTimeout(playTour, 800); }
+  else if (m.type === 'ob_closed') { onboarding = false; stopShowcase(); }
   else if (m.type === 'ob_showcase') playShowcase();
   else if (m.type === 'ob_showcase_warm') warmShowcase();
   else if (m.type === 'ob_showcase_stop') stopShowcase();
-  else if (m.type === 'chat_start') startIntro();
-  else if (m.type === 'chat_answer' && typeof m.text === 'string') introAnswer(m.text.trim().slice(0, 2000));
-  else if (m.type === 'chat_skip') { endIntro(); config.introDone = true; saveConfig(); menu(); }
-  else if (m.type === 'chat_forget' && typeof m.id === 'string') { await forgetFact(m.id); ob({ kind: 'chat_facts', facts: introFacts() }); menu(); }
   else if (m.type === 'ob_voicemode') { switchVoiceMode(m.mode); obState(); } // Classic or Live, picked on step 2
-  else if (m.type === 'ob_step') { config.onboardStep = Math.max(0, Math.min(9, m.step | 0)); saveConfig(); } // 0 to 9: the guide's ten steps
+  else if (m.type === 'ob_step') { config.onboardStep = Math.max(0, Math.min(8, m.step | 0)); saveConfig(); } // 0 to 8: the guide's nine steps
   // Voice needs a working key first: without one, the guide asks for it (ob_fishkey or ob_geminikey) instead.
   else if (m.type === 'ob_replies' && (m.mode === 'text' || (m.mode === 'voice' && speech.on))) { await voiceKeysLoaded; await setReplies(m.mode); }
   // A service picked in the guide that already has its key: it speaks from now on (voice goes on if it was text).
