@@ -64,7 +64,6 @@ import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel,
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
 import { aboutEngine } from './about.mjs';
-import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
@@ -2296,7 +2295,7 @@ function panelState() {
   const current = getModel(config.model);
   const doing = activity.doing();
   return {
-    version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
+    version: VERSION, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
     status: busy ? { state: 'busy', text: doing ?? 'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
@@ -3232,10 +3231,3 @@ if (config.onboarded && (config.setupVersion ?? 0) < SETUP_VERSION) {
   config.onboarded = false; config.onboardStep = 1; saveConfig();
 }
 if (!config.onboarded) send({ type: 'onboarding' });
-// Just updated: the panel opens on What's new by itself, once, a moment after launch. whatsNewFrom (the version
-// before) marks which changes are this update's.
-{
-  const w = whatsNewOnStart({ seen: config.seenVersion, version: VERSION, onboarded: config.onboarded });
-  if (w.seen !== config.seenVersion) { if (w.open) config.whatsNewFrom = w.from; config.seenVersion = w.seen; saveConfig(); }
-  if (w.open) setTimeout(() => openPanel('whatsnew'), 2500);
-}

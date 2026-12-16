@@ -53,8 +53,6 @@ The original app is available in the [archived default branch](https://github.co
 4. It points, draws or clicks
 ```
 
-<p align="center"><img src="docs/art/engine-shows-you-how.gif" width="49%" alt="Engine rings the button to click"> <img src="docs/art/engine-explains.gif" width="49%" alt="Engine sketches an answer on screen"></p>
-
 ## Second brain
 
 Your notes folder is the memory.
