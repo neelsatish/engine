@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="showcase/panel/engine-wordmark.png" width="360" alt="Engine">
+<img src="ui/panel/engine-wordmark.png" width="360" alt="Engine">
 
 <h1>Engine Desktop</h1>
 
@@ -28,19 +28,32 @@ Use Git Bash on Windows. Install Rust, Node.js 22+ and the [Tauri prerequisites]
 
 ```bash
 git clone https://github.com/neelsatish/engine.git
-cd engine/showcase/tauri
-(cd sidecar && npm ci)
+cd engine
+(cd brain && npm ci)
 ./build.sh dev
-./src-tauri/target/debug/engine.exe --panel  # Windows
+./app/target/debug/engine.exe --panel  # Windows
 ```
 
-Build the Windows installer from `showcase/tauri` with `./build.sh release --target x86_64-pc-windows-msvc --bundles nsis`. Use Tauri CLI 2.12 or later for releases. GitHub Actions builds a draft release from the matching `engine-v…` tag and signs updates when `TAURI_SIGNING_PRIVATE_KEY` is configured. Publishing the draft updates the channel used by installed apps.
+Build the Windows installer from the repo root with `./build.sh release --target x86_64-pc-windows-msvc --bundles nsis`. Use Tauri CLI 2.12 or later for releases. GitHub Actions builds a draft release from the matching `engine-v…` tag and signs updates when `TAURI_SIGNING_PRIVATE_KEY` is configured. Publishing the draft updates the channel used by installed apps.
 
 The Windows panel opens with **Ctrl + Shift + F8**. Change the binding under **Shortcuts → Open panel**.
 
 On a fresh install, select a provider under **Model** and choose your Obsidian vault under **Second brain**. Turn on the wake word in **Listening** to use **Hey Engine**. On Windows, hold **Ctrl + Alt** and circle part of the screen to share that area with Engine.
 
 The original app is available in the [archived default branch](https://github.com/neelsatish/engine/tree/codex/backup-engine-master-2026-12-06), with its later local changes on the [original app updates branch](https://github.com/neelsatish/engine/tree/codex/engine-original-updates). Engine Desktop retains the upstream [AGPL-3.0 license](LICENSE).
+
+## What's in this repo
+
+| Folder | What it does |
+| --- | --- |
+| `app/` | The desktop shell (Rust, Tauri 2): windows, tray, hotkeys and updates. |
+| `brain/` | The agent (Node): talks to the model, runs tools, keeps you safe, reads and writes the second brain, speaks replies. |
+| `ui/overlay/` | What you see on screen: the character, speech bubbles, drawings and the ask bar (`ui/desktop.html` loads it). |
+| `ui/panel/` | The settings panel. |
+| `ui/onboarding/` | The first-run setup guide. |
+| `helpers/windows/` | Voice (speech to text with Parakeet, also used on Linux) and hands (clicking, typing and reading apps). |
+| `helpers/macos/` | The same two helpers for macOS, in Swift. |
+| `build.sh` | Copies `ui/` into `dist/`, bundles `brain/`, builds the helpers and then the app. |
 
 ## How it works
 

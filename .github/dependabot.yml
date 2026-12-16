@@ -9,7 +9,7 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: npm
-    directory: /showcase/tauri/sidecar
+    directory: /brain
     schedule:
       interval: weekly
     groups:
@@ -20,7 +20,7 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: cargo
-    directory: /showcase/tauri/src-tauri
+    directory: /app
     schedule:
       interval: weekly
     groups:
