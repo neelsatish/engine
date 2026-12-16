@@ -73,7 +73,7 @@ assert.match(guide, /ready: \(\) => replies\.live\(\) \|\| replies\.mode\(\) ===
 assert.match(guide, /if \(replies\.live\(\)\) return replies\.renderLive\(\);/);
 const rl = guide.slice(guide.indexOf('renderLive() {'), guide.indexOf('choose(id) {'));
 assert.match(rl, /\$\('replies'\)\.hidden = true;/, 'Live hides Text only and Voice + text');
-assert.match(rl, /\['tts-row', 'studio-row', 'fish-form', 'fish-change'\]/, 'and the services and key field');
+assert.match(rl, /\['tts-row', 'fish-form', 'fish-change'\]/, 'and the services and key field');
 assert.match(rl, /\$\('gvoice'\)\.value = state\.liveVoice/);
 assert.match(guide, /if \(replies\.live\(\)\) \{ state\.liveVoice = v; send\(\{ type: 'ob_livevoice', voice: v \}\); \}/);
 assert.match(page, /<p class="lead" id="voice-lead">/);

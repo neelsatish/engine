@@ -145,7 +145,7 @@ export function speakable(text) {
   return /[\p{L}\p{N}]/u.test(s.replace(CUE, '')) ? s : '';
 }
 
-// VoiceStudio's first chunk (early): cut at the first clause break or sentence end that is EARLY_MIN characters in,
+// An early first chunk (opts.early): cut at the first clause break or sentence end that is EARLY_MIN characters in,
 // else at a word once EARLY_WORDS are in with no sentence ended. Returns { end, from } (the chunk is line.slice(0, end)
 // and the text goes on from `from`), or null to take the normal sentence rules.
 const EARLY_MIN = 30, EARLY_WORDS = 60;
@@ -166,7 +166,7 @@ function earlyCut(line, nl, all) {
 }
 
 /**
- * opts: early (VoiceStudio: the first chunk is short, see earlyCut) and cap (characters; 0: no cap). Once the spoken
+ * opts: early (the first chunk is short, so speech starts sooner; see earlyCut) and cap (characters; 0: no cap). Once the spoken
  * characters reach cap, nothing more is emitted (the caller still shows the whole reply as text).
  */
 export class SpeechText {

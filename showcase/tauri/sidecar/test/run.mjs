@@ -30,7 +30,6 @@ const FIRST = [
   'speech.test.mjs',
   'fish.test.mjs',
   'gemini.test.mjs',
-  'voicestudio.test.mjs',
   'wintray.test.mjs',
   'speaker.test.mjs',
   'secrets.test.mjs',

@@ -149,7 +149,7 @@ assert.deepEqual(LISTEN_SECS, [3, 5, 8, 10, 15]);
 for (const s of LISTEN_SECS) assert.equal(listenWait(s), s);
 for (const s of [undefined, 0, 2, 7, 60, '5']) assert.equal(listenWait(s), 8);
 
-// VoiceStudio (early): the first chunk is cut at the first clause break 30+ characters in, or at a word past 60 with no
+// Early first chunk: the first chunk is cut at the first clause break 30+ characters in, or at a word past 60 with no
 // sentence ended; later chunks use the normal sentence rules. The default path doesn't cut at commas.
 const early = (chunks, opts = { early: true }) => {
   const out = [];

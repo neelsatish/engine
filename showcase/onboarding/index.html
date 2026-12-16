@@ -84,10 +84,6 @@
         <span id="tts-h">Spoken by</span>
         <div class="chords" id="tts" role="radiogroup" aria-labelledby="tts-h"></div>
       </div>
-      <div class="tts-row" id="studio-row" hidden>
-        <span id="studio-status" role="status"></span>
-        <button class="link" type="button" id="studio-check">Check again</button>
-      </div>
       <div class="tts-row" id="gvoice-row" hidden>
         <label for="gvoice">Voice</label>
         <span class="px field"><select id="gvoice"></select></span>
@@ -96,7 +92,7 @@
       <form class="inline" id="fish-form" hidden>
         <div class="label-row">
           <label for="fish-input" id="fish-label">Fish Audio API key</label>
-          <button class="link" type="button" id="fish-link">Get a free key (affiliate link)</button>
+          <button class="link" type="button" id="fish-link">Get a free key</button>
         </div>
         <div class="field-row">
           <span class="px field"><input id="fish-input" type="password" placeholder="Paste your key" autocomplete="off" spellcheck="false" maxlength="1000" aria-describedby="fish-note"></span>

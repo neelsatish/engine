@@ -10,7 +10,7 @@ assert.match(mac, /lives in the menu bar at the top of the screen/);
 assert.match(mac, /Show Engine, Ask Engine…, Ask About an Area…, Stop, Quit Engine/);
 assert.doesNotMatch(mac, /Appearance \(Look:/);
 assert.match(mac, /Wake word \(say "Hey Engine"/);
-assert.match(mac, /Voice Provider: Fish Audio, Gemini or VoiceStudio/);
+assert.match(mac, /Voice Provider: Fish Audio or Gemini\./);
 assert.match(win, /bottom right of the taskbar/);
 assert.ok(!/Ask About an Area|Wake word|Voice Control|Cursor, a little arrow/.test(win), 'features this copy lacks are left out');
 assert.match(linux, /AppIndicator extension/);

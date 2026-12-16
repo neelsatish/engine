@@ -1,8 +1,5 @@
-// Speaks replies with Fish Audio, Gemini or VoiceStudio (the user's pick) and hands the audio to the overlay
+// Speaks replies with Fish Audio or Gemini (the user's pick) and hands the audio to the overlay
 // ({ kind: 'speech' } messages).
-// - VoiceStudio is the VoiceStudio app on this computer (voicestudio.mjs): no key, its selected engine, the user's saved
-//   VoiceStudio voice. A reply that fails there is reported and stays text; it never falls back to a paid service.
-//   Beats aren't made in it (each one would hold up the GPU for seconds), so its replies have none.
 // - Fish Audio: the model is the one the user picked (Drama 3 or S2.1 Pro) while the account has credit, the free tier
 //   otherwise (checked when the key is set, at start and after a failure). If a reply's voice fails before any
 //   audio, it's retried on the next model down from the pick, never a pricier one (Drama 3 → S2.1 Pro → free;
@@ -16,7 +13,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_VOICE, FISH_MODELS, FREE_MODEL, FishVoice, RATE, fishAccount } from './fish.mjs';
-import { StudioVoice, studioStatus } from './voicestudio.mjs';
 import { cueFeel } from './speech.mjs';
 import { GEMINI_DEFAULT_VOICE, GEMINI_MODEL, GEMINI_MODELS, GEMINI_PITCH, GEMINI_RATE, GeminiVoice, geminiAccount } from './gemini.mjs';
 
@@ -48,12 +44,6 @@ export const BEATS = [
 ];
 const RECENT = 8; // a beat isn't picked again until this many others have played
 const PREWARM_MS = 20_000; // a socket opened ahead of a reply that nothing takes is closed after this
-// VoiceStudio: how much of a reply is spoken, in characters (its text is always all shown). 0: no cap.
-export const STUDIO_CAPS = { short: 160, medium: 320, full: 0 };
-// VoiceStudio reaps its engine after ~5 minutes idle, so after a real reply a throwaway word goes out every 4 minutes,
-// until 30 minutes pass with no real reply. Prewarm (talking or typing) pings only when the last request is older than 60 s.
-const KEEP_WARM_MS = 4 * 60_000, KEEP_WARM_IDLE_MS = 30 * 60_000, STUDIO_QUIET_MS = 60_000;
-const STUDIO_PING = 'Hm.';
 
 // The beats shipped with the app (beats/make.mjs), next to this file or the bundle: (voice, model) → Map of phrase →
 // { rate, pcm } (base64), or null for a voice or model not recorded. The free tier uses the S2.1 Pro takes.
@@ -82,8 +72,7 @@ export function voiceProblemText(what, name) {
 }
 
 // beatStore: { read(name), write(name, data) }, where beats made here are kept between runs (none: made again each run).
-export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, FishVoiceImpl = FishVoice, account = fishAccount, providers = {}, beatPhrases = BEATS, bundled = bundledBeats(), beatStore = null, LocalVoiceImpl = StudioVoice, localStatus = studioStatus, prewarmMs = PREWARM_MS,
-  keepWarmMs = KEEP_WARM_MS, keepWarmIdleMs = KEEP_WARM_IDLE_MS, studioQuietMs = STUDIO_QUIET_MS, now = () => Date.now(), setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (h) => clearTimeout(h) }) {
+export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, FishVoiceImpl = FishVoice, account = fishAccount, providers = {}, beatPhrases = BEATS, bundled = bundledBeats(), beatStore = null, prewarmMs = PREWARM_MS }) {
   const all = { ...PROVIDERS, fish: { ...PROVIDERS.fish, Voice: FishVoiceImpl, account }, ...providers };
   let P = all.fish; // the service in use
   let key = null, voice = P.defaultVoice, pref = P.pick ?? P.models[0], model = pref, seq = 0, current = null, checking = null;
@@ -159,101 +148,10 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     emit({ kind: 'speech', stop: true });
   }
 
-  // VoiceStudio: on while picked (it needs no key); local is its last check ({ ok, reason, message, engine, voices, … }).
-  let localOn = false, localVoice = null, local = null, studioMode = 'short';
-  let lastReq = -Infinity, lastReply = -Infinity; // VoiceStudio: when its last request went out, and its last real reply
-  let warmTimer = null, pinging = null; // the keep-warm schedule (null: off); the throwaway request in flight
-  // Is VoiceStudio up, with a usable engine selected? Never throws; the answer is kept for the panel.
-  async function checkLocal() {
-    const s = await localStatus().catch((e) => ({ ok: false, reason: 'offline', message: e.message }));
-    local = s;
-    log('voicestudio_status', { ok: s.ok, reason: s.reason, engine: s.engine });
-    return s;
-  }
-  // One throwaway request: a short word whose audio is thrown away and nothing is emitted. Best effort: it never
-  // throws or logs, and it's skipped while a reply runs or another throwaway is still out.
-  function ping() {
-    if (pinging || current) return false;
-    lastReq = now();
-    let v = null;
-    const done = () => { if (pinging === v) pinging = null; };
-    try {
-      v = new LocalVoiceImpl({ voice: localVoice, onAudio() {}, onEnd: done, onError: done });
-      pinging = v;
-      v.open?.(); v.say(STUDIO_PING); v.end();
-    } catch { done(); }
-    return true;
-  }
-  // Keep-warm: a real reply starts the schedule (never before the first one); each tick pings while there's no reply in
-  // flight, and the schedule ends once 30 minutes have passed since the last real reply.
-  function keepWarm() {
-    if (!localOn) return;
-    lastReply = now();
-    if (warmTimer === null) armWarm();
-  }
-  function armWarm() {
-    warmTimer = setTimer(warmTick, keepWarmMs);
-    warmTimer?.unref?.();
-  }
-  function warmTick() {
-    warmTimer = null;
-    if (!localOn || now() - lastReply >= keepWarmIdleMs) return;
-    if (!current) ping();
-    armWarm();
-  }
-  // Ends the keep-warm schedule (the provider changed, or voice replies were turned off).
-  function stopWarm() {
-    if (warmTimer !== null) clearTimer(warmTimer);
-    warmTimer = null;
-  }
-  // A reply in VoiceStudio: its socket opens now, one request per sentence, played as each streams in.
-  function startLocal() {
-    stopAll();
-    lastReq = now(); keepWarm();
-    const id = `s${++seq}`, said = [], t0 = Date.now();
-    let heard = false, done = false, v = null;
-    const finish = (whole = false) => {
-      if (done) return;
-      done = true;
-      const chars = whole && heard ? said.join(' ').replace(/\[[^\]]*\]\s*/g, '').length : 0;
-      emit({ kind: 'speech', id, end: true, ...(chars ? { chars } : {}) });
-      if (current === me) current = null;
-    };
-    const me = {
-      id,
-      say(s) { if (done) return; said.push(s); v.say(s); },
-      beat() { return false; },
-      end() { if (!done) v.end(); },
-      abort() { if (done) return; done = true; v?.abort(); if (current === me) current = null; },
-    };
-    v = new LocalVoiceImpl({
-      voice: localVoice,
-      onAudio: (pcm, rate) => {
-        if (done) return;
-        if (!heard) { heard = true; log('speech_first_audio', { id, provider: 'voicestudio', ms: Date.now() - t0 }); if (local && !local.ok) checkLocal(); } // working again: refresh the panel's status
-        emit({ kind: 'speech', id, rate, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') });
-      },
-      onEnd: () => finish(true),
-      onError: (err) => {
-        if (done) return;
-        log('speech_error', { id, provider: 'voicestudio', heard: !!err.heard, reason: err.reason, message: err.message });
-        if (err.reason) local = { ...(local ?? {}), ok: false, reason: err.reason, message: err.message };
-        if (!heard) onProblem({ provider: 'voicestudio', reason: err.reason ?? 'error', message: err.message });
-        finish();
-      },
-    });
-    log('speech_start', { id, provider: 'voicestudio', voice: localVoice });
-    v.open?.(); // opening costs a moment: do it while the model thinks
-    current = me;
-    return me;
-  }
-
   // Fish only: open the socket now, while the user is still talking, so the reply's first sentence doesn't wait for
   // the connection (0.4-1.4 s). The socket has placeholder callbacks until start() takes it; one nothing takes is
   // closed after prewarmMs.
   function prewarm() {
-    // VoiceStudio: its engine is woken with a throwaway word when the last request is old enough (and no reply runs).
-    if (localOn) { if (!current && now() - lastReq > studioQuietMs) ping(); return; }
     if (!key || P.id !== 'fish') return;
     const w = prewarmed;
     if (w && w.key === key && w.voice === voice && w.model === model && w.p === P && w.v.state !== 'done') return;
@@ -284,7 +182,6 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
 
   /** A new reply's voice, its socket opening now. say(sentence) as they come, then end(). */
   function start() {
-    if (localOn) return startLocal();
     if (!key) return null;
     stopAll();
     const id = `s${++seq}`, said = [];
@@ -367,7 +264,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
   }
 
   return {
-    setKey(k) { if (localOn) return; if ((k || null) !== key) { beats = new Map(); dropPrewarm(); if (!k) stopAll(); } key = k || null; if (key) check(); },
+    setKey(k) { if ((k || null) !== key) { beats = new Map(); dropPrewarm(); if (!k) stopAll(); } key = k || null; if (key) check(); },
     // The user's pick. Beats are remade in it; with no credit it stays on the free tier until there is some.
     setModel(m) {
       if (!P.models.includes(m) || m === P.freeModel || m === pref) return;
@@ -380,45 +277,26 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     // the key is real, not that the service will speak with it (Gemini refuses some regions; free allowances run out).
     // { ok: true } or { ok: false, status, message }.
     probe(text = 'Hi.') {
-      if (localOn || !key) return Promise.resolve(localOn ? { ok: true } : { ok: false, status: null, message: 'no key' });
+      if (!key) return Promise.resolve({ ok: false, status: null, message: 'no key' });
       return new Promise((done) => {
         const v = new P.Voice({ key, voice, model, onAudio: () => { v.abort(); done({ ok: true }); }, onEnd: () => done({ ok: true }), onError: (e) => done({ ok: false, status: e.status ?? null, message: e.message }) }).open();
         v.say(text); v.end();
       });
     },
     setVoice(v) { if ((v || P.defaultVoice) !== voice) beats = new Map(); voice = v || P.defaultVoice; if (key) warm(); },
-    // Fish Audio, Gemini or VoiceStudio. Starts clean: the key, voice and model are the old service's, so set them again after.
+    // Fish Audio or Gemini. Starts clean: the key, voice and model are the old service's, so set them again after.
     setProvider(id) {
       const p = all[id];
       dropPrewarm(); // a socket opened for the old service is never used for the new one
-      if (id === 'voicestudio') {
-        if (localOn) return;
-        if (key) stopAll();
-        localOn = true; key = null; checking = null; warming = null; beats = new Map();
-        checkLocal();
-        return;
-      }
-      if (!p || (p === P && !localOn)) return;
-      stopWarm();
-      if (key || localOn) stopAll(); // nothing can be playing without a key or VoiceStudio (and nothing is sent when the app is just starting)
-      localOn = false; P = p; key = null; checking = null; warming = null; beats = new Map();
+      if (!p || p === P) return;
+      if (key) stopAll(); // nothing can be playing without a key (and nothing is sent when the app is just starting)
+      P = p; key = null; checking = null; warming = null; beats = new Map();
       voice = p.defaultVoice; pref = p.pick ?? p.models[0]; model = pref;
     },
-    get provider() { return localOn ? 'voicestudio' : P.id; },
-    // How the reply is cut for the SpeechText: VoiceStudio's first chunk is short and its spoken part is capped; others as before.
-    localOpts() { return localOn ? { early: true, cap: STUDIO_CAPS[studioMode] ?? 0 } : { early: false, cap: 0 }; },
-    // How much VoiceStudio speaks of a reply: 'short', 'medium' or 'full' (anything else is ignored).
-    setStudioSpeak(m) { if (Object.hasOwn(STUDIO_CAPS, m)) studioMode = m; },
-    get studioSpeak() { return studioMode; },
-    stopWarm,
-    // The VoiceStudio voice (a saved profile id; null: the engine's default voice).
-    setLocalVoice(v) { localVoice = typeof v === 'string' && v ? v : null; },
-    get localVoice() { return localVoice; },
-    get local() { return local; },
-    checkLocal,
+    get provider() { return P.id; },
     get ready() { return beats.size + beatPhrases.filter((p) => !beats.has(p) && shipped()?.has(p)).length; },
     get model() { return model; },
-    get on() { return localOn || !!key; },
+    get on() { return !!key; },
     check,
     start,
     prewarm,

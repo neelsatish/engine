@@ -537,18 +537,15 @@
   });
 
   // ---------------------------------------------------------------- step 3: how replies come
-  // Text only, or Voice + text (spoken with Fish Audio, Gemini or VoiceStudio). Fish Audio and Gemini need the user's
-  // own key: picking one opens the field, and the key is checked before voice turns on. VoiceStudio runs on this
-  // computer and needs no key, only to be open: its status shows instead, with Check again. With Gemini and
-  // VoiceStudio there's also a voice to choose (Fish Audio's comes with the look).
+  // Text only, or Voice + text (spoken with Fish Audio or Gemini). Both need the user's own key: picking one opens
+  // the field, and the key is checked before voice turns on. With Gemini there's also a voice to choose (Fish Audio's
+  // comes with the look).
   // link: where a key comes from. Gemini's is Google AI Studio's key page.
-  // Ken's Fish Audio affiliate link (sign-up lands on their site; keys are under Developers). It's disclosed in
-  // the UI: the #fish-link button in index.html reads "Get a free key (affiliate link)".
-  const FISH_URL = 'https://fish.audio/?fpr=o3gtlu';
+  // Fish Audio's site (keys are under Developers).
+  const FISH_URL = 'https://fish.audio/';
   const TTS = {
-    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key (affiliate link)', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },
+    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },
     gemini: { name: 'Gemini', link: 'https://aistudio.google.com/apikey', get: 'Get a free key', note: 'Spoken replies are billed to your own Google AI Studio account.', send: 'ob_geminikey' },
-    voicestudio: { name: 'VoiceStudio', local: true },
   };
   // A row on this step coming or going: grows into its room and fades in, or the reverse, rather than popping.
   function showRow(n, on) {
@@ -570,8 +567,7 @@
     pick: null, prov: null, saving: false, changing: false, // prov: the service picked here, before its key is saved // changing: replacing a key that's already saved
     mode: () => replies.pick ?? (state?.replies === 'voice' ? 'voice' : 'text'),
     tts: () => replies.prov ?? (TTS[state?.tts] ? state.tts : 'fish'),
-    // VoiceStudio has no key: it counts once it's picked and answering.
-    hasKey: (p = replies.tts()) => (TTS[p]?.local ? state?.tts === p && !!state?.studio?.ok : !!state?.[`${p}Key`]),
+    hasKey: (p = replies.tts()) => !!state?.[`${p}Key`],
     // Voice is on with the service shown here.
     on: () => state?.replies === 'voice' && replies.hasKey() && (state?.tts ?? 'fish') === replies.tts(),
     // Live (picked on the brain step) talks back itself in Gemini's voice: no Text or Voice pick, no service, no key
@@ -585,7 +581,7 @@
       const mode = replies.mode(), on = replies.on(), t = TTS[replies.tts()];
       const CARDS = [
         ['text', 'Text only', 'Answers in my bubbles'],
-        ['voice', 'Voice + text', on ? 'Voice is on' : mode === 'voice' ? (t.local ? 'Needs VoiceStudio open' : `Needs a ${t.name} key`) : 'Said out loud too'],
+        ['voice', 'Voice + text', on ? 'Voice is on' : mode === 'voice' ? `Needs a ${t.name} key` : 'Said out loud too'],
       ];
       $('replies').replaceChildren(...CARDS.map(([id, name, sub]) => {
         const checked = mode === id;
@@ -599,23 +595,17 @@
       if (!saved || mode !== 'voice') replies.changing = false;
       showRow($('tts-row'), mode === 'voice');
       renderRadios('tts', Object.entries(TTS).map(([id, x]) => [id, x.name]), replies.tts(), replies.provider);
-      // VoiceStudio: ready (and its engine), or exactly why not.
-      const vs = t.local && state?.tts === replies.tts() ? state?.studio : null;
-      showRow($('studio-row'), mode === 'voice' && !!t.local);
-      $('studio-status').textContent = !vs || vs.checking ? 'Checking VoiceStudio…' : vs.ok ? `VoiceStudio is ready${vs.engine ? ` · ${vs.engine}` : ''}` : vs.message || "VoiceStudio isn't available.";
-      $('studio-status').className = vs && !vs.checking && !vs.ok ? 'bad' : '';
-      // The voices, once it can speak: Gemini's ("Kore · Firm"), or the ones saved in VoiceStudio.
+      // The voices, once it can speak: Gemini's ("Kore · Firm").
       showRow($('gvoice-row'), mode === 'voice' && t !== TTS.fish && saved);
-      const voices = t.local ? [{ id: 'default', label: 'Engine default' }, ...(vs?.voices ?? []).map((v) => ({ id: v.id, label: v.name }))]
-        : (state?.geminiVoices ?? []).map((v) => ({ id: v.id, label: `${v.id} · ${v.style}` }));
+      const voices = (state?.geminiVoices ?? []).map((v) => ({ id: v.id, label: `${v.id} · ${v.style}` }));
       const list = JSON.stringify(voices);
       if ($('gvoice').dataset.list !== list) { $('gvoice').dataset.list = list; $('gvoice').replaceChildren(...voices.map((v) => el('option', { value: v.id, textContent: v.label }))); }
-      const picked = t.local ? vs?.voice ?? 'default' : state?.geminiVoice;
+      const picked = state?.geminiVoice;
       if (picked) $('gvoice').value = picked;
       $('fish-link').textContent = t.get ?? '';
       $('fish-note').textContent = t.note ?? '';
-      showRow($('fish-form'), mode === 'voice' && !t.local && (!saved || replies.changing));
-      showRow($('fish-change'), saved && mode === 'voice' && !t.local);
+      showRow($('fish-form'), mode === 'voice' && (!saved || replies.changing));
+      showRow($('fish-change'), saved && mode === 'voice');
       // Gemini can already be speaking with the key added for the AI in the step before.
       $('fish-change').textContent = replies.changing ? 'Keep my current key' : replies.tts() === 'gemini' && state?.geminiShared ? 'Using your Gemini AI key. Use a different one' : 'Change key';
       $('fish-label').textContent = replies.changing ? `New ${t.name} API key` : `${t.name} API key`;
@@ -633,7 +623,7 @@
     renderLive() {
       $('voice-lead').textContent = "In Live I talk back in real time with Gemini's voice. Pick the one you like.";
       $('replies').hidden = true;
-      for (const id of ['tts-row', 'studio-row', 'fish-form', 'fish-change']) showRow($(id), false);
+      for (const id of ['tts-row', 'fish-form', 'fish-change']) showRow($(id), false);
       $('fish-error').hidden = true;
       showRow($('gvoice-row'), true);
       const voices = (state?.geminiVoices ?? []).map((v) => ({ id: v.id, label: `${v.id} · ${v.style}` }));
@@ -646,19 +636,19 @@
     choose(id) {
       if (replies.mode() === id && (id === 'text' || state?.replies === 'voice')) return;
       replies.pick = id; $('fish-error').hidden = true;
-      if (id === 'text' || replies.hasKey() || TTS[replies.tts()].local) {
+      if (id === 'text' || replies.hasKey()) {
         if (state?.replies === id) quip(id === 'text' ? 'Text it is!' : 'Voice it is!');
         send({ type: 'ob_replies', mode: id });
       }
       replies.render();
-      if (id === 'voice' && !replies.hasKey() && !TTS[replies.tts()].local) { $('fish-input').focus(); quip(`Got a ${TTS[replies.tts()].name} key?`, 3); }
+      if (id === 'voice' && !replies.hasKey()) { $('fish-input').focus(); quip(`Got a ${TTS[replies.tts()].name} key?`, 3); }
     },
-    // One with a key saved (or VoiceStudio, which checks itself) speaks straight away; the others ask for a key first.
+    // One with a key saved speaks straight away; the others ask for a key first.
     provider(p) {
       replies.prov = p; replies.changing = false; $('fish-error').hidden = true; $('fish-input').value = '';
-      if (replies.hasKey(p) || TTS[p].local) send({ type: 'ob_tts', provider: p });
+      if (replies.hasKey(p)) send({ type: 'ob_tts', provider: p });
       replies.render();
-      if (!replies.hasKey(p) && !TTS[p].local) { $('fish-input').focus(); quip(`Got a ${TTS[p].name} key?`, 3); }
+      if (!replies.hasKey(p)) { $('fish-input').focus(); quip(`Got a ${TTS[p].name} key?`, 3); }
     },
     onFish(msg) {
       replies.saving = false;
@@ -690,11 +680,9 @@
   $('gvoice').addEventListener('change', () => {
     const v = $('gvoice').value;
     if (replies.live()) { state.liveVoice = v; send({ type: 'ob_livevoice', voice: v }); }
-    else if (TTS[replies.tts()].local) { if (state.studio) state.studio.voice = v === 'default' ? null : v; send({ type: 'ob_studiovoice', voice: v }); }
     else { state.geminiVoice = v; send({ type: 'ob_geminivoice', voice: v }); }
   });
   $('find-show').addEventListener('click', () => { invoke('open_settings', { pane: 'taskbar' }); quip('Switch me on under Other system tray icons', 4); });
-  $('studio-check').addEventListener('click', () => { if (state?.studio) state.studio = { checking: true, voice: state.studio.voice }; replies.render(); send({ type: 'ob_studiocheck' }); });
   $('fish-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const key = $('fish-input').value.trim();
@@ -1304,13 +1292,9 @@
         }, 900);
       } else if (m.type === 'ob_tts') {
         st.tts = m.provider;
-        // ?studio=off: VoiceStudio isn't running.
-        st.studio = m.provider === 'voicestudio' ? (q.get('studio') === 'off' ? { ok: false, reason: 'offline', message: 'Run VoiceStudio first.' } : { ok: true, engine: 'OmniVoice', voices: [{ id: 'a642d572', name: 'Ben' }], voice: null }) : null;
-        if (st[`${m.provider}Key`] || st.studio?.ok) st.replies = 'voice';
+        if (st[`${m.provider}Key`]) st.replies = 'voice';
         reply({ ...st });
       }
-      else if (m.type === 'ob_studiocheck') reply({ ...st }, 600);
-      else if (m.type === 'ob_studiovoice') { st.studio.voice = m.voice === 'default' ? null : m.voice; reply({ ...st }); reply({ kind: 'say', text: 'This is my new voice.' }, 50); }
       else if (m.type === 'ob_livevoice') { st.liveVoice = m.voice; reply({ ...st }); }
       else if (m.type === 'ob_geminivoice') { st.geminiVoice = m.voice; reply({ ...st }); reply({ kind: 'say', text: 'This is how I sound.' }, 50);
       } else if (m.type === 'set_keys') {
