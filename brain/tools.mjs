@@ -946,7 +946,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           } catch (err) {
             // A plan that stopped before doing anything ("no visible text") left the screen as it was: the screenshot
             // still holds, so a click_at from it can follow straight away.
-            ran = !!(err?.partial || err?.done?.length);
+            const msg = String(err?.message ?? err);
+            ran = !!err?.partial || !/^Step 1: no (visible text|control|text field)\b/.test(msg);
             throw err;
           } finally {
             if (lastShot && (res || ran) && mapped.some((s) => s.do !== 'wait')) lastShot.used = true;
