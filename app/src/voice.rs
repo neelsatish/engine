@@ -322,7 +322,13 @@ fn handle_voice(app: &AppHandle, msg: Value) {
             to_overlays(app, &ui);
             to_sidecar(app, &json!({ "type": "voice_state", "state": msg.get("state") }));
         }
-        Some("partial") | Some("level") => to_overlays(app, &ui),
+        Some("level") => to_overlays(app, &ui),
+        // The words so far, while they're still talking: the sidecar starts on clear commands before they finish
+        // (brain/voicecmd.mjs).
+        Some("partial") => {
+            to_overlays(app, &ui);
+            to_sidecar(app, &json!({ "type": "voice_partial", "text": msg.get("text") }));
+        }
         Some("final") => {
             to_overlays(app, &ui);
             // area: the part of the screen marked with the pen while talking (a PNG, its rect and the strokes).

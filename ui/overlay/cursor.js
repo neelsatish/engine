@@ -1,6 +1,7 @@
-// Engine's own cursor: a small purple arrow that hovers beside the user's cursor and, when Engine works in another
-// app (act_in_app through the hands helper), shoots out to each spot it clicks, types into or scrolls, shows the
-// action land, then flies back beside the user's cursor.
+// Engine's own cursor: a small purple arrow, a second cursor with a life of its own. It first shows up beside the
+// user's cursor, then never follows it: when Engine works in another app (act_in_app through the hands helper) it
+// flies to each spot it clicks, types into or scrolls, shows the action land, and stays where it last worked until
+// the next job (Neel, 2026-12-17: separate from mine, moving around on its own, a bit smaller).
 //
 // It's DOM, not the shared canvas: a few small elements moved with transforms, each with pointer-events: none and
 // none of them in Engine.ptr's hit test, so it never takes a click and the overlay stays click-through around it.
@@ -24,10 +25,10 @@
   const css = `
     #engine-cursor { position: fixed; inset: 0; pointer-events: none; z-index: 2147483000; overflow: hidden; contain: strict; }
     #engine-cursor * { pointer-events: none; }
-    #engine-cursor .ec-arrow { position: absolute; left: 0; top: 0; width: 18px; height: 24px; transform-origin: 1.5px 1.5px;
+    #engine-cursor .ec-arrow { position: absolute; left: 0; top: 0; width: 13px; height: 17.3px; transform-origin: 1.1px 1.1px;
       will-change: transform, opacity; filter: drop-shadow(0 0 5px rgba(157, 92, 255, 0.75)) drop-shadow(0 1px 1.5px rgba(20, 6, 48, 0.55)); }
     #engine-cursor .ec-ghost { filter: none; }
-    #engine-cursor .ec-ring { position: absolute; left: 0; top: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%;
+    #engine-cursor .ec-ring { position: absolute; left: 0; top: 0; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%;
       border: 2px solid #b18cff; box-shadow: 0 0 10px rgba(157, 92, 255, 0.8); opacity: 0; }
     #engine-cursor .ec-field { position: absolute; left: 0; top: 0; border-radius: 6px; border: 2px solid #b18cff;
       box-shadow: 0 0 0 3px rgba(157, 92, 255, 0.18), 0 0 14px rgba(157, 92, 255, 0.55); opacity: 0; }
@@ -79,8 +80,9 @@
     return true;
   };
 
-  // pos: the arrow's tip, in overlay px. mode: 'follow' (beside the user's cursor), 'fly' (on its way to a spot or
-  // back), 'hold' (sitting on the spot it just acted on, until the next step or the end of the work).
+  // pos: the arrow's tip, in overlay px. mode: 'follow' (only before it has a place: it starts beside the user's
+  // cursor), 'fly' (on its way to a spot), 'hold' (on the spot it just acted on) and 'rest' (where it last worked,
+  // between jobs: it doesn't follow the user's cursor).
   const st = {
     pos: null, v: [0, 0], ptr: null, side: -1, mode: 'follow', fl: null, working: false, last: 0, raf: 0,
     shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0,
@@ -148,7 +150,7 @@
       moving = true;
       if (u >= 1) {
         st.fl = null; st.v = [0, 0];
-        st.mode = f.back ? 'follow' : 'hold';
+        st.mode = f.back ? 'follow' : st.working ? 'hold' : 'rest';
         f.then?.();
       }
     } else if (st.mode === 'follow' && st.ptr && st.pos) {
@@ -165,7 +167,7 @@
     st.trail.length = Math.min(st.trail.length, TRAIL + 1);
     if (st.mode !== 'fly') st.trailFade = Math.max(0, st.trailFade - dt * 6);
     // Visible: on this screen and not hidden for a fullscreen game; always while it's out acting.
-    st.want = !R.game && st.pos && (st.mode !== 'follow' || (st.ptr && onScreen(st.ptr[0], st.ptr[1]))) ? 1 : 0;
+    st.want = !R.game && st.pos && (st.mode === 'follow' ? st.ptr && onScreen(st.ptr[0], st.ptr[1]) : onScreen(st.pos[0], st.pos[1])) ? 1 : 0;
     st.shown += (st.want - st.shown) * (1 - Math.exp(-dt * 18));
     if (Math.abs(st.want - st.shown) < 0.01) st.shown = st.want;
     // Leans into fast moves a little; presses in on a click; bobs on a scroll.
@@ -176,14 +178,14 @@
     const scale = 1 - 0.2 * Math.sin(st.press * Math.PI);
     const bobY = st.bob > 0 ? Math.sin((1 - st.bob) * Math.PI * 4) * 4 * st.bob : 0;
     if (st.pos) {
-      arrow.style.transform = `translate(${st.pos[0] - 1.5}px, ${st.pos[1] - 1.5 + bobY}px) rotate(${st.tilt}deg) scale(${scale})`;
+      arrow.style.transform = `translate(${st.pos[0] - 1.1}px, ${st.pos[1] - 1.1 + bobY}px) rotate(${st.tilt}deg) scale(${scale})`;
     }
     arrow.style.opacity = String(st.shown);
     ghosts.forEach((g, i) => {
       const p = st.trail[i + 1];
       const o = p && !reduced.matches ? st.trailFade * st.shown * 0.32 * (1 - i / TRAIL) : 0;
       g.style.opacity = String(o);
-      if (o > 0) g.style.transform = `translate(${p[0] - 1.5}px, ${p[1] - 1.5}px) rotate(${st.tilt}deg) scale(${1 - i * 0.06})`;
+      if (o > 0) g.style.transform = `translate(${p[0] - 1.1}px, ${p[1] - 1.1}px) rotate(${st.tilt}deg) scale(${1 - i * 0.06})`;
     });
     if (moving || st.shown !== st.want || st.trailFade > 0 || st.press > 0 || st.bob > 0 || Math.abs(st.tilt) > 0.05) kick();
     else st.last = 0;
@@ -195,7 +197,8 @@
     ptr(x, y) {
       st.ptr = [x, y];
       // Coming (back) onto this screen while out of sight: start beside it, not gliding over from wherever it was.
-      if (st.mode === 'follow' && st.shown < 0.05 && onScreen(x, y)) { st.pos = besidePtr(); st.v = [0, 0]; st.trail = []; }
+      // Its first place: beside the user's cursor on this screen. From then on it rests and moves on its own.
+      if (st.mode === 'follow' && !st.pos && onScreen(x, y)) { st.pos = besidePtr(); st.v = [0, 0]; st.trail = []; st.mode = 'rest'; }
       kick();
     },
     // Engine is about to act at (x, y), overlay px: shoot over and show it land. kind: 'click', 'type' or 'scroll';
@@ -206,12 +209,12 @@
       if (!st.pos || st.shown < 0.05) { st.pos = [x, y]; st.v = [0, 0]; st.trail = []; }
       flyTo(x, y, { then: () => land(kind, rect) });
     },
-    // The work is over: back beside the user's cursor (or out of sight, if it isn't on this screen).
+    // The work is over: it rests where it last worked, its own cursor, until the next job.
     done() {
       if (!st.working) return;
       st.working = false;
-      if (st.ptr && st.pos && onScreen(st.ptr[0], st.ptr[1])) flyTo(...besidePtr(), { dur: reduced.matches ? 0 : 0.22, back: true });
-      else { st.mode = 'follow'; st.fl = null; kick(); }
+      if (st.mode !== 'fly') st.mode = 'rest';
+      kick();
     },
     get state() { return { mode: st.mode, pos: st.pos?.slice() ?? null, shown: st.shown }; },
   };
