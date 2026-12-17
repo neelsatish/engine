@@ -48,6 +48,27 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
 }
 
 /**
+ * One tool-less turn on the given model, streamed: onText(delta) with each piece as it arrives. content: text, or
+ * text and images. Thinking off (it's for fast steps). Resolves the whole text. Used by streamact.mjs.
+ */
+export async function streamOnce({ system, content, provider, model, cc, credsFor, cwd, signal, onText }) {
+  const common = { model, system, tools: [], maxTurns: 1, thinking: undefined, signal };
+  const agent = cc
+    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd })
+    : new Agent({
+      ...common, provider,
+      resolveCredentials: async () => { const c = await credsFor(model); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
+      baseUrl: (await credsFor(model).catch(() => null))?.baseUrl,
+    });
+  let out = '';
+  for await (const e of agentEvents(agent.prompt(content))) {
+    if (e.type === 'text_delta') { out += e.text; onText?.(e.text); }
+    else if (e.type === 'error') throw e.error;
+  }
+  return out;
+}
+
+/**
  * One tool-less turn: { system, text, provider, model (the current one), cc (Claude Code route or null),
  * credsFor(modelId), cwd, signal, chatThinking (the chat's level, null when off) }. Runs on the summary model, then once more on the current model if that fails.
  * Resolves { text, model }.

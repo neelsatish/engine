@@ -320,9 +320,15 @@ fn handle_voice(app: &AppHandle, msg: Value) {
     match msg.get("type").and_then(Value::as_str) {
         Some("state") => {
             to_overlays(app, &ui);
-            to_sidecar(app, &json!({ "type": "voice_state", "state": msg.get("state") }));
+            to_sidecar(app, &json!({ "type": "voice_state", "state": msg.get("state"), "mode": msg.get("mode") }));
         }
         Some("level") => to_overlays(app, &ui),
+        // The listening session went on or off (two quick taps of the talk keys): the sidecar keeps the screen feed
+        // and its "was that for me?" check in step, the overlay shows it.
+        Some("session") => {
+            to_overlays(app, &ui);
+            to_sidecar(app, &json!({ "type": "voice_session", "on": msg.get("on") }));
+        }
         // The words so far, while they're still talking: the sidecar starts on clear commands before they finish
         // (brain/voicecmd.mjs).
         Some("partial") => {
@@ -332,7 +338,7 @@ fn handle_voice(app: &AppHandle, msg: Value) {
         Some("final") => {
             to_overlays(app, &ui);
             // area: the part of the screen marked with the pen while talking (a PNG, its rect and the strokes).
-            to_sidecar(app, &json!({ "type": "voice", "text": msg.get("text"), "area": msg.get("area"), "ms": msg.get("ms"), "via": msg.get("via") }));
+            to_sidecar(app, &json!({ "type": "voice", "text": msg.get("text"), "area": msg.get("area"), "ms": msg.get("ms"), "via": msg.get("via"), "session": msg.get("session") }));
         }
         Some("error") => {
             let mut m = msg.clone();

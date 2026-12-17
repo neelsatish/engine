@@ -1,0 +1,31 @@
+// The listening session (two quick taps of the talk keys): the mic stays open and anything said becomes a take on its
+// own, like Skydive. Not everything said near the computer is for Engine (a call, the TV, talking to someone in the
+// room), so each take is checked first: clear cases by rules here, at once, and only the unclear ones by the quick
+// side model, which is told to answer one word. Anything unclear that it can't settle in time is dropped: a missed
+// request costs a repeat, an unwanted one could click something.
+import { isCommand, isQuestion } from './voicecmd.mjs';
+
+const FILLER = /^(?:u+h+|u+m+|h+m+|mm+|ah+|oh+|ok(?:ay)?|yeah|yep|yes|no|nope|right|sure|thanks|thank you|bye|hi|hello|huh|wow|cool|nice|lol|haha+)[.!?]*$/i;
+const words = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
+// Things said to a computer assistant about what's on screen, even without a command word.
+const ABOUT_SCREEN = /\b(?:on (?:my|the|this) screen|this (?:page|window|tab|button|email|message|video|file)|in (?:this|the) (?:app|window|tab)|right here|over here)\b/i;
+
+/** 'yes' (for Engine), 'no' (not for it), or 'ask' (the side model decides). name: the look's name; wake: its wake name. */
+export function forMe(text, { name = 'Engine', wake = '' } = {}) {
+  const t = String(text ?? '').trim();
+  const w = words(t);
+  if (!w.length || FILLER.test(t)) return 'no';
+  const names = [name, wake, 'engine'].filter(Boolean).map((n) => n.toLowerCase());
+  // Addressed by name ("Engine, …", "hey Engine …"): for it.
+  if (names.some((n) => w[0] === n || (w[0] === 'hey' && w[1] === n) || (w[0] === 'ok' && w[1] === n))) return 'yes';
+  if (isCommand(t)) return 'yes';
+  if (ABOUT_SCREEN.test(t)) return 'yes';
+  if (w.length < 3) return 'no';
+  if (isQuestion(t)) return 'ask';
+  return 'ask';
+}
+
+export const forMePrompt = (user, name) => `A voice assistant called ${name} runs on ${user}'s computer and hears everything said near it. It can click, type and open things on the screen, and answer questions. You get one thing that was just said. Decide whether it was said TO the assistant (a request, an instruction or a question for it) or not (talking to someone else, a phone or video call, the TV or a video playing, thinking out loud, singing). Answer with one word: yes or no.`;
+
+/** The side model's answer, read loosely: true only for a clear yes. */
+export const saidYes = (reply) => /^\W*yes\b/i.test(String(reply ?? '').trim());

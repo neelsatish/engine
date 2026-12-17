@@ -766,6 +766,48 @@ pub fn ocr_matches(words: &[(String, Rect)], q: &str) -> Vec<Rect> {
 
 // ---------- checks shared by `cargo test` and `--self-test` ----------
 
+/// The screen feed's change check: a 96x60 grey thumbnail of RGBA pixels (each cell the mean of its block).
+pub fn thumb(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+    const TW: usize = 96;
+    const TH: usize = 60;
+    let mut out = vec![0u8; TW * TH];
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return out;
+    }
+    for ty in 0..TH {
+        let (y0, y1) = (ty * h / TH, ((ty + 1) * h / TH).max(ty * h / TH + 1).min(h));
+        for tx in 0..TW {
+            let (x0, x1) = (tx * w / TW, ((tx + 1) * w / TW).max(tx * w / TW + 1).min(w));
+            let (mut sum, mut k) = (0u64, 0u64);
+            // Every other pixel each way is plenty for a mean.
+            for y in (y0..y1).step_by(2) {
+                for x in (x0..x1).step_by(2) {
+                    let p = (y * w + x) * 4;
+                    sum += (u64::from(rgba[p]) * 30 + u64::from(rgba[p + 1]) * 59 + u64::from(rgba[p + 2]) * 11) / 100;
+                    k += 1;
+                }
+            }
+            out[ty * TW + tx] = if k > 0 { (sum / k) as u8 } else { 0 };
+        }
+    }
+    out
+}
+
+/// Whether two thumbnails differ enough to send a new frame: on average (a scroll, a new page), or in one spot (a
+/// ticked box, a menu opening). A blinking text cursor alone stays under both.
+pub fn changed(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() || a.is_empty() {
+        return true;
+    }
+    let (mut sum, mut big) = (0u64, 0usize);
+    for (x, y) in a.iter().zip(b) {
+        let d = x.abs_diff(*y);
+        sum += u64::from(d);
+        big += usize::from(d > 24);
+    }
+    sum as f64 / a.len() as f64 > 1.0 || big >= 2
+}
+
 /// Two Esc presses this close (milliseconds, the keyboard hook's ticks; 0 is "no first press") stop Engine.
 pub fn double_tap(first: u32, second: u32) -> bool {
     first != 0 && second.wrapping_sub(first) <= 1000
@@ -862,6 +904,12 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("the page itself is never pressed for a spot", !bg_press_ok(CT_DOCUMENT, 4000.0, 1_000_000.0, "") && !bg_press_ok(CT_PANE, 4000.0, 1_000_000.0, "")),
         ("a big clickable panel isn't pressed for one spot in it", !bg_press_ok(CT_GROUP, 400_000.0, 1_000_000.0, "")),
         ("a risky button by spot goes the old way", !bg_press_ok(CT_BUTTON, 2000.0, 1_000_000.0, "Delete")),
+        ("the feed sees a page change but not nothing", {
+            let a = thumb(&[200u8; 400 * 300 * 4], 400, 300);
+            let mut px = vec![200u8; 400 * 300 * 4];
+            for p in px.chunks_exact_mut(4).take(400 * 60) { p[0] = 20; p[1] = 20; p[2] = 20; }
+            !changed(&a, &a.clone()) && changed(&a, &thumb(&px, 400, 300))
+        }),
         ("Esc twice within a second stops; slower, or a first press alone, doesn't", double_tap(5000, 5600) && double_tap(4_294_967_000, 300) && !double_tap(5000, 6200) && !double_tap(0, 400)),
         ("a right click is the right button, nothing held", press_opts(Some("Right"), None) == (true, 0)),
         ("holding is capped at 10 seconds", press_opts(None, Some(30.0)) == (false, 10_000) && press_opts(None, Some(1.5)) == (false, 1500)),

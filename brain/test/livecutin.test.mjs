@@ -36,10 +36,10 @@ const frame = (level, ms = 21) => {
 const frames = (level, count) => Array.from({ length: count }, () => frame(level));
 const her = (data) => ({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data } }] } } });
 
-const setup = async () => {
+const setup = async (extra = {}) => {
   const t = fakeTransport();
   const uis = [];
-  const call = createLiveCall({
+  const call = createLiveCall({ ...extra,
     makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools: [], system: () => 'You are Engine.' }),
     ui: (m) => uis.push(m), send: () => {}, ask: async () => null, toClassic: () => {},
   });
@@ -83,5 +83,19 @@ const setup = async () => {
   call.hangUp();
 }
 
+
+{ // echoGate (Windows, no echo cancelling): her voice on the mic isn't sent while she plays, so it can't cut her off
+  // or answer itself; the call is told when it opens and closes (the screen feed follows it).
+  const opens = [];
+  const { s, call, speech } = await setup({ echoGate: true, onOpenChange: (on) => opens.push(on) });
+  assert.deepEqual(opens, [true]);
+  s.server(her('AAAA'));
+  const before = s.sent.length;
+  for (const f of frames(0.3, 10)) call.pcm(f);
+  assert.equal(s.sent.length, before, 'nothing sent while she plays');
+  assert.ok(!speech().some((m) => m.stop), 'no cut-in from her own voice');
+  call.hangUp();
+  assert.deepEqual(opens, [true, false]);
+}
 console.log('live cut-in tests passed');
 process.exit(0);
