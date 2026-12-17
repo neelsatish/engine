@@ -71,9 +71,26 @@ for (const p of ['open the settings and turn on dark mode', 'open my downloads f
 
 // Everything else goes to the model.
 for (const p of ['scroll down to the pricing', 'what is on my screen', 'next tab and close it', 'go back to the inbox',
-  'find Jev on this page', 'click the save button', 'type hello', 'zoom in on the chart', 'back up my files', '']) {
+  'find Jev on this page', 'click save and close it', 'click it', 'type hello', 'zoom in on the chart', 'back up my files', '']) {
   assert.equal(win(p), null, p);
 }
+
+// GPU mode on and off, and its status.
+for (const p of ['GPU mode off', 'Turn off GPU mode.', 'turn the GPU off', 'G.P.U. mode off', 'disable GPU mode', 'unload the gpu pointer']) assert.equal(win(p)?.gpu, false, p);
+for (const p of ['GPU mode on', 'turn on gpu mode', 'switch GPU mode on', 'enable the GPU']) assert.equal(win(p)?.gpu, true, p);
+for (const p of ['GPU status', "what's using my VRAM?", 'What is using my graphics memory', 'is GPU mode on']) assert.equal(win(p)?.gpuStatus, true, p);
+assert.equal(win('turn off the lights'), null);
+
+// Clicks found by the on-device pointer: a description goes straight to it; words to click by try click_text first.
+assert.deepEqual(win('click the save button'), { steps: [{ do: 'click_on', what: 'the save button' }], label: 'clicked the save button', needsGpu: true, browserOnly: false });
+assert.equal(win('Click Timeout.').words, 'Timeout');
+assert.deepEqual(win('click on Timeout').steps, [{ do: 'click_on', what: 'Timeout' }]);
+assert.equal(win('tap the gear icon in the top right').words, undefined);
+assert.equal(win('press the like button').steps[0].what, 'the like button');
+assert.equal(win('like this video').steps[0].what, 'the Like button (thumbs up or heart) for this video');
+assert.equal(win('Subscribe to this channel.').label, 'subscribed to this channel');
+assert.equal(win('share this post').needsGpu, true);
+for (const p of ['click it', 'click here', 'click Save, then close', 'click save and close it', 'like this', 'I like this video']) assert.equal(win(p), null, p);
 
 // Is the front window a browser?
 assert.equal(isBrowserFront({ app: 'Google Chrome', exe: 'chrome' }), true);

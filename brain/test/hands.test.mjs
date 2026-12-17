@@ -393,6 +393,29 @@ assert.match(opened, /no app called "NoSuchAppEngineTest"/, 'treated as a link o
   await assert.rejects(made2.tools.find((t) => t.name === 'act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_text', text: 'Delete' }] }, { ...ctx, signal: stop.signal }), /stopped it, so I didn't click "Delete"/);
   assert.equal(calls().filter((c) => c[0] === 'act').length, 0, 'Stop: nothing clicked');
 }
+// GPU mode: click_on is found by the on-device pointer in a fresh picture of the window, at its size, and clicked
+// there as a screen point; the description is the label, so risky clicks still count down. Off: no click, a plain answer.
+{
+  const pointed = [];
+  let on = true;
+  const gpu = { ready: () => on, on: () => on, point: async (b64, what) => { pointed.push(what); return { x: 500, y: 250, ms: 7 }; } };
+  const made = createTools({ allowActions: () => true, ui: () => {}, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test', gpu, countdown: () => false });
+  made.nextTurn(); fs.writeFileSync(log, '');
+  const r = await made.tools.find((t) => t.name === 'act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_on', what: 'the gear icon' }] }, ctx);
+  assert.match(r, /click_at/);
+  assert.deepEqual(pointed, ['the gear icon']);
+  const cap = calls().find((c) => c[0] === 'capture');
+  assert.deepEqual(cap.slice(2), ['app:TextEdit', '1280'], 'a picture at the pointer\'s size');
+  const sent = JSON.parse(calls().find((c) => c[0] === 'act')[1]).steps;
+  assert.deepEqual(sent, [{ do: 'click_at', x: 400, y: 150, global: true }], 'the 0–1000 point on the 800×600 window');
+  // A risky description asks first (countdown off: the Allow prompt, answered no).
+  fs.writeFileSync(log, '');
+  await assert.rejects(made.tools.find((t) => t.name === 'act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_on', what: 'the Delete button' }] }, ctx), /didn't click "the Delete button"/);
+  assert.equal(calls().filter((c) => c[0] === 'act').length, 0);
+  on = false; fs.writeFileSync(log, '');
+  await assert.rejects(made.tools.find((t) => t.name === 'act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_on', what: 'the gear icon' }] }, ctx), /GPU mode is off/);
+  assert.equal(calls().filter((c) => c[0] === 'act' || c[0] === 'capture').length, 0, 'off: nothing captured or clicked');
+}
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('hands tests: passed');
 

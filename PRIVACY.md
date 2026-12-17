@@ -50,6 +50,9 @@ Each provider's own privacy policy applies to what is sent to it.
 - **macOS:** speech is turned into text on your Mac by Apple's on-device recognizer. On Macs where on-device
   recognition isn't available, Apple's recognizer may use Apple's servers, under Apple's terms.
 - **Windows and Linux:** speech is turned into text on your computer (Parakeet).
+- **GPU mode (Windows, off by default):** when it's on, pictures of the window Engine is clicking in go to a small
+  model running on your own graphics card (Holo 3.1, through llama.cpp on 127.0.0.1) to find what to click. They
+  never leave your computer and aren't kept.
 - The microphone is used only while you hold the talk keys (or, on Linux with Wayland, from your talk shortcut
   until you press it again or pause).
 - **Wake word (macOS, off by default):** when you turn it on, the microphone stays open so Engine can hear

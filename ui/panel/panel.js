@@ -972,6 +972,14 @@
     };
   }
   // What I may do, and when I start.
+  // GPU mode: a small model on the graphics card finds what to click. Off uses no graphics memory (for games).
+  function gpuHint(g) {
+    if (!g.on) return `Clicks found by a small model on your graphics card, with no cloud call. Off uses no graphics memory.${g.size ? ` First turn-on downloads about ${g.size} MB.` : ''}`;
+    if (g.status === 'downloading') return `Downloading the pointer model: ${g.pct}%`;
+    if (g.status === 'starting') return 'Loading onto your graphics card…';
+    if (g.status === 'error') return `Couldn't start: ${g.error ?? 'unknown problem'}`;
+    return `On${g.backend ? ` (${g.backend})` : ''}${g.gb ? `, using ${g.gb} GB of graphics memory` : ''}${g.ms != null ? `. Last click found in ${g.ms} ms` : ''}. Say "GPU mode off" before gaming.`;
+  }
   function generalPage() {
     return [
       group('General', 'What I may do, and when I start.', null,
@@ -993,7 +1001,8 @@
         picks('Action pace', [['quick', 'Quick'], ['normal', 'Normal'], ['easy', 'Easy to follow']], state.speed.pace, (x) => act(`pace_${x}`), 'pace',
           { quick: 'Each step goes the moment it is ready; my cursor jumps.', normal: 'My cursor gets to each spot as I click it.', easy: 'Slower, so you can watch every step.' }),
         toggle('Count down before risky clicks', 'Send, delete or pay waits 3 seconds so you can stop it.', state.speed.countdown, () => act('countdown'), 'countdown'),
-        toggle('Answers by my cursor', 'Show what I say beside my cursor.', state.speed.captions, () => act('captions'), 'captions')) : null,
+        toggle('Answers by my cursor', 'Show what I say beside my cursor.', state.speed.captions, () => act('captions'), 'captions'),
+        state.speed.gpu ? toggle('GPU mode', gpuHint(state.speed.gpu), state.speed.gpu.on, () => act('gpupointer'), 'gpupointer') : null) : null,
       // Help (it was on the About page): the setup guide, the logs and a diagnostics file to send.
       group('Help', null, null,
         el('div', { className: 'links' },
