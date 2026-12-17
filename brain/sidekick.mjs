@@ -675,7 +675,7 @@ const gpuPointer = createGpuPointer({ log: (k, d) => logLine(k, d), onChange: ()
   try { menu(); } catch {}
 } });
 process.on('exit', () => gpuPointer.shutdown());
-const { tools, hands, whereNow, frontBounds, ink, nextTurn, look } = createTools({
+const { tools, hands, whereNow, frontData, frontBounds, ink, nextTurn, look } = createTools({
   gpu: { ready: () => gpuPointer.ready(), on: () => gpuPointer.state().on, point: (b64, what) => gpuPointer.point(b64, what) },
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, countdown: () => config.countdown !== false, showOnly: () => showOnly, pace: () => config.pace ?? 'normal', ask, openUrl, userName,
@@ -1040,6 +1040,8 @@ function makeAgent(cc) {
   agentRoute = cc ? 'claude-code' : 'api';
   const sent = { system: system(), tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools };
   agentPrefix = cc ? null : { ...sent, model: config.model, provider: config.provider, thinking: thinkingFor(routed?.slot ?? 'default', config.provider, config.model) };
+  // What leads every request (and so the prompt cache): logged when the agent is made, to see why a cache misses.
+  logLine('agent', { model: config.model, sys: sigOf(sent.system), tools: sigOf(JSON.stringify(sent.tools.map((t) => [t.name, t.description]))), thinking: agentPrefix?.thinking ?? null });
   const common = {
     model: config.model,
     system: sent.system,
@@ -1050,6 +1052,7 @@ function makeAgent(cc) {
       const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
       // Fresh live block every call, on the newest user message; older copies are dropped.
       const out = withLive(fitted);
+      notePrefix(out);
       touchFacts(lastFactIds);
       return out;
     },
@@ -1081,6 +1084,20 @@ function makeAgent(cc) {
   });
 }
 let credsBaseUrl;
+// Messages sent last call, by hash: a request that changes one of them (not just adds after them) loses the prompt
+// cache from that message on. Logged (prefix_changed) so the cause of a slow, uncached call can be found.
+let sentSigs = [];
+function notePrefix(msgs) {
+  try {
+    const sigs = msgs.map((m) => sigOf(JSON.stringify(m)));
+    // The newest user message carries a fresh live block each call; compare only what came before it.
+    const upTo = sentSigs.length ? sentSigs.length - 1 : 0;
+    let same = 0;
+    while (same < upTo && sigs[same] === sentSigs[same]) same++;
+    if (same < upTo) logLine('prefix_changed', { at: same, of: upTo, role: msgs[same]?.role ?? null });
+    sentSigs = sigs;
+  } catch { /* diagnostics only */ }
+}
 let lastCallAt = 0, lastWarmAt = 0;
 // After a pause, one tiny request with the chat's own prefix (tools, system prompt, history), sent while they talk,
 // so the real request reads that prefix from the prompt cache instead of from scratch (warm.mjs). It stops at its
@@ -2667,9 +2684,8 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'session') send({ type: 'session', on: !sessionOn });
-  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: ['esc', 'esc2', 'button'].includes(via) ? via : 'stop' }); endIntro(); cancelHands(); controller?.abort(); liveCall.hangUp('stop'); speech.stop(); ink.stop(cancelled); panel(); }
+  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: ['esc', 'esc2', 'button'].includes(via) ? via : 'stop' }); cancelHands(); controller?.abort(); liveCall.hangUp('stop'); speech.stop(); ink.stop(cancelled); panel(); }
   else if (id === 'new') {
-    endIntro();
     freshSession('new'); menu();
     say('Fresh start. What are we doing?', 'happy');
   } else if (id.startsWith('forget:')) { await forgetFact(id.slice(7)); menu(); }

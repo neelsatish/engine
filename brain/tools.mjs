@@ -1028,11 +1028,13 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
               mapped.push({ ...s, x, y, to_x, to_y, global: true });
             }
             else if (s.do === 'click_on') {
-              if (!s.what?.trim()) throw beforeRunning(`Step ${i + 1}: click_on needs what (the thing to click, described).`);
+              // Fast models sometimes put the description under text or label instead of what: use it rather than fail.
+              const what = [s.what, s.text, s.label, s.option, s.field].find((v) => typeof v === 'string' && v.trim())?.trim();
+              if (!what) throw beforeRunning(`Step ${i + 1}: click_on needs what (the thing to click, described).`);
               // Found by the on-device model in a picture taken now; the label is what it was asked for, so risky
               // clicks ("the Delete button") still get the countdown or Allow.
-              const [x, y] = await gpuPoint(s.what, spec, ctx);
-              const { what, ...rest } = s;
+              const [x, y] = await gpuPoint(what, spec, ctx);
+              const { what: _w, text: _t, ...rest } = s;
               mapped.push({ ...rest, do: 'click_at', x, y, global: true, label: what });
             }
             else if (live && i < upTo && s.id != null) { const c = live(s.id); mapped.push({ ...s, id: c.id, label: c.label }); }
@@ -1394,10 +1396,14 @@ A drawing stays until the user clears it or the window changes; your next drawin
   ];
 
   // What's in front, for the live state. Quick and never fails: '' if the helper is missing, slow or denied.
-  async function whereNow() {
-    if (!HANDS) return '';
+  // The front window as the helper reports it ({ app, exe, title, url… }), or null.
+  async function frontData() {
+    if (!HANDS) return null;
     const r = await runHands(['front'], { timeout: 900 });
-    try { return frontLine(JSON.parse(r.stdout.trim().split('\n').pop() || '{}'), userName); } catch { return ''; }
+    try { return JSON.parse(r.stdout.trim().split('\n').pop() || 'null'); } catch { return null; }
+  }
+  async function whereNow() {
+    return frontLine(await frontData().catch(() => null), userName);
   }
   // The front window's bounds ([x, y, w, h], screen points) for game mode, or null (no helper, no permission, too slow).
   async function frontBounds() {
@@ -1407,5 +1413,5 @@ A drawing stays until the user clears it or the window changes; your next drawin
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
   // look: a screenshot for the request as it starts (sidekick.mjs), the same as take_screenshot's, so click_at can use it.
-  return { tools, hands, whereNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn, look: (target = 'front') => screenshot({ target }) };
+  return { tools, hands, whereNow, frontData, frontBounds, ink: inkEvents, nextTurn: () => ++turn, look: (target = 'front') => screenshot({ target }) };
 }
