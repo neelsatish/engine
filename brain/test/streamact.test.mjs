@@ -47,4 +47,9 @@ assert.equal(parseStepLine('{"do":"wait","seconds":60}').step.seconds, 3, 'waits
   assert.deepEqual(ran, ['return']);
 }
 assert.match(fastActSystem('Neel'), /one JSON object per line/);
+// Several keys held at once, and a right-click, pass through; key_down isn't a fast step (held keys end with each call).
+assert.deepEqual(parseStepLine('{"do":"key","key":"w+d","hold":2}'), { step: { do: 'key', key: 'w+d', hold: 2 } });
+assert.deepEqual(parseStepLine('{"do":"key","key":"w","hold":60}').step.hold, 10);
+assert.deepEqual(parseStepLine('{"do":"click_at","x":5,"y":6,"button":"right"}'), { step: { do: 'click_at', x: 5, y: 6, button: 'right' } });
+assert.equal(parseStepLine('{"do":"key_down","key":"w"}'), null);
 console.log('streamact ok');

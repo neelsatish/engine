@@ -525,8 +525,8 @@ pub fn is_extended(vk: u16) -> bool {
     (0x21..=0x28).contains(&vk) || vk == 0x2D || vk == 0x2E
 }
 
-/// "cmd+a", "shift+tab", "return", "*": the modifiers (cmd is Ctrl on Windows) and the key's code.
-pub fn parse_combo(combo: &str) -> Option<(u8, u16)> {
+/// A combo's parts, lower case, with aliases spelled out: "Cmd + *" → ["cmd", "shift", "8"].
+fn combo_parts(combo: &str) -> Vec<String> {
     let mut c = combo.trim().to_lowercase().replace(' ', "");
     if let Some(a) = key_alias(&c) {
         c = a.to_string();
@@ -536,7 +536,35 @@ pub fn parse_combo(combo: &str) -> Option<(u8, u16)> {
     if c.ends_with("++") || c == "+" {
         parts.extend(["shift".into(), "=".into()]);
     }
-    let parts: Vec<String> = parts.into_iter().flat_map(|p| key_alias(&p).map_or(vec![p.clone()], |a| a.split('+').map(String::from).collect())).collect();
+    parts.into_iter().flat_map(|p| key_alias(&p).map_or(vec![p.clone()], |a| a.split('+').map(String::from).collect())).collect()
+}
+
+/// Every key a combo holds down at once, in the order to press them: modifiers first (Ctrl, Shift, Alt, Win), then
+/// the other keys as written. "w+d", "shift+w+space", "ctrl+shift+a", or "shift" alone. None if any part is unknown.
+pub fn parse_keys(combo: &str) -> Option<Vec<u16>> {
+    let (mut mods, mut keys) = (0u8, Vec::new());
+    for p in combo_parts(combo) {
+        match p.as_str() {
+            "cmd" | "command" | "ctrl" | "control" => mods |= MOD_CTRL,
+            "opt" | "option" | "alt" => mods |= MOD_ALT,
+            "shift" => mods |= MOD_SHIFT,
+            "win" | "windows" | "meta" | "super" => mods |= MOD_WIN,
+            other => {
+                let k = vk(other)?;
+                if !keys.contains(&k) {
+                    keys.push(k);
+                }
+            }
+        }
+    }
+    let mut all: Vec<u16> = [(MOD_CTRL, 0x11), (MOD_SHIFT, 0x10), (MOD_ALT, 0x12), (MOD_WIN, 0x5B)].iter().filter(|m| mods & m.0 != 0).map(|m| m.1).collect();
+    all.extend(keys);
+    (!all.is_empty()).then_some(all)
+}
+
+/// "cmd+a", "shift+tab", "return", "*": the modifiers (cmd is Ctrl on Windows) and the key's code.
+pub fn parse_combo(combo: &str) -> Option<(u8, u16)> {
+    let parts = combo_parts(combo);
     let (mut mods, mut key) = (0u8, None);
     for p in &parts {
         match p.as_str() {
@@ -881,6 +909,8 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("named and symbol keys", parse_combo("return") == Some((0, 0x0D)) && parse_combo("shift+tab") == Some((MOD_SHIFT, 0x09)) && parse_combo("*") == Some((MOD_SHIFT, 0x38)) && parse_combo("+") == Some((MOD_SHIFT, 0xBB))),
         ("cmd++ zooms in, ctrl+end goes to the end", parse_combo("cmd++") == Some((MOD_CTRL | MOD_SHIFT, 0xBB)) && parse_combo("ctrl+end") == Some((MOD_CTRL, 0x23))),
         ("unknown keys fail", parse_combo("cmd+banana").is_none() && parse_combo("").is_none()),
+        ("several keys at once, modifiers first", parse_keys("w+d") == Some(vec![0x57, 0x44]) && parse_keys("space+shift+w") == Some(vec![0x10, 0x20, 0x57]) && parse_keys("ctrl+shift+a") == Some(vec![0x11, 0x10, 0x41])),
+        ("a modifier alone can be held; unknown or empty fails", parse_keys("shift") == Some(vec![0x10]) && parse_keys("w+banana").is_none() && parse_keys("").is_none() && parse_keys("a+a") == Some(vec![0x41])),
         ("terminals and password apps are hands-off", hands_off("cmd") == Some("Command Prompt") && hands_off("WindowsTerminal").is_some() && hands_off("KeePassXC").is_some()),
         ("everyday apps aren't", hands_off("notepad").is_none() && hands_off("msedge").is_none()),
         ("a guess a few pixels off fits the square", fit_box(&img, 100, 60, Rect::new(25.0, 5.0, 20.0, 20.0), 0) == Some(Rect::new(30.0, 10.0, 20.0, 20.0))),

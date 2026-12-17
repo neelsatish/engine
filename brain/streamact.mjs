@@ -24,6 +24,8 @@ export function parseStepLine(line) {
   for (const k of ['text', 'field', 'option', 'near', 'key', 'direction']) if (typeof o[k] === 'string' && o[k].length <= 2000) step[k] = o[k];
   for (const k of ['x', 'y', 'seconds', 'amount', 'id']) if (Number.isFinite(o[k])) step[k] = o[k];
   if (typeof o.to_end === 'boolean') step.to_end = o.to_end;
+  if (Number.isFinite(o.hold)) step.hold = Math.min(10, Math.max(0, o.hold));
+  if (o.button === 'right') step.button = 'right';
   if (step.do === 'wait') step.seconds = Math.min(3, Math.max(0, step.seconds ?? 0.5));
   return { step };
 }
@@ -62,10 +64,10 @@ export function createLineRunner({ run, label = (s) => s.do }) {
 export const fastActSystem = (user) => `You operate ${user}'s computer. You get what ${user} just asked and a picture of the window in front.
 Reply with nothing but the steps that do it, one JSON object per line, no other text, no code fences. Steps (the same as act_in_app's):
 {"do":"click_text","text":"<visible words>"} clicks a link, button or tab by its words; add "near":"<words of the item>" when several look alike
-{"do":"click_at","x":<px>,"y":<px>} clicks at pixels in the picture (icons, thumbnails, anything without words)
+{"do":"click_at","x":<px>,"y":<px>} clicks at pixels in the picture (icons, thumbnails, anything without words); add "button":"right" for a right-click
 {"do":"fill","field":"<label or placeholder>","text":"<text>"} fills a text field
 {"do":"choose","field":"<label>","option":"<option>"} picks from a dropdown or picker
-{"do":"key","key":"<return|tab|escape|ctrl+t|…>"}
+{"do":"key","key":"<return|tab|escape|ctrl+t|w+d|…>"} several keys at once are one combo; add "hold":<seconds, up to 10> to hold them down
 {"do":"type","text":"<text>"} only when the cursor is already in a field
 {"do":"scroll","direction":"down|up"}
 {"do":"wait","seconds":<0.2-3>}
