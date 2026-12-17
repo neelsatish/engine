@@ -36,7 +36,11 @@ assert.deepEqual(e3.final('Open Spotify.'), { rest: null, started: ['Open Spotif
 const e4 = createEarlyVoice({ start: () => {} });
 e4.listening();
 for (const p of ['Open Spotify. Play', 'Open Spotify. Play']) e4.partial(p);
-assert.equal(e4.final('Open Spotify and play jazz.').mismatch, true);
+assert.deepEqual(e4.final('Open Spotify and play jazz.'), { rest: 'play jazz.', started: ['Open Spotify.'] }, 'same words at the front: only the rest');
+const e4b = createEarlyVoice({ start: () => {} });
+e4b.listening();
+for (const p of ['Open Spotify. Play', 'Open Spotify. Play']) e4b.partial(p);
+assert.equal(e4b.final('Open Notepad and type hi.').mismatch, true);
 
 // Switched off: nothing starts early.
 const off = [];
@@ -44,4 +48,37 @@ const e5 = createEarlyVoice({ start: (t) => off.push(t), enabled: () => false })
 e5.listening();
 for (const p of ['Open Spotify. Play', 'Open Spotify. Play']) e5.partial(p);
 assert.deepEqual(off, []);
+
+// The words stop changing while they still hold the keys: the last command starts without waiting for the release.
+{
+  let t = 0, due = null;
+  const ran = [];
+  const v = createEarlyVoice({ start: (x) => ran.push(x), now: () => t, timer: (f) => (due = f), clear: () => (due = null) });
+  v.listening();
+  v.partial('Open');
+  v.partial('Open YouTube.');
+  assert.deepEqual(ran, [], 'nothing yet: still talking');
+  t += 900; due?.();
+  assert.deepEqual(ran, ['Open YouTube.'], 'one command, said and paused on, starts mid-take');
+  assert.deepEqual(v.final('Open YouTube.'), { rest: null, started: ['Open YouTube.'] });
+  // More said after it started: only the rest goes, without the "and".
+  v.listening(); ran.length = 0;
+  v.partial('Open Spotify'); t += 900; due?.();
+  v.partial('Open Spotify and play jazz.');
+  assert.deepEqual(v.final('Open Spotify and play jazz.'), { rest: 'play jazz.', started: ['Open Spotify'] });
+  // A command that trails off ("open Chrome and") waits; a question never starts early.
+  v.listening(); ran.length = 0;
+  v.partial('Open Chrome and'); t += 900; due?.();
+  v.partial('What time is it'); t += 900; due?.();
+  assert.deepEqual(ran, []);
+  v.final('');
+  // Let go after a pause: starts at once, before the closing read. Let go mid-word: waits for the final words.
+  v.listening(); ran.length = 0;
+  v.partial('Scroll down'); t += 600; v.released();
+  assert.deepEqual(ran, ['Scroll down']);
+  v.final('Scroll down.');
+  v.listening(); ran.length = 0;
+  v.partial('Click the'); v.partial('Click the red button'); t += 100; v.released();
+  assert.deepEqual(ran, []);
+}
 console.log('voicecmd tests: passed');
