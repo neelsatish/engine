@@ -13,6 +13,7 @@ import { CARDS, DrawArgs, LIMITS, checkDraw, createLists, createParts, createPho
 import { plain } from './showcase.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { createFrameGate } from './frames.mjs';
+import { createHandsServer } from './handserve.mjs';
 import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
@@ -138,7 +139,22 @@ const actionsOff = `File edits and commands are switched off. Tell the user to t
 // "hands": the bundled helper that captures one window or area and reads/controls other apps (hands/main.swift on
 // macOS, hands-win on Windows; same commands and JSON). A .mjs one (a test's fake) runs on this Node.
 const HANDS = process.env.ENGINE_HANDS || '';
-const runHands = (args, opts) => (HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], opts) : run(HANDS, args, opts));
+// On Windows one helper stays running (handserve.mjs): no process start-up per click or screenshot. While it's busy,
+// or with ENGINE_HANDS_SERVE=0, a command runs in a helper of its own as before. Every call is timed in the log.
+const HANDS_SERVE = process.platform === 'win32' && HANDS && !HANDS.endsWith('.mjs') && process.env.ENGINE_HANDS_SERVE !== '0'
+  ? createHandsServer(HANDS, { log: (k, f) => handsLog(k, f) }) : null;
+let handsLog = () => {};
+/** Where hands timings go (the sidecar's log). */
+export const setHandsLog = (fn) => { handsLog = fn; };
+/** Starts the hands helper now, so the first command doesn't wait for it. */
+export const warmHands = () => HANDS_SERVE?.warm();
+const runHands = async (args, opts) => {
+  const t = Date.now();
+  const served = HANDS_SERVE?.run(args, opts);
+  const r = served ? await served : await (HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], opts) : run(HANDS, args, opts));
+  handsLog('hands', { cmd: String(args[0]), ms: Date.now() - t, served: !!served, ...(r.err ? { failed: true } : {}) });
+  return r;
+};
 const STALE_ID = 'The page changed since read_window, so that id is out of date. Call read_window again and use the new ids.';
 // An app named in read_window or act_in_app that isn't open: open it (with the open tool's safety check) and wait
 // up to 6 s for its window. True when it's there. Only plain app names, never paths or links.
