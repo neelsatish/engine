@@ -1,6 +1,6 @@
 // The listening session's "was that for me?" (session.mjs) and the screen feed's newest frame (feed.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { forMe, forMePrompt, saidYes } from '../session.mjs';
+import { forMe, forMePrompt, redirect, saidYes } from '../session.mjs';
 import { FRESH_MS, createFeed } from '../feed.mjs';
 
 for (const t of ['open youtube', 'click the blue button', 'scroll down', 'can you play the next video', 'Engine, what time is it', 'hey engine help me with this', "what's on my screen", 'read this email to me'])
@@ -30,4 +30,8 @@ feed.event({ ev: 'beat', win: 7 });
 t += FRESH_MS + 1;
 assert.equal(feed.fresh(), null, 'no beat lately: not current');
 assert.equal(feed.event({ ev: 'esc2' }), false, 'other events aren\'t the feed\'s');
+// A change of mind while it works.
+for (const t of ['stop', 'Stop!', 'wait', 'cancel that', 'no, stop', 'never mind', 'hold on']) assert.equal(redirect(t), 'stop', t);
+for (const t of ['no, the other one', 'actually open Spotify', 'wait, click Reply instead', 'not that one, the blue one', 'I meant the second email']) assert.equal(redirect(t), 'change', t);
+for (const t of ['no', 'open Spotify', 'what time is it', 'stop the music in Spotify', '']) assert.equal(redirect(t), null, t);
 console.log('session ok');

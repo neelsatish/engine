@@ -40,7 +40,8 @@ import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
 import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancelHands, feedFrames, oneYesNoAtATime, screenFeed, setHandsEvents, setHandsLog, warmHands, winOpen } from './tools.mjs';
 import { timingTable } from './timings.mjs';
-import { forMe, forMePrompt, saidYes } from './session.mjs';
+import { forMe, forMePrompt, redirect, saidYes } from './session.mjs';
+import { SHOW_ME_NOTE, captionOf, isShowMe } from './showme.mjs';
 import { createLineRunner, fastActSystem } from './streamact.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
@@ -667,7 +668,7 @@ const userName = (() => {
 let turnVoice = null;
 const { tools, hands, whereNow, frontBounds, ink, nextTurn, look } = createTools({
   firedReminders: () => firedReminders,
-  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName,
+  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, countdown: () => config.countdown !== false, showOnly: () => showOnly, pace: () => config.pace ?? 'normal', ask, openUrl, userName,
   ui: (m) => { if (!liveCall.holdDraw(m)) ui(m); },
   speak: (line) => { if (liveCall.open) return liveCall.say(); if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
@@ -1061,6 +1062,7 @@ let credsBaseUrl;
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
+let showOnly = false; // this request is a show-me one: act_in_app refuses
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
@@ -1539,7 +1541,9 @@ async function runFastAct(text) {
 }
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   if (!news && !image && !retryInfo && !String(text).startsWith('(') && await runInstant(String(text))) return;
-  if (!news && !image && !retryInfo && !String(text).startsWith('(') && await runFastAct(String(text))) return;
+  // "Show me where…": pointed at with draw, never clicked (showme.mjs).
+  showOnly = !news && !String(text).startsWith('(') && isShowMe(String(text).split('\n')[0]);
+  if (!showOnly && !news && !image && !retryInfo && !String(text).startsWith('(') && await runFastAct(String(text))) return;
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || String(text).startsWith('(') ? '' : String(text);
   nextMessageLearn(turnWords);
@@ -1568,7 +1572,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const hatchOff = () => { if (hatching) { hatching = false; ui({ kind: 'agents', e: { type: 'hatch_off' } }); } };
   // Silent commands (Neel, 2026-12-17): "open…", "click…", "play…" are just done, with nothing spoken; a question
   // still gets its answer out loud (voicecmd.mjs).
-  const silent = !news && !String(text).startsWith('(') && isCommand(String(text).split('\n')[0]);
+  const silent = !showOnly && !news && !String(text).startsWith('(') && isCommand(String(text).split('\n')[0]);
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
   const voice = VOICE_ON() && !silent ? speech.start() : (silent || speech.stop(), null);
   if (voice) holdSession(true); // a listening session mustn't hear Engine's own voice
@@ -1619,7 +1623,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because })}` : toAgent;
     const said = brief ? `${asked}\n(${brief.note})` : asked;
-    const sent = silent ? `${said}\n(A command: just do it, without asking anything. Afterwards reply with at most a few words, or nothing.)` : said;
+    const shown = showOnly ? `${said}\n(${SHOW_ME_NOTE})` : said;
+    const sent = silent ? `${said}\n(A command: just do it, without asking anything. Afterwards reply with at most a few words, or nothing.)` : shown;
     // An area snap rides along as an image in the same message. A request about what's on screen now brings a look at
     // the front window with it (wantsLook), so the first step can be the click itself.
     const seen = !image && HANDS_OK && config.allowActions && wantsLook(text) ? await lookFirst(turn) : null;
@@ -1728,6 +1733,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     autoTurn = listen ? turn : null;
     ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
+    // A spoken answer shows beside Engine's cursor too, as it's said (Speed & look settings: "Answers by the cursor").
+    if (!silent && !stalled && !controller.signal.aborted && config.captions !== false) { const cap = captionOf(lastReply); if (cap) ui({ kind: 'caption', text: cap }); }
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, first: use.first, firstTool: use.firstTool, wait: use.wait, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
@@ -2366,7 +2373,7 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },  sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, speed: { pace: ['quick', 'normal', 'easy'].includes(config.pace) ? config.pace : 'normal', countdown: config.countdown !== false, captions: config.captions !== false }, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },  sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     // The latest error anyone saw, for Copy last error.
@@ -2712,7 +2719,10 @@ async function onMenu(id, via) {
   } else if (id === 'skipallow') {
     config.skipAllow = !config.skipAllow; saveConfig(); menu();
     say(config.skipAllow ? "I'll go ahead without asking Allow first. Turn it off any time on the General page." : "I'll ask before risky steps again.", config.skipAllow ? 'determined' : 'happy');
-  } else if (id === 'update') checkUpdates(true);
+  } else if (id === 'pace_quick' || id === 'pace_normal' || id === 'pace_easy') { config.pace = id.slice(5); saveConfig(); menu(); }
+  else if (id === 'countdown') { config.countdown = config.countdown === false; saveConfig(); menu(); }
+  else if (id === 'captions') { config.captions = config.captions === false; saveConfig(); menu(); }
+  else if (id === 'update') checkUpdates(true);
   else if (id === 'install_update') installUpdate();
   else if (id === 'login') setLogin(!login.on);
   else if (id === 'logs') fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => openUrl(LOG_DIR)).catch(() => {});
@@ -2818,6 +2828,14 @@ function onSession(on) {
 // Something said in a session: Engine's only if it was meant for Engine (session.mjs). A new thing to do waits for
 // what's running instead of cutting it off.
 async function onSessionSpoken(text, area) {
+  // A change of mind while it works ("stop", "no, the other one"): what's running stops at once, like Esc twice.
+  const turn = busy ? redirect(text) : null;
+  if (turn) {
+    logLine('redirect', { kind: turn });
+    if (turn === 'stop') { early.final(''); return onMenu('stop', 'voice'); }
+    cancelHands(); interruptQuietly('redirect');
+    return onSpoken(text, area, { interrupt: true });
+  }
   let verdict = forMe(text, { name: lookName(), wake: wakeName(config) });
   if (verdict === 'ask') {
     const t0 = Date.now();

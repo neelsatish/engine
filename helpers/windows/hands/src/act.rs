@@ -367,6 +367,23 @@ impl Ctx {
         if !e.web && set_value(&e.el, text) && value(&e.el) == text {
             return (true, text.to_string());
         }
+        // A web page's field that has focus: its characters go straight to the browser, so the user keeps their
+        // keyboard. Checked by reading the field back; otherwise the real keyboard below types it again over it.
+        if e.web && is_focused(&e.el) && readable_value(&e.el).is_some() && (value(&e.el).is_empty() || (set_value(&e.el, "") && value(&e.el).is_empty())) && post_chars(self.w.id, text) {
+            let (start, mut last, mut still) = (Instant::now(), String::new(), Instant::now());
+            while start.elapsed() < Duration::from_millis(3000) {
+                ms(50);
+                let now = value(&e.el);
+                if now == text {
+                    return (true, now);
+                }
+                if now != last {
+                    (last, still) = (now, Instant::now());
+                } else if still.elapsed() > Duration::from_millis(300) {
+                    break;
+                }
+            }
+        }
         if self.real().is_err() {
             return (false, value(&e.el));
         }

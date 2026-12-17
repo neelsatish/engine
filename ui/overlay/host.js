@@ -572,13 +572,15 @@
         borrowed = true;
         // The helper moves the real cursor now: a Sidekick that's out holds still instead of chasing it.
         if (!own || getAgent().visible) hand?.begin();
-      } else { handsBusy = !!m.on; borrowed = false; if (handsBusy) setHot(false); else { hand?.end(); own?.done(); own?.paused?.(false); } }
+      } else { handsBusy = !!m.on; borrowed = false; if (m.pace) own?.pace?.(m.pace); if (handsBusy) setHot(false); else { hand?.end(); own?.done(); own?.paused?.(false); } }
       return;
     }
     if (m.kind === 'greet') { getAgent().act('wave'); return; }
     if (m.kind === 'intro') { if (capR()) N().say(m.text); else getAgent().intro(m.x, m.text); return; }
     if (m.kind === 'esc') { onEsc(); return; }
     if (m.kind === 'session') { Engine.cursor?.listening?.(m.on); return; }
+    if (m.kind === 'caption') { if (!getAgent().visible) Engine.cursor?.caption?.(m.text); return; } // the Sidekick out shows it in its own bubble
+    if (m.kind === 'countdown') { Engine.cursor?.countdown?.(m.done ? null : m.text, m.ms); return; }
     if (m.kind === 'summon') {
       // ⌃⌥S toggles; the menu's Show Sidekick only ever shows.
       const a = getAgent();

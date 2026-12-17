@@ -32,7 +32,7 @@ const { createTools } = await import('../tools.mjs');
 const noop = async () => {};
 const { tools, nextTurn } = createTools({ allowActions: () => true, ui: () => {}, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
 const tool = (n) => tools.find((t) => t.name === n);
-const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const ctx = { toolCallId: 't1' };
 
 // read_window / take_screenshot inside act_in_app steps are dropped, not a failed call.
@@ -71,7 +71,7 @@ assert.equal(calls().find((c) => c[0] === 'capture').length, 4, 'no preview thum
   const seen = [];
   const made = createTools({ allowActions: () => true, ui: (m) => { if (m.kind === 'hands') seen.push(m); }, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
   await made.hands('act', JSON.stringify({ app: 'HopTest', steps: [{ do: 'click', id: 1 }, { do: 'key', key: 'cmd+a' }, { do: 'type', text: 'my secret words' }] }));
-  assert.deepEqual(seen, [{ kind: 'hands', on: true }, { kind: 'hands', step: { bounds: [100, 200, 80, 24], do: 'click' } }, { kind: 'hands', borrow: true },
+  assert.deepEqual(seen, [{ kind: 'hands', on: true, pace: 'normal' }, { kind: 'hands', step: { bounds: [100, 200, 80, 24], do: 'click' } }, { kind: 'hands', borrow: true },
     { kind: 'hands', step: { bounds: [300, 400, 200, 30], do: 'type' } }, { kind: 'hands', on: false }]);
   assert.ok(!JSON.stringify(seen).includes('secret'), 'typed text never reaches the overlay');
   // Reading a window is not acting: nothing is sent.
@@ -365,12 +365,33 @@ assert.match(opened, /no app called "NoSuchAppEngineTest"/, 'treated as a link o
 {
   for (const [opts, want] of [[{}, 1], [{ rememberAllow: false }, 2]]) {
     let asks = 0;
-    const made = createTools({ allowActions: () => true, ui: () => {}, ask: async () => { asks++; return 'Allow'; }, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test', ...opts });
+    const made = createTools({ allowActions: () => true, ui: () => {}, ask: async () => { asks++; return 'Allow'; }, countdown: () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test', ...opts });
     made.nextTurn();
     const send = () => made.tools.find((t) => t.name === 'act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_text', text: 'Send' }] }, ctx);
     await send(); await send();
     assert.equal(asks, want, `${JSON.stringify(opts)}: ${want} yes asked for two sends`);
   }
+}
+// Countdown on (the default): a risky click asks nothing; the cursor's chip counts down 3 seconds, then it clicks.
+// Stop (the request's signal aborting) during the countdown clicks nothing.
+{
+  const seen = [];
+  let asks = 0;
+  const made = createTools({ allowActions: () => true, ui: (m) => { if (m.kind === 'countdown') seen.push(m); }, ask: async () => { asks++; return 'Allow'; }, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
+  made.nextTurn(); fs.writeFileSync(log, '');
+  const act = made.tools.find((t) => t.name === 'act_in_app');
+  const t0 = Date.now();
+  await act.execute({ target: 'TextEdit', steps: [{ do: 'click_text', text: 'Send' }] }, ctx);
+  assert.ok(Date.now() - t0 >= 2900, 'waited the countdown');
+  assert.equal(asks, 0, 'no Allow question');
+  assert.deepEqual(seen.map((m) => m.done ? `done:${m.ok}` : m.text), ['Sending "Send"', 'done:true']);
+  assert.equal(calls().filter((c) => c[0] === 'act').length, 1, 'then clicked');
+  const made2 = createTools({ allowActions: () => true, ui: () => {}, ask: async () => 'Allow', openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
+  made2.nextTurn(); fs.writeFileSync(log, '');
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 200);
+  await assert.rejects(made2.tools.find((t) => t.name === 'act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_text', text: 'Delete' }] }, { ...ctx, signal: stop.signal }), /stopped it, so I didn't click "Delete"/);
+  assert.equal(calls().filter((c) => c[0] === 'act').length, 0, 'Stop: nothing clicked');
 }
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('hands tests: passed');

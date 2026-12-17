@@ -988,6 +988,12 @@
           el('span', {}, 'Sync memory', el('small', { title: state.sync.dir, textContent: !state.sync.dir ? 'Share reminders and memory with your other computer' : state.sync.error ? `Not syncing: ${state.sync.error}` : `Via ${state.sync.dir.split(/[\\/]/).filter(Boolean).pop()}${state.sync.at ? ` · ${new Date(state.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}` })),
           state.sync.dir ? [state.sync.paused ? link('Sync anyway', () => act('syncallow'), { k: 'syncallow', danger: true, aria: 'Sync anyway, removing those items on every computer' }) : null,
             link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' })) : null),
+      // Speed: how quickly Engine acts on screen, and what it waits for.
+      state.speed ? group('Speed', 'How fast I work on your screen.', null,
+        picks('Action pace', [['quick', 'Quick'], ['normal', 'Normal'], ['easy', 'Easy to follow']], state.speed.pace, (x) => act(`pace_${x}`), 'pace',
+          { quick: 'Each step goes the moment it is ready; my cursor jumps.', normal: 'My cursor gets to each spot as I click it.', easy: 'Slower, so you can watch every step.' }),
+        toggle('Count down before risky clicks', 'Send, delete or pay waits 3 seconds so you can stop it.', state.speed.countdown, () => act('countdown'), 'countdown'),
+        toggle('Answers by my cursor', 'Show what I say beside my cursor.', state.speed.captions, () => act('captions'), 'captions')) : null,
       // Help (it was on the About page): the setup guide, the logs and a diagnostics file to send.
       group('Help', null, null,
         el('div', { className: 'links' },
