@@ -337,6 +337,13 @@ const RISKY_CJK: &[&str] = &[
     "삭제", "결제", "구매", "전송", "보내기", "로그아웃",
 ];
 
+/// Can a click at a spot be done as a UI Automation press of the element under it (or an ancestor), leaving the user's
+/// own cursor alone? Only for small things that act when pressed: never the page, the window or a big panel (pressing
+/// one of those isn't what a click at one spot in it does), and never a risky label (those go the old way, asked first).
+pub fn bg_press_ok(ct: i32, area: f64, win_area: f64, label: &str) -> bool {
+    ![CT_WINDOW, CT_PANE, CT_DOCUMENT, CT_MENUBAR, CT_TABLE, CT_TREE, CT_LIST].contains(&ct) && area > 0.0 && (win_area <= 0.0 || area <= win_area * 0.25) && !risky(label)
+}
+
 pub fn risky(s: &str) -> bool {
     if RISKY_CJK.iter().any(|w| s.contains(w)) {
         return true;
@@ -830,6 +837,10 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("a field that shows the text after typing took it", type_verdict(Some(""), Some("Thank you"), "Thank you") == TypeVerdict::Took),
         ("a field that kept its old text stops", type_verdict(Some("old search"), Some("old search"), "new") == TypeVerdict::Dropped),
         ("a label's … matches three typed dots", fold("Add a reply…") == fold("Add a reply...") && fold("Add a reply…").contains(&fold("Add a reply..."))),
+        ("a link under the spot is pressed in the background", bg_press_ok(CT_HYPERLINK, 4000.0, 1_000_000.0, "Over Half The Internet Is Fake Now")),
+        ("the page itself is never pressed for a spot", !bg_press_ok(CT_DOCUMENT, 4000.0, 1_000_000.0, "") && !bg_press_ok(CT_PANE, 4000.0, 1_000_000.0, "")),
+        ("a big clickable panel isn't pressed for one spot in it", !bg_press_ok(CT_GROUP, 400_000.0, 1_000_000.0, "")),
+        ("a risky button by spot goes the old way", !bg_press_ok(CT_BUTTON, 2000.0, 1_000_000.0, "Delete")),
         ("long scrolled-off text keeps its start and end", offscreen_text((0..50).map(|i| (i as f64, format!("line number {i}"))).collect(), 100).last().map(String::as_str) == Some("line number 49")),
     ]
 }

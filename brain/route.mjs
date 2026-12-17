@@ -53,6 +53,25 @@ export function jobKinds(text, { agentCheck = wantsAgent } = {}) {
   return out;
 }
 
+// Requests about what's on screen right now ("like this video", "click Sign in", "scroll down"): the front window is
+// looked at as the request starts and goes along with it, so the model can click from that picture at once instead of
+// spending its first round trip on take_screenshot. Opening an app or a site needs no look.
+const ON_SCREEN = [
+  /\b(click|tap|press|scroll|drag|hover|tick|untick|uncheck)\b/i,
+  /\b(this|that|the|current|these|those)\s+(page|tab|video|videos|button|link|window|screen|site|website|post|tweet|email|message|form|field|box|menu|thumbnail|image|picture|photo|song|track|playlist|channel|result|results|option|setting|settings|checkbox|dropdown|icon)\b/i,
+  /\b(like|dislike|subscribe|unsubscribe|play|pause|skip|mute|unmute|reply to|comment on|share|save|watch|follow|unfollow)\s+(this|that|it|the)\b/i,
+  /\b(go back|go forward|next page|previous page|close (this|the) tab|new tab|refresh|reload|full ?screen)\b/i,
+  /\b(on|in) (the|my|this) (browser|screen|page|tab|window)\b/i,
+  /\bwhat'?s? (is )?(on|in) (my|the|this) (screen|page|tab|window)\b/i,
+];
+const JUST_OPEN = /^\s*(please\s+)?(open|launch|start|go to|pull up|bring up)\b/i;
+export function wantsLook(text) {
+  const t = String(text ?? '').trim();
+  if (!t || t.startsWith('(') || isChitchat(t)) return false;
+  if (ON_SCREEN.some((re) => re.test(t))) return true;
+  return !JUST_OPEN.test(t) && jobKinds(t, { agentCheck: () => false }).includes('computer');
+}
+
 // The tools that mean a job of that kind is under way (so a follow-up shortly after stays on the same model).
 const TOOL_KIND = {
   act_in_app: 'computer', read_window: 'computer', list_windows: 'computer', take_screenshot: 'computer',

@@ -30,7 +30,7 @@ console.log(JSON.stringify(o));
 process.env.ENGINE_HANDS = fake;
 const { createTools } = await import('../tools.mjs');
 const noop = async () => {};
-const { tools } = createTools({ allowActions: () => true, ui: () => {}, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
+const { tools, nextTurn } = createTools({ allowActions: () => true, ui: () => {}, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
 const tool = (n) => tools.find((t) => t.name === n);
 const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 const ctx = { toolCallId: 't1' };
@@ -45,6 +45,16 @@ assert.ok(!calls().some((c) => c[0] === 'capture'), 'no window pictures taken wh
 // Regression: only a read_window step failed the call; it reads the window instead.
 assert.match(await tool('act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'read_window' }] }, ctx), /^TextEdit — notes\.txt/);
 assert.ok(!calls().some((c) => c[0] === 'act' && JSON.parse(c[1]).steps.length === 0), 'no empty act sent');
+
+// See, click, check in one call: a take_screenshot step brings a picture of the window back with the result.
+fs.writeFileSync(log, '');
+const seen = await tool('act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_text', text: 'Save' }, { do: 'take_screenshot' }] }, ctx);
+assert.ok(Array.isArray(seen?.content), 'a picture comes back with the result');
+assert.match(seen.content[0].text, /click_text/);
+assert.ok(seen.content.some((b) => b.type === 'image'), 'with the window as it is now');
+assert.deepEqual(calls().filter((c) => c[0] === 'capture').map((c) => c[2]), ['window:7'], 'the window it acted in');
+assert.deepEqual(JSON.parse(calls().find((c) => c[0] === 'act')[1]).steps.map((s) => s.do), ['click_text'], 'the look is not a step for the helper');
+nextTurn(); // a new request: the next look is sent again, not "the same as before"
 
 // Screenshots ask the helper to shrink to 1568 px and use the size it reports.
 fs.writeFileSync(log, '');
