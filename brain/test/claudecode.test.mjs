@@ -170,10 +170,16 @@ assert.equal(stopped.getMessages().at(-1).content[0].isError, true, 'the open to
   assert.ok(types2.includes('tool_call_end') && types2.at(-1) === 'agent_done', 'tool events still arrive through the spare');
   assert.deepEqual(ran, ['~/a.txt', '~/a.txt'], 'the spare served our tool');
   a.warm();
-  const b = new ClaudeCodeAgent({ ...opts, model: 'claude-sonnet-5-5', query: fakeQuery(toolRun).query });
+  const bq = fakeQuery(toolRun);
+  const b = new ClaudeCodeAgent({ ...opts, model: 'claude-sonnet-5-5', query: bq.query });
   for await (const _ of agentEvents(b.prompt('other model'))) {}
   await new Promise((r) => setTimeout(r, 0));
-  assert.ok(closes >= 1, 'a spare made for other options is closed, not used');
+  assert.equal(bq.calls.inputs.length, 1, 'a spare made for other options is not used');
+  assert.equal(closes, 0, 'two spares (the chat and the operator) are kept side by side');
+  const c = new ClaudeCodeAgent({ ...opts, model: 'claude-opus-5-5', query: fakeQuery(toolRun).query });
+  for await (const _ of agentEvents(c.prompt('third model'))) {}
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(closes >= 1, 'a third kind of spare lets the oldest go');
   closeSpare();
 }
 // A spare that died while waiting: the prompt falls back to a fresh start.

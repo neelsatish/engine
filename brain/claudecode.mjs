@@ -338,15 +338,19 @@ const isAbortLike = (err) => /abort/i.test(err instanceof Error ? err.message : 
 // ---------- warm spare ----------
 // Starting Claude Code costs ~0.7 s before the model is even asked (process, config, MCP handshake). A spare is
 // started ahead of the next request with the same options and taken by it; anything that differs (model, system
-// prompt, tools, session to resume) starts cold as before. At most one, let go after SPARE_IDLE_MS unused.
-let spare = null;
+// prompt, tools, session to resume) starts cold as before. Up to MAX_SPARES (the chat's and the operator's, which
+// differ), each let go after SPARE_IDLE_MS unused.
+const MAX_SPARES = 2;
+let spares = [];
 const sha = (x) => crypto.createHash('sha256').update(typeof x === 'string' ? x : JSON.stringify(x)).digest('hex').slice(0, 16);
 const spareKey = (o, resume) => sha([o.executable, o.cwd, o.model, sha(o.system ?? ''), (o.tools ?? []).map((t) => t.name), o.maxTurns ?? 0, o.thinking ?? null, resume ?? null, sha(o.env ?? {})]);
-export function closeSpare() {
-  const s = spare; spare = null;
-  if (!s) return;
+function dropSpare(s) {
+  spares = spares.filter((x) => x !== s);
   clearTimeout(s.timer);
   s.warm.then((w) => w?.close()).catch(() => {});
+}
+export function closeSpare() {
+  for (const s of [...spares]) dropSpare(s);
 }
 // Everything a query is started with; `link` carries what's only known once a request takes it.
 function sdkOptions(o, resume, link) {
@@ -377,20 +381,21 @@ function sdkOptions(o, resume, link) {
 /** Starts a spare for a next request with these options, unless one is already waiting for exactly that. */
 export function warmSpare(o, resume) {
   const key = spareKey(o, resume);
-  if (spare?.key === key) { clearTimeout(spare.timer); spare.timer = setTimeout(closeSpare, SPARE_IDLE_MS); spare.timer.unref?.(); return; }
-  closeSpare();
+  const have = spares.find((x) => x.key === key);
+  if (have) { clearTimeout(have.timer); have.timer = setTimeout(() => dropSpare(have), SPARE_IDLE_MS); have.timer.unref?.(); return; }
+  while (spares.length >= MAX_SPARES) dropSpare(spares[0]);
   const link = {}, made = sdkOptions(o, resume, link);
   const warm = Promise.resolve().then(() => (o.startup ?? sdkStartup)({ options: made.options })).catch(() => null);
-  spare = { key, link, ...made, warm, timer: setTimeout(closeSpare, SPARE_IDLE_MS) };
-  spare.timer.unref?.();
+  const s = { key, link, ...made, warm };
+  s.timer = setTimeout(() => dropSpare(s), SPARE_IDLE_MS);
+  s.timer.unref?.();
+  spares.push(s);
 }
 function takeSpare(o, resume) {
-  const s = spare;
+  const s = spares.find((x) => x.key === spareKey(o, resume));
   if (!s) return null;
-  spare = null; clearTimeout(s.timer);
-  if (s.key === spareKey(o, resume)) return s;
-  s.warm.then((w) => w?.close()).catch(() => {});
-  return null;
+  spares = spares.filter((x) => x !== s); clearTimeout(s.timer);
+  return s;
 }
 
 // One run: `messages` ends with the pending user turn(s); assistant and tool messages are appended to it.
