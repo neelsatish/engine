@@ -360,6 +360,20 @@ pub fn press_word(right: bool, hold: u64) -> String {
     }
 }
 
+/// The points a drag glides through after pressing at (x, y), ending exactly on (to_x, to_y): one every ~20 px
+/// (8 to 40 of them), eased so it starts and stops gently like a hand would and apps keep up.
+pub fn drag_path(x: f64, y: f64, to_x: f64, to_y: f64) -> Vec<(f64, f64)> {
+    let dist = ((to_x - x).powi(2) + (to_y - y).powi(2)).sqrt();
+    let n = ((dist / 20.0).round() as usize).clamp(8, 40);
+    (1..=n)
+        .map(|i| {
+            let t = i as f64 / n as f64;
+            let e = t * t * (3.0 - 2.0 * t);
+            (x + (to_x - x) * e, y + (to_y - y) * e)
+        })
+        .collect()
+}
+
 pub fn risky(s: &str) -> bool {
     if RISKY_CJK.iter().any(|w| s.contains(w)) {
         return true;
@@ -979,6 +993,11 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("Esc twice within a second stops; slower, or a first press alone, doesn't", double_tap(5000, 5600) && double_tap(4_294_967_000, 300) && !double_tap(5000, 6200) && !double_tap(0, 400)),
         ("a right click is the right button, nothing held", press_opts(Some("Right"), None) == (true, 0)),
         ("holding is capped at 10 seconds", press_opts(None, Some(30.0)) == (false, 10_000) && press_opts(None, Some(1.5)) == (false, 1500)),
+        ("a drag glides in steps and ends on the spot", {
+            let p = drag_path(0.0, 0.0, 400.0, 0.0);
+            p.len() == 20 && p.last() == Some(&(400.0, 0.0)) && p.windows(2).all(|w| w[1].0 >= w[0].0)
+        }),
+        ("a short drag still moves in several steps", drag_path(10.0, 10.0, 12.0, 10.0).len() == 8),
         ("no extras is a plain click", press_opts(None, None) == (false, 0) && press_opts(Some("left"), Some(-1.0)) == (false, 0) && press_word(false, 0) == "clicked"),
         ("a held click says so", press_word(true, 2000) == "held the right button for 2s on"),
         ("a shortcut is found by its exact name, spaces and case aside", exact_app(["Discord Updater", "Discord", "Uninstall Discord"], "discord") == Some(1) && exact_app(["Opera GX Browser"], "Opera GX").is_none() && exact_app(["Rusty Files"], "RustyFiles") == Some(0)),

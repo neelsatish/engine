@@ -168,6 +168,24 @@ pub fn press_mouse(x: f64, y: f64, right: bool, hold: u64) {
     ms(40);
 }
 
+/// Presses a button at one spot, glides to another and lets go there: sliders, moving files or windows, selecting text.
+/// The glide is in small moves so apps see a real drag (past the drag threshold, with hover updates on the way).
+pub fn drag_mouse(x: f64, y: f64, to_x: f64, to_y: f64, right: bool, hold: u64) {
+    move_to(x, y);
+    ms(40);
+    let (down, up) = if right { (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) } else { (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) };
+    send(&[mouse_input(down, 0)]);
+    ms(hold.max(80));
+    for (dx, dy) in drag_path(x, y, to_x, to_y) {
+        move_to(dx, dy);
+        send(&[mouse_input(MOUSEEVENTF_MOVE, 0)]);
+        ms(12);
+    }
+    ms(60);
+    send(&[mouse_input(up, 0)]);
+    ms(60);
+}
+
 /// Turns the wheel at a spot: notches up (positive) or down, and right (positive) or left.
 pub fn wheel(x: f64, y: f64, dy: i32, dx: i32) {
     move_to(x, y);
@@ -364,6 +382,17 @@ impl Ctx {
         }
         self.real()?;
         press_mouse(x, y, right, hold);
+        Ok(())
+    }
+    /// A drag from one spot to another: always the real mouse.
+    fn real_drag(&self, x: f64, y: f64, to_x: f64, to_y: f64, right: bool, hold: u64) -> Result<(), String> {
+        for (px, py) in [(x, y), (to_x, to_y)] {
+            if let Some(name) = window_at(px, py).and_then(|u| hands_off(&u.exe)) {
+                return Err(format!("Blocked for safety: that spot is on {name}, and I never click in it."));
+            }
+        }
+        self.real()?;
+        drag_mouse(x, y, to_x, to_y, right, hold);
         Ok(())
     }
     fn real_click(&self, x: f64, y: f64) -> Result<(), String> {
@@ -1069,6 +1098,20 @@ impl Ctx {
                 self.clicked_spot = true;
                 ms(150);
             }
+            "drag" => {
+                let num = |k: &str| s.get(k).and_then(Value::as_f64);
+                let (Some(x), Some(y), Some(tx), Some(ty)) = (num("x"), num("y"), num("to_x"), num("to_y")) else {
+                    return Err(format!("Step {n}: drag needs x, y (where to press) and to_x, to_y (where to let go)"));
+                };
+                let global = s.get("global").and_then(Value::as_bool) == Some(true);
+                let (ox, oy) = if global { (0.0, 0.0) } else { (self.w.r.x, self.w.r.y) };
+                self.emit_step("drag", None, Some((ox + x, oy + y)), "", None);
+                let (right, hold) = press_opts(s_str(s, "button"), s.get("hold").and_then(Value::as_f64));
+                self.real_drag(ox + x, oy + y, ox + tx, oy + ty, right, hold)?;
+                self.emit_step("drag", None, Some((ox + tx, oy + ty)), "", None);
+                self.done.push(format!("dragged from {},{} to {},{}", x as i64, y as i64, tx as i64, ty as i64));
+                ms(150);
+            }
             "wait" => {
                 let secs = s.get("seconds").and_then(Value::as_f64).unwrap_or(0.5).clamp(0.0, 5.0);
                 let end = Instant::now() + Duration::from_secs_f64(secs);
@@ -1238,7 +1281,7 @@ pub fn act(arg: &str) -> ! {
     // A click or key may have changed the page: hand back what's there now, so no read_window round trip is needed.
     // Not when the plan finishes the request (done): nobody reads it, so it would only hold the request up.
     let finished = plan.get("done").and_then(Value::as_bool) == Some(true);
-    let changing = !finished && dos.iter().any(|d| ["click", "click_text", "press_button", "key", "key_down", "key_up", "click_at", "fill", "choose", "scroll", "set"].contains(d));
+    let changing = !finished && dos.iter().any(|d| ["click", "click_text", "press_button", "key", "key_down", "key_up", "click_at", "drag", "fill", "choose", "scroll", "set"].contains(d));
     if changing {
         // After a switch to a window the plan opened, show that one while it is still open.
         let w2 = c.switched.then(|| windows().into_iter().find(|x| x.id == c.w.id)).flatten().or_else(|| resolve(&c.target)).unwrap_or_else(|| c.w.clone());

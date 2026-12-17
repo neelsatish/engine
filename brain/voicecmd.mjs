@@ -3,7 +3,8 @@
 //
 // The voice helper sends the words so far while the talk keys are held (voice_partial). Once a command is complete
 // (a sentence that has ended, or a "then" / "after that" before the next one) and reads the same in two partials in
-// a row, it starts as its own request while they keep talking. The final words then carry only what's left. Questions
+// a row, it starts as its own request while they keep talking. The last thing said also starts once the words stop
+// changing for a moment (they paused) or when they let go of the keys after a pause, without waiting for the closing read. The final words then carry only what's left. Questions
 // are never started early: they wait for the end, so a half-heard question is never answered.
 
 // Where one thing said ends and the next begins: a sentence end, or a spoken "then".
@@ -41,19 +42,56 @@ export function doneParts(text) {
 
 const same = (a, b) => words(a).join(' ') === words(b).join(' ');
 
+// Words a command doesn't end on: "open Chrome and" is someone still talking.
+const GOES_ON = new Set(['and', 'then', 'or', 'but', 'to', 'the', 'a', 'an', 'in', 'on', 'with', 'for', 'of', 'so', 'because', 'um', 'uh', 'like', 'my', 'into', 'at', 'from', 'about', 'this', 'that', 'some', 'please']);
+const complete = (t) => { const w = words(t); return w.length > 0 && !GOES_ON.has(w[w.length - 1]) && !/[,;:-]\s*$/.test(String(t).trim()); };
+// The last thing said starts while they're still holding the keys once the words have stopped changing this long
+// (longer than the helper's slowest live read, so at least one read came back the same), or at once on release if it
+// had already been still this long (no waiting for the mic tail and the closing read).
+export const STILL_MS = 850;
+export const STILL_AT_RELEASE_MS = 550;
+
+// What's left of the final words once the words already started are taken off the front; null when they don't match.
+function after(all, started) {
+  const want = words(started.join(' '));
+  const have = words(all);
+  if (want.length > have.length || want.some((w, i) => have[i] !== w)) return undefined;
+  const toks = all.split(/\s+/);
+  let n = 0, i = 0;
+  while (i < toks.length && n < want.length) { n += words(toks[i]).length; i++; }
+  return toks.slice(i).join(' ').replace(/^[\s,.;:!?-]+/, '').replace(/^(?:and then|and|then|after that)\b[,]?\s*/i, '').trim();
+}
+
 /**
  * One talk take at a time. start(text) runs a finished command early (as its own request). partial(text) on every
- * voice_partial; final(text) when the words are in: what's left to send (null when everything was already started),
- * and the parts already started, so the request for the rest can say so.
+ * voice_partial; released() when the keys are let go; final(text) when the words are in: what's left to send (null
+ * when everything was already started), and the parts already started, so the request for the rest can say so.
+ * The helper only sends a partial when the words change, so "the same for a while" is timed here (STILL_MS).
  */
-export function createEarlyVoice({ start, enabled = () => true }) {
+export function createEarlyVoice({ start, enabled = () => true, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
   let take = null;
-  const reset = () => { take = { prev: [], started: [], stopped: false }; };
+  const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null }; };
   reset();
+  const go = (p) => { take.started.push(p); start(p); };
+  // The words have been still: everything said so far that's a clear command and not started yet goes now.
+  const settle = () => {
+    take.t = null;
+    if (!enabled() || take.stopped) return;
+    const parts = String(take.text).split(SPLIT).map((p) => p?.trim()).filter(Boolean);
+    for (let i = take.started.length; i < parts.length; i++) {
+      const last = i === parts.length - 1;
+      if (!isCommand(parts[i])) { take.stopped = true; return; }
+      if (last && !complete(parts[i])) return;
+      go(parts[i]);
+    }
+  };
   return {
     listening: reset,
     partial(text) {
       if (!enabled() || take.stopped) return;
+      if (take.t) { clear(take.t); take.t = null; }
+      take.text = String(text ?? '');
+      take.at = now();
       const parts = doneParts(text);
       // Only parts that read the same in the last partial too: a recogniser still changing its mind waits.
       for (let i = take.started.length; i < parts.length; i++) {
@@ -61,20 +99,23 @@ export function createEarlyVoice({ start, enabled = () => true }) {
         // A question, or anything not clearly a command: stop starting things early in this take, so nothing runs
         // ahead of it out of order.
         if (!isCommand(parts[i])) { take.stopped = true; break; }
-        take.started.push(parts[i]);
-        start(parts[i]);
+        go(parts[i]);
       }
       take.prev = parts;
+      if (!take.stopped) take.t = timer(settle, STILL_MS);
+    },
+    // Keys let go: if the words had already stopped changing, start what's left now instead of after the closing read.
+    released() {
+      if (!take.text || take.stopped) return;
+      if (now() - take.at >= STILL_AT_RELEASE_MS) { if (take.t) clear(take.t); settle(); }
     },
     final(text) {
       const started = take.started;
       reset();
       const all = String(text ?? '').trim();
       if (!started.length) return { rest: all, started };
-      const parts = all.split(SPLIT).map((p) => p?.trim()).filter(Boolean);
-      // The final words usually begin with the parts already started; then only what follows them is left.
-      const k = started.every((s, i) => parts[i] && same(s, parts[i])) ? started.length : -1;
-      if (k >= 0) { const rest = parts.slice(k).join(' ').trim(); return { rest: rest || null, started }; }
+      const rest = after(all, started);
+      if (rest !== undefined) return { rest: rest || null, started };
       return { rest: all, started, mismatch: true };
     },
   };
