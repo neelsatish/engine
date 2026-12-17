@@ -106,3 +106,43 @@ const look = async () => ({ controls: '#1 button "Play"', caption: 'front window
   assert.match(r.error, /rate limited/);
 }
 console.log('operator ok');
+
+// Worked out ahead (createAhead): lines written while they were still talking run when the command starts; the rest
+// streams in after them; nothing runs before attach.
+{
+  const { createAhead } = await import('../operator.mjs');
+  let push, finish;
+  const a = createAhead({ words: 'play it', start: (onText) => { push = onText; return new Promise((res) => { finish = res; }); } });
+  push('click "Pl'); push('ay"\n');
+  const ran = [];
+  const m = scripted(['done\n']);
+  const p = runOperator({ look: async () => assert.fail('no new look for the first'), stream: m.stream, run: async (s) => { ran.push(opLabel(s)); return 'ok'; }, createLineRunner, user: 'Neel', words: 'play it', ahead: a });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(ran, ['click "Play"'], 'what was written ahead runs at once');
+  push('key f\ndone\n'); finish();
+  const r = await p;
+  assert.equal(r.outcome, 'done');
+  assert.deepEqual(ran, ['click "Play"', 'key f']);
+  assert.equal(m.seen.length, 0, 'no second model call');
+}
+{ // The ahead call failed before anything ran: a normal look instead.
+  const { createAhead } = await import('../operator.mjs');
+  const a = createAhead({ words: 'x', start: async () => { throw new Error('boom'); } });
+  await new Promise((r) => setTimeout(r, 0));
+  const ran = [], m = scripted(['click "OK"\ndone\n']);
+  const r = await runOperator({ look, stream: m.stream, run: async (s) => { ran.push(opLabel(s)); return 'ok'; }, createLineRunner, user: 'Neel', words: 'x', ahead: a });
+  assert.equal(r.outcome, 'done');
+  assert.deepEqual(ran, ['click "OK"']);
+}
+{ // voicecmd's preview: a whole command still being said is offered ahead; half a command isn't.
+  const { createEarlyVoice } = await import('../voicecmd.mjs');
+  const seen = [], timers = [];
+  const ev = createEarlyVoice({ start: () => {}, preview: (t) => seen.push(t), timer: (fn) => { timers.push(fn); return timers.length; }, clear: () => {} });
+  ev.listening();
+  ev.partial('click the');
+  ev.partial('click the play button');
+  assert.deepEqual(seen, ['click the play button']);
+  ev.partial('what is this');
+  assert.deepEqual(seen, ['click the play button'], 'not a question');
+}
+console.log('operator ahead ok');
