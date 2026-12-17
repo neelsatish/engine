@@ -225,6 +225,17 @@ fn cancelled() -> bool {
     crate::CANCEL.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// How long after the user's last input a step that needs the real mouse or keyboard may go ahead.
+const USER_QUIET_MS: u32 = 300;
+
+/// A key or mouse button physically down right now (held talk keys included): real input sent now would mix with
+/// it (a click with Ctrl+Alt held is a different click), so it waits.
+fn input_held() -> bool {
+    [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        .iter()
+        .any(|k| (unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000) != 0)
+}
+
 /// How long a step that needs the real mouse waits for the user to let go of it before giving up.
 const WAIT_FOR_USER: Duration = Duration::from_secs(45);
 
@@ -240,10 +251,13 @@ fn take_real() -> bool {
     }
     B.lock().unwrap().used_real = true;
     progress(json!({ "ev": "borrow" }));
-    ms(900);
+    // Engine's own cursor is already flying there: a short beat, not the old 0.9 s announcement.
+    ms(120);
     let start = Instant::now();
     let mut paused = false;
-    while idle_ms() < 1000 {
+    // Their hands come first, but only while they're really on the keys or mouse: once nothing is held down and
+    // a moment has passed (USER_QUIET), Engine goes on. It used to wait a full second of no input at all.
+    while idle_ms() < USER_QUIET_MS || input_held() {
         if cancelled() || start.elapsed() > WAIT_FOR_USER {
             if paused {
                 progress(json!({ "ev": "resumed" }));
