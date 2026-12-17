@@ -38,7 +38,8 @@ import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
-import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
+import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, setHandsLog, warmHands, winOpen } from './tools.mjs';
+import { timingTable } from './timings.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { stripNote, showcaseBeats } from './showcase.mjs';
@@ -1279,6 +1280,9 @@ const logLine = (kind, data) => {
   const line = `${now.toISOString()} ${kind} ${typeof data === 'string' ? data : JSON.stringify(data)}\n`;
   fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => fs.appendFile(path.join(LOG_DIR, `${day}.log`), line, { mode: 0o600 })).catch(() => {});
 };
+// Every hands helper command is timed in the log, and on Windows the helper starts now, not at the first click.
+setHandsLog(logLine);
+warmHands();
 
 // ---------- problems ----------
 // Every error someone sees is worded by errors.mjs: one short line. The raw error goes to the log (scrubbed) and is
@@ -1544,7 +1548,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     });
     const turn = startRequest();
     logLine('request', { turn, model: config.model, chars: text.length, image: !!image, session: session?.id });
-    const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
+    const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0, first: null, firstTool: null, wait: byVoice && Date.now() - wordsAt < 30_000 ? Date.now() - wordsAt : null };
     const learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
     frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
@@ -1591,6 +1595,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     watch = stallWatch(STALL_MS, () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
     for await (const e of agentEvents(agent.prompt(content))) {
       watch.event(e);
+      if (use.first == null && /_delta$|^tool_call_start$/.test(e.type ?? '')) use.first = Date.now() - use.t;
+      if (use.firstTool == null && e.type === 'tool_call_start') use.firstTool = Date.now() - use.t;
       if (e.type === 'text_delta') {
         const t = echo.push(thoughts.push(e.text));
         if (launched) continue;
@@ -1667,7 +1673,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
-    logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
+    logLine('request_done', { turn, ms: Date.now() - use.t, first: use.first, firstTool: use.firstTool, wait: use.wait, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
     lastFailed = true;
     trail.end(controller.signal.aborted ? 'Stopped' : 'Could not finish');
@@ -2148,6 +2154,9 @@ async function saveDiagnostics() {
       ['Setup guide log (sidekick-guide.log)', await tail(path.join(gg, 'sidekick-guide.log'), 100_000)],
       ...(await activityLogs(LOG_DIR, 800_000)),
     ];
+    // The stage timings over the logs it carries, first, so the slow step is plain at a glance.
+    const timed = timingTable(sections.filter(([k]) => k.startsWith('Activity log')).map(([, v]) => v).join('\n'));
+    if (timed) sections.unshift(['Timings (ms)', timed]);
     const file = path.join(await reportDir(HOME), reportName());
     await fs.writeFile(file, buildReport({ version: VERSION, sections }), { mode: 0o600 });
     logLine('diagnostics', { bytes: (await fs.stat(file)).size });
@@ -2361,6 +2370,7 @@ const PRIVACY = { microphone: 'Privacy_Microphone', speech: 'Privacy_SpeechRecog
 // The mics the voice helper last listed (asked whenever the panel opens), and the pick sent to it ('' is automatic).
 let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
+let wordsAt = 0; // when the last spoken words arrived, to time how long they wait before their request starts
 function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
   if (m.type === 'voice_state' && m.state === 'listening') { early.listening(); interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
@@ -2369,6 +2379,7 @@ function onVoice(m) {
   else if (m.type === 'voice' && m.text?.trim()) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
+    wordsAt = Date.now();
     onSpoken(m.text.trim(), m.area);
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;

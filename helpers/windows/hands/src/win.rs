@@ -153,10 +153,18 @@ fn file_description(path: &str) -> Option<String> {
     None
 }
 
+static NAMES: OnceLock<Mutex<HashMap<u32, (String, String)>>> = OnceLock::new();
+
+/// Forgets the cached names (a new command in `serve`: a process id may have been reused since).
+pub fn forget_names() {
+    if let Some(c) = NAMES.get() {
+        c.lock().unwrap().clear();
+    }
+}
+
 /// (app name, program file name without .exe) for a process, cached.
 pub fn proc_names(pid: u32) -> (String, String) {
-    static CACHE: OnceLock<Mutex<HashMap<u32, (String, String)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
+    let cache = NAMES.get_or_init(Default::default);
     if let Some(v) = cache.lock().unwrap().get(&pid) {
         return v.clone();
     }
