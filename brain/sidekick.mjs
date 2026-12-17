@@ -72,6 +72,7 @@ import { createMcp, createMcpTools } from './mcp.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { instantCommand, isBrowserFront } from './instant.mjs';
+import { createGpuPointer, firstSize as gpuSize } from './gpupoint.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
@@ -667,7 +668,15 @@ const userName = (() => {
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply. In a
 // Live call, she says them after draw answers, and draw's overlay messages wait in the call for her voice (livecall.mjs).
 let turnVoice = null;
+// GPU mode (gpupoint.mjs): a small model on the user's NVIDIA card finds what to click, so a single click needs no
+// cloud call. Windows only; config.gpuPointer remembers on or off. Off stops its server: no graphics memory used.
+const gpuPointer = createGpuPointer({ log: (k, d) => logLine(k, d), onChange: () => {
+  if (gpuPointer?.ready() && !config.gpuPointerReady) { config.gpuPointerReady = true; saveConfig(); }
+  try { menu(); } catch {}
+} });
+process.on('exit', () => gpuPointer.shutdown());
 const { tools, hands, whereNow, frontBounds, ink, nextTurn, look } = createTools({
+  gpu: { ready: () => gpuPointer.ready(), on: () => gpuPointer.state().on, point: (b64, what) => gpuPointer.point(b64, what) },
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, countdown: () => config.countdown !== false, showOnly: () => showOnly, pace: () => config.pace ?? 'normal', ask, openUrl, userName,
   // done:true on act_in_app/open ends the request once it works, without another model call (DeskDive's
@@ -872,7 +881,7 @@ const livePrompt = (context = '', { live = false } = {}) => {
   if (!live) lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const turn = `Live state (current as of this moment):
-${frontNow ? `${frontNow}\n` : ''}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
+${frontNow ? `${frontNow}\n` : ''}${gpuPointer.supported && config.gpuPointer ? `- GPU mode: ${gpuPointer.ready() ? "on: act_in_app's click_on finds things on screen by description, with no screenshot" : 'starting (click_on not ready yet)'}\n` : ''}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${live ? LIVE_VOICE_LINE() : VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? `; ${circleHow()}` : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Engine app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -1515,6 +1524,20 @@ async function runInstant(text) {
   if (process.env.ENGINE_INSTANT === '0' || config.lite) return false;
   const cmd = instantCommand(text, { last: lastInstant });
   if (!cmd) return false;
+  // GPU mode on/off and its status are settings, not screen actions: answered here, on any platform it exists on.
+  if (cmd.gpu != null || cmd.gpuStatus) {
+    if (!gpuPointer.supported) return false;
+    activity.asked(text);
+    const said = cmd.gpuStatus ? await gpuStatusText() : setGpuMode(cmd.gpu);
+    logLine('instant', { turn: null, did: cmd.label });
+    ui({ kind: 'agent', e: { type: 'start' } });
+    ui({ kind: 'agent', e: { type: 'text', text: said } });
+    ui({ kind: 'agent', e: { type: 'done' } });
+    menu();
+    return true;
+  }
+  // A click found by the on-device pointer: only while GPU mode is ready, unless it's words to click by (below).
+  if (cmd.needsGpu && !cmd.words && !gpuPointer.ready()) return false;
   const tool = (name) => tools.find((t) => t.name === name);
   // Acting in apps needs the hands helper and the Allow switch; without them the model explains what's missing.
   if (cmd.steps && (!tool('act_in_app') || !config.allowActions)) return false;
@@ -1522,7 +1545,14 @@ async function runInstant(text) {
   const t0 = Date.now(), turn = startRequest(), ctx = { toolCallId: `instant-${turn}`, signal: AbortSignal.timeout(20_000) };
   try {
     if (cmd.open) await tool('open').execute({ target: cmd.open }, ctx);
-    else await tool('act_in_app').execute({ target: 'front', steps: cmd.steps }, ctx);
+    else if (cmd.words) {
+      // "click Timeout": by its words first (exact, no GPU), then the pointer if the words weren't found once.
+      try { await tool('act_in_app').execute({ target: 'front', steps: [{ do: 'click_text', text: cmd.words }] }, ctx); }
+      catch (e) {
+        if (!gpuPointer.ready() || !/^Step 1: (no visible text|no control)|appears \d+ times/.test(String(e?.message ?? e))) throw e;
+        await tool('act_in_app').execute({ target: 'front', steps: cmd.steps }, ctx);
+      }
+    } else await tool('act_in_app').execute({ target: 'front', steps: cmd.steps }, ctx);
   } catch (e) {
     // Not installed, no such window, refused: the model takes the request as usual and can say why.
     logLine('instant_failed', { turn, did: cmd.label, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) });
@@ -1538,6 +1568,41 @@ async function runInstant(text) {
   ui({ kind: 'agent', e: { type: 'done' } });
   menu();
   return true;
+}
+// The panel's GPU mode row: on, how it's doing, and what the first turn-on downloads. null where there's none.
+function gpuPanel() {
+  if (!gpuPointer.supported) return null;
+  const st = gpuPointer.state();
+  return { on: !!config.gpuPointer, status: config.gpuPointer ? st.status : 'off', pct: st.total ? Math.floor((st.done / st.total) * 100) : 0, error: st.error ?? undefined,
+    gb: st.vramMB ? +(st.vramMB / 1024).toFixed(1) : null, ms: st.lastMs, backend: st.backend, size: gpuReadyOnce() ? null : gpuSize() };
+}
+// Turned on last time: load it again a little after start (the app's own start comes first).
+if (gpuPointer.supported && config.gpuPointer) setTimeout(() => { if (config.gpuPointer) gpuPointer.enable().catch(() => {}); }, 8000).unref?.();
+// GPU mode on or off (a typed or spoken command, or the panel's switch). → what Engine says about it.
+function setGpuMode(on) {
+  config.gpuPointer = !!on; saveConfig();
+  if (!on) { gpuPointer.disable(); menu(); return 'GPU mode off. My pointer model is unloaded, so it uses no graphics memory.'; }
+  const fresh = gpuPointer.state().status === 'off' && !gpuPointer.ready();
+  gpuPointer.enable().then(() => {
+    const st = gpuPointer.state();
+    if (!config.gpuPointer) return;
+    if (st.status === 'ready' && fresh) say(`GPU mode is ready${st.vramMB ? `, using ${(st.vramMB / 1024).toFixed(1)} GB of graphics memory` : ''}.`, 'happy');
+    else if (st.status === 'error') say(`GPU mode couldn't start. ${st.error ?? ''}`.trim(), 'concerned');
+  }).catch(() => {});
+  menu();
+  return gpuReadyOnce() ? 'GPU mode on. Loading my pointer model onto your graphics card.' : `GPU mode on. Downloading my pointer model first (about ${(gpuSize() / 1000).toFixed(1)} GB, once).`;
+}
+// Downloaded before (any earlier turn-on finished): a turn-on is just loading.
+const gpuReadyOnce = () => !!config.gpuPointerReady;
+async function gpuStatusText() {
+  const st = gpuPointer.state();
+  const users = await gpuPointer.vramUsers().catch(() => []);
+  const mine = st.status === 'ready' ? `GPU mode is on${st.backend ? ` (${st.backend})` : ''}${st.vramMB ? `, using ${(st.vramMB / 1024).toFixed(1)} GB` : ''}${st.lastMs != null ? `; my last point took ${st.lastMs} ms` : ''}.`
+    : st.status === 'downloading' ? `GPU mode is downloading: ${st.total ? Math.floor((st.done / st.total) * 100) : 0}% done.`
+      : st.status === 'starting' ? 'GPU mode is loading onto your graphics card.'
+        : st.status === 'error' ? `GPU mode hit a problem: ${st.error}` : 'GPU mode is off, so my pointer model uses no graphics memory.';
+  const top = users.filter((u) => u.mb > 0).slice(0, 4).map((u) => `${u.name.replace(/\.exe$/i, '')} ${(u.mb / 1024).toFixed(1)} GB`);
+  return `${mine}${top.length ? ` Using graphics memory now: ${top.join(', ')}.` : ''}`;
 }
 // Acting while the model writes (streamact.mjs): a clear command about the screen gets a quick tool-less turn on the
 // default model that answers in steps, each run as soon as its line is written, through act_in_app. Declined (it
@@ -1560,13 +1625,13 @@ async function runFastAct(text) {
       const r = await act.execute({ target: 'front', steps: [step] }, { toolCallId: `fast-${turn}-${n++}`, signal: ctl.signal });
       return typeof r === 'string' ? r : '';
     },
-    label: (st) => (st.text ? `${st.do} "${st.text.slice(0, 40)}"` : st.key ? `key ${st.key}` : st.do),
+    label: (st) => (st.text ? `${st.do} "${st.text.slice(0, 40)}"` : st.what ? `click_on "${String(st.what).slice(0, 40)}"` : st.key ? `key ${st.key}` : st.do),
     signal: ctl.signal,
   });
   let failed = null;
   try {
     ui({ kind: 'agent', e: { type: 'start' } });
-    await streamOnce({ ...(await sideRoute()), model: config.model, signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(25_000)]), system: fastActSystem(userName),
+    await streamOnce({ ...(await sideRoute()), model: config.model, signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(25_000)]), system: fastActSystem(userName, { pointer: gpuPointer.ready() }),
       content: [{ type: 'text', text: `${userName} said: "${text}"\n(${seen.caption})` }, ...seen.images], onText: (d) => runner.push(d) });
   } catch (e) { failed = e; }
   // Stopped, timed out or cut off: what's queued doesn't run (the full agent finishes from what did).
@@ -2422,7 +2487,7 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, speed: { pace: ['quick', 'normal', 'easy'].includes(config.pace) ? config.pace : 'normal', countdown: config.countdown !== false, captions: config.captions !== false }, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },  sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, speed: { pace: ['quick', 'normal', 'easy'].includes(config.pace) ? config.pace : 'normal', countdown: config.countdown !== false, captions: config.captions !== false, gpu: gpuPanel() }, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },  sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     // The latest error anyone saw, for Copy last error.
@@ -2770,6 +2835,7 @@ async function onMenu(id, via) {
     say(config.skipAllow ? "I'll go ahead without asking Allow first. Turn it off any time on the General page." : "I'll ask before risky steps again.", config.skipAllow ? 'determined' : 'happy');
   } else if (id === 'pace_quick' || id === 'pace_normal' || id === 'pace_easy') { config.pace = id.slice(5); saveConfig(); menu(); }
   else if (id === 'countdown') { config.countdown = config.countdown === false; saveConfig(); menu(); }
+  else if (id === 'gpupointer' && gpuPointer.supported) say(setGpuMode(!config.gpuPointer), 'happy');
   else if (id === 'captions') { config.captions = config.captions === false; saveConfig(); menu(); }
   else if (id === 'update') checkUpdates(true);
   else if (id === 'install_update') installUpdate();

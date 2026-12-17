@@ -7,7 +7,7 @@
 // request goes to the full agent as usual. So does any step failing: with what was done so far.
 // (The same idea as Freefall's run-as-it-streams with its StreamGuard, github.com/walidboulanouar/freefall, MIT.)
 
-export const FAST_DOS = new Set(['click_text', 'fill', 'choose', 'scroll', 'click_at', 'key', 'type', 'wait', 'click']);
+export const FAST_DOS = new Set(['click_text', 'fill', 'choose', 'scroll', 'click_at', 'click_on', 'key', 'type', 'wait', 'click']);
 const MAX_STEPS = 12;
 
 /** One line → { step } | { handoff } | { done } | null (not a step: ignored). */
@@ -65,11 +65,12 @@ export function createLineRunner({ run, label = (s) => s.do, signal = null }) {
   };
 }
 
-export const fastActSystem = (user) => `You operate ${user}'s computer. You get what ${user} just asked and a picture of the window in front.
+export const fastActSystem = (user, { pointer = false } = {}) => `You operate ${user}'s computer. You get what ${user} just asked and a picture of the window in front.
 Reply with nothing but the steps that do it, one JSON object per line, no other text, no code fences. Steps (the same as act_in_app's):
 {"do":"click_text","text":"<visible words>"} clicks a link, button or tab by its words; add "near":"<words of the item>" when several look alike
 {"do":"click_at","x":<px>,"y":<px>} clicks at pixels in the picture (icons, thumbnails, anything without words); add "button":"right" for a right-click
-{"do":"fill","field":"<label or placeholder>","text":"<text>"} fills a text field
+${pointer ? `{"do":"click_on","what":"<the thing, described: 'the like button under the video', 'the gear icon at the top right'>"} clicks it, found by a fast pointer model on this computer: use it instead of click_at for anything without words
+` : ''}{"do":"fill","field":"<label or placeholder>","text":"<text>"} fills a text field
 {"do":"choose","field":"<label>","option":"<option>"} picks from a dropdown or picker
 {"do":"key","key":"<return|tab|escape|ctrl+t|w+d|…>"} several keys at once are one combo; add "hold":<seconds, up to 10> to hold them down
 {"do":"type","text":"<text>"} only when the cursor is already in a field

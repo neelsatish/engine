@@ -11,6 +11,9 @@
 //   press <keys>                                           act_in_app key ("press control shift t")
 //   open <app or site>                                     the open tool ("open Spotify", "open youtube.com")
 //   again · a little more · one more                       the last scroll again, within 15 s of it
+//   GPU mode on|off · turn on|off GPU mode · GPU status       the on-device pointer (gpupoint.mjs), and what uses VRAM
+//   click|tap <thing> · press the <thing> button            act_in_app click_on, found by the on-device pointer
+//   like|subscribe to|share|save this video (post, song…)   the same, for that button (only while GPU mode is on)
 //
 // Anything else, including a phrase that only starts like one of these ("open the settings and turn on dark mode",
 // "scroll down to the pricing"), returns null and goes to the model as before. The commands run through the same
@@ -22,6 +25,11 @@ const MAX_NOTCHES = 30;
 const MAX_PAGES = 10;
 const MAX_OPEN_CHARS = 60;
 
+// "GPU", "G.P.U.", with "mode" or "pointer" after it or not.
+const GPU = 'g\\.?\\s?p\\.?\\s?u\\.?(?:\\s+(?:mode|pointer))?';
+const MAX_POINT_CHARS = 70;
+// A click that's really several steps ("click Save and close it") is the model's.
+const STEPS = /\b(and|then|after|before|until|while|if|so)\b|[,;:!?]/i;
 // Words that make a phrase a task for the model rather than an instant command.
 const TASKY = /\b(and|then|in|into|on|onto|to|with|for|from|at|about|after|before|until|so|that|which|if|while|when)\b|[,;:!?]/i;
 const ARTICLE = /^(a|an|the|my|some|this|that|these|those|his|her|their|our|your|new)\b/i;
@@ -68,6 +76,16 @@ export function instantCommand(text, { platform = process.platform, last = null,
   if (!t || t.length > 80) return null;
   const mac = platform === 'darwin';
   const key = (k, label, browserOnly = false) => ({ steps: [{ do: 'key', key: k }], label, browserOnly });
+  const point = (what, label) => ({ steps: [{ do: 'click_on', what }], label, needsGpu: true, browserOnly: false });
+  // One thing to click, described; not a pronoun ("click it": the model knows what "it" is) and not a task in steps.
+  const pointAt = (raw) => {
+    const what = raw.trim();
+    if (!what || what.length > MAX_POINT_CHARS || STEPS.test(what) || /^(?:it|that|this|them|there|here|one|something|anything|everything|me|that one|this one)$/i.test(what)) return null;
+    // Words as they'd appear on screen ("Timeout", "Sign in"): clicked by those words first (no GPU needed), and
+    // the pointer only if they aren't found. "the like button" is a description: the pointer straight away.
+    const words = !ARTICLE.test(what) && !/\b(button|icon|link|tab|toggle|switch|checkbox|arrow|thumbnail|logo|image|picture)$/i.test(what) && what.split(/\s+/).length <= 4;
+    return { ...point(what, `clicked ${what}`), ...(words ? { words: what } : {}) };
+  };
   const scroll = (direction, amount, label) => ({ steps: [{ do: 'scroll', direction, amount }], label, scroll: { direction, amount } });
   let m;
 
@@ -109,11 +127,30 @@ export function instantCommand(text, { platform = process.platform, last = null,
   if (/^(?:reload|refresh)(?:\s+(?:the|this)\s+page)?$/i.test(t)) return key('cmd+r', 'reloaded the page', true);
   if (/^(?:open\s+)?(?:a\s+)?new\s+tab$/i.test(t)) return key('cmd+t', 'opened a new tab', true);
   if (/^(?:find|(?:open|show)\s+(?:the\s+)?find(?:\s+bar)?|find\s+on\s+(?:this|the)\s+page)$/i.test(t)) return key('cmd+f', 'opened the find bar', true);
-  // Press <keys>.
+  // GPU mode: on, off, and how it's doing (with what's using graphics memory).
+  if ((m = new RegExp(`^(?:(?:turn|switch|put)\\s+(on|off)\\s+(?:the\\s+|my\\s+)?${GPU}|(?:turn|switch|put)\\s+(?:the\\s+|my\\s+)?${GPU}\\s+(on|off)|${GPU}\\s+(on|off)|(enable|disable|start|stop|unload|load)\\s+(?:the\\s+|my\\s+)?${GPU})$`, 'i').exec(t))) {
+    const w = (m[1] ?? m[2] ?? m[3] ?? m[4]).toLowerCase();
+    const on = ['on', 'enable', 'start', 'load'].includes(w);
+    return { gpu: on, label: on ? 'turned GPU mode on' : 'turned GPU mode off', browserOnly: false };
+  }
+  if (new RegExp(`^(?:${GPU}\\s+status|(?:is\\s+)?${GPU}\\s+(?:on|running|ready)|how(?:'s|\\s+is)\\s+(?:the\\s+)?${GPU}(?:\\s+doing)?|what(?:'s|\\s+is)\\s+using\\s+(?:up\\s+)?(?:all\\s+)?(?:my\\s+|the\\s+)?(?:gpu|vram|video\\s+memory|graphics\\s+memory|gpu\\s+memory|graphics\\s+card))$`, 'i').test(t)) {
+    return { gpuStatus: true, label: 'checked GPU mode', browserOnly: false };
+  }
+  // Like / subscribe / share… this video: one button, found by the on-device pointer.
+  if ((m = /^(like|dislike|subscribe(?:\s+to)?|follow|share|save|bookmark|upvote|downvote)\s+(?:this|the|that)\s+(video|post|tweet|song|track|photo|picture|channel|page|comment|reel|short|playlist|repo|repository|thread|answer)$/i.exec(t))) {
+    const verb = m[1].toLowerCase().replace(/\s+to$/, ''), what = m[2].toLowerCase();
+    const looks = { like: ' (thumbs up or heart)', dislike: ' (thumbs down)', upvote: ' (up arrow)', downvote: ' (down arrow)' }[verb] ?? '';
+    const did = { like: 'liked', dislike: 'disliked', subscribe: 'subscribed to', follow: 'followed', share: 'shared', save: 'saved', bookmark: 'bookmarked', upvote: 'upvoted', downvote: 'downvoted' }[verb];
+    return point(`the ${verb[0].toUpperCase()}${verb.slice(1)} button${looks} for this ${what}`, `${did} this ${what}`);
+  }
+  // Press <keys>; "press the Save button" is a click.
   if ((m = /^(?:press|hit|push)\s+(.+)$/i.exec(t))) {
     const k = parseKeys(m[1]);
-    return k ? key(k, `pressed ${k}`) : null;
+    if (k) return key(k, `pressed ${k}`);
+    return /\b(button|icon|link|tab|toggle|switch|checkbox|arrow)$/i.test(m[1]) ? pointAt(m[1]) : null;
   }
+  // Click <thing>: found by the on-device pointer.
+  if ((m = /^(?:click|tap|select)\s+(?:on\s+)?(.+)$/i.exec(t))) return pointAt(m[1]);
   // Open <app or site>.
   if ((m = /^(?:open(?:\s+up)?|launch)\s+(.+)$/i.exec(t))) {
     const name = m[1].trim();

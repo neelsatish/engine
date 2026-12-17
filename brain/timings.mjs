@@ -21,6 +21,13 @@ export function stageTimes(text) {
       add('whole request', d.ms);
     } else if (m[1] === 'hands') add(`hands ${d.cmd}${d.served ? '' : ' (own process)'}`, d.ms);
     else if (m[1] === 'tool_done') add('tool run', d.ms);
+    else if (m[1] === 'instant') add('instant command (no model)', d.ms);
+    else if (m[1] === 'gpu_point') {
+      // GPU mode (gpupoint.mjs): the picture, the on-device model, and both.
+      add('GPU point: picture', d.capture);
+      add('GPU point: model on the GPU', d.model);
+      add('GPU point: whole', d.ms);
+    }
   }
   return st;
 }

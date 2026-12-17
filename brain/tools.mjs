@@ -21,6 +21,7 @@ import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 import { WIN_OPEN_ENCODED, siteFor } from './winapps.mjs';
+import { POINT_PX as GPU_POINT_PX } from './gpupoint.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free (livebrain.mjs). */
@@ -332,7 +333,7 @@ export function dropTrailingWaits(steps, ending) {
   return steps.slice(0, n);
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Engine isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, countdown = () => true, showOnly = () => false, pace = () => 'normal', rememberAllow = true, jobs = null, skills = null, canFinish = false }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Engine isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, countdown = () => true, showOnly = () => false, pace = () => 'normal', rememberAllow = true, jobs = null, skills = null, canFinish = false, gpu = null }) {
   // Relative paths (and run_command) start in workdir: ~/Engine Data for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -361,6 +362,26 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       if (!sameBounds(now?.window?.bounds, lastShot.bounds)) throw beforeRunning('That window moved or closed since the screenshot. Take a new screenshot first.');
     }
     return toScreen(lastShot, x, y);
+  }
+  // GPU mode (gpupoint.mjs): the on-device model finds `what` in a fresh picture of the window → screen point [x, y].
+  // The screen feed's newest frame when it still shows the front window; else a capture at the pointer's size.
+  async function gpuPoint(what, spec, ctx) {
+    if (!gpu?.ready()) throw beforeRunning(`GPU mode is ${gpu?.on?.() ? 'still starting' : 'off'}, so click_on can't be used now. Take a screenshot and click_at the spot instead.`);
+    const t0 = Date.now(), file = path.join(os.tmpdir(), `sidekick-point-${Date.now()}.jpg`);
+    try {
+      const f = spec === 'front' ? screenFeed.fresh() : null;
+      const res = f && await fs.copyFile(f.file, file).then(() => true, () => false)
+        ? { window: f.window, pixels: f.pixels } : await hands('capture', file, spec, String(GPU_POINT_PX));
+      const size = Array.isArray(res.pixels) && res.pixels.length === 2 ? res.pixels : await fitImage(file);
+      const area = res.area ?? res.window?.bounds ?? res.bounds;
+      if (!size || !area || !shotFits(area, ...size)) throw new Error(`Couldn't get a clear picture of that window to find "${what}". Take a screenshot and click_at it instead.`);
+      const shot = Date.now() - t0;
+      if (ctx?.signal?.aborted) throw new Error('Stopped.');
+      const p = await gpu.point((await fs.readFile(file)).toString('base64'), what);
+      const [x, y] = toScreen(shotMap(area, ...size, 'norm1000'), p.x, p.y);
+      handsLog('gpu_point', { capture: shot, model: p.ms, ms: Date.now() - t0, feed: !!f });
+      return [x, y];
+    } finally { fs.unlink(file).catch(() => {}); }
   }
   // The control that read_window listed at this id, wherever it is now.
   async function liveControls(spec) {
@@ -616,7 +637,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     ink.watch.unref?.();
   }
   // Steps that change what a window shows: the agent doing one is the screen changing under a drawing.
-  const CHANGING = new Set(['click', 'click_text', 'press_button', 'key', 'key_down', 'key_up', 'click_at', 'choose']);
+  const CHANGING = new Set(['click', 'click_text', 'press_button', 'key', 'key_down', 'key_up', 'click_at', 'click_on', 'choose']);
   const agentChangesScreen = () => { if (windowBound() && !ink.active) screenChanged('agent'); };
   const toClipboard = (text) => copyText(text, askShell);
   // Words read off a window's pixels (ocr-find): text in canvases and images too, which accessibility never sees.
@@ -952,13 +973,14 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       },
       {
         name: 'act_in_app',
-        description: "Do things in another app for the user: click, fill in forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order; put a whole task in one call. {do:'click_text', text} clicks a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text} fills one text field: field is its label or placeholder as shown (or id), it replaces the text and checks it took; use one fill per field, never click a label and type. {do:'choose', field, option} picks an option in a dropdown, select menu, type-to-search box or picker: it opens it, types or scrolls through the list (hundreds of options, even lists that only load rows as they scroll) and picks; field is its label or id. Never scroll a dropdown list yourself. To go to a web address, use the open tool (instant), not the address bar. To search a site that has a search page (YouTube, Google, Amazon, Wikipedia…), open its search URL (e.g. https://www.youtube.com/results?search_query=…) instead of typing into its search box, unless the user asks you to use the box: then fill it (fill replaces any old search) and press return. Many identical buttons or fields (a Reply under every post): add near, words from that item (author or first words of the post), to click_text or fill and it uses the one belonging to that item, scrolling to it. {do:'scroll', direction:'down'|'up'|'left'|'right', amount, text or id} scrolls the page, or the list or panel under that text or control; needed only for content that loads as you scroll: {do:'scroll', direction:'down', to_end:true} keeps going until the feed stops loading more, in one step; then read_window lists everything that loaded. Things already on the page don't need scrolling: click_text, fill and draw find them anywhere on it and scroll there themselves. {do:'click', id}; {do:'key', key} e.g. 'return', 'tab', 'escape'; {do:'type', text} only when the cursor is already in a text field; {do:'click_at', x, y} pixels in your latest screenshot: for icons, thumbnails, logos and anything without words, and in a browser whenever click_text misses (a step that found nothing leaves the screenshot usable, so click_at from it at once); {do:'wait', seconds} only for something slow to load: a click, key, fill or scroll already waits until the page reacts, so don't add a wait after one just in case (a wait right after one ends as soon as the page has changed). Right-click (a context menu) or press and hold: add button:'right' and/or hold (seconds, up to 10) to click_text or click_at, e.g. {do:'click_at', x, y, button:'right'} then click_text the menu item; {do:'key', key, hold} holds a key down; several keys at once are one combo, e.g. {do:'key', key:'w+d', hold:2} or 'shift+w'. To keep keys held while other steps run, {do:'key_down', key:'w'} … {do:'key_up', key:'w'} (key_up with key 'all' lets go of everything; every held key is let go when the call ends anyway). End the steps with {do:'take_screenshot'} to see the window after them: the picture comes back with the result, so seeing, clicking and checking take one call. Clicks happen in the background where the app allows, without moving the user's own mouse. Dates: fill the date field with the date as the page shows dates (e.g. 10/30/2026); if a calendar opens instead, choose the month and year, then click_text the day (its label often reads like 'Choose Friday, October 30th, 2026'). After the steps the result lists the window's controls and text as they are now (after scrolls too), with fresh ids and field values, so check them there instead of calling read_window again. Every item on a long page ('reply to each post'): scroll with to_end if it loads more, one read_window, then one act_in_app call doing every item with near. Never survey a page by scrolling and screenshotting, and never stop at the first screenful." + (canFinish ? ` ${DONE_NOTE}` : '') + " Never submit payments, send messages or delete things unless the user clearly asked for exactly that; showing or pointing at a button is not a request to click it. Clicks on delete, pay, send or sign-out buttons always ask the user first, so when they asked you to click one, call act_in_app right away instead of asking in your reply; the app asks them. After a click that sends (Reply, Send, Post, Comment, Submit), take_screenshot to check it went through before saying so.",
+        description: "Do things in another app for the user: click, fill in forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order; put a whole task in one call. {do:'click_text', text} clicks a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text} fills one text field: field is its label or placeholder as shown (or id), it replaces the text and checks it took; use one fill per field, never click a label and type. {do:'choose', field, option} picks an option in a dropdown, select menu, type-to-search box or picker: it opens it, types or scrolls through the list (hundreds of options, even lists that only load rows as they scroll) and picks; field is its label or id. Never scroll a dropdown list yourself. To go to a web address, use the open tool (instant), not the address bar. To search a site that has a search page (YouTube, Google, Amazon, Wikipedia…), open its search URL (e.g. https://www.youtube.com/results?search_query=…) instead of typing into its search box, unless the user asks you to use the box: then fill it (fill replaces any old search) and press return. Many identical buttons or fields (a Reply under every post): add near, words from that item (author or first words of the post), to click_text or fill and it uses the one belonging to that item, scrolling to it. {do:'scroll', direction:'down'|'up'|'left'|'right', amount, text or id} scrolls the page, or the list or panel under that text or control; needed only for content that loads as you scroll: {do:'scroll', direction:'down', to_end:true} keeps going until the feed stops loading more, in one step; then read_window lists everything that loaded. Things already on the page don't need scrolling: click_text, fill and draw find them anywhere on it and scroll there themselves. {do:'click', id}; {do:'key', key} e.g. 'return', 'tab', 'escape'; {do:'type', text} only when the cursor is already in a text field; {do:'click_at', x, y} pixels in your latest screenshot: for icons, thumbnails, logos and anything without words, and in a browser whenever click_text misses (a step that found nothing leaves the screenshot usable, so click_at from it at once); {do:'click_on', what} clicks the thing described in what ('the like button under the video', 'the gear icon at the top right', 'the second thumbnail'), found on screen by Engine's own pointer model with no screenshot needed: only while GPU mode is on (the status says so), for icons and things without words, instead of take_screenshot then click_at; {do:'wait', seconds} only for something slow to load: a click, key, fill or scroll already waits until the page reacts, so don't add a wait after one just in case (a wait right after one ends as soon as the page has changed). Right-click (a context menu) or press and hold: add button:'right' and/or hold (seconds, up to 10) to click_text or click_at, e.g. {do:'click_at', x, y, button:'right'} then click_text the menu item; {do:'key', key, hold} holds a key down; several keys at once are one combo, e.g. {do:'key', key:'w+d', hold:2} or 'shift+w'. To keep keys held while other steps run, {do:'key_down', key:'w'} … {do:'key_up', key:'w'} (key_up with key 'all' lets go of everything; every held key is let go when the call ends anyway). End the steps with {do:'take_screenshot'} to see the window after them: the picture comes back with the result, so seeing, clicking and checking take one call. Clicks happen in the background where the app allows, without moving the user's own mouse. Dates: fill the date field with the date as the page shows dates (e.g. 10/30/2026); if a calendar opens instead, choose the month and year, then click_text the day (its label often reads like 'Choose Friday, October 30th, 2026'). After the steps the result lists the window's controls and text as they are now (after scrolls too), with fresh ids and field values, so check them there instead of calling read_window again. Every item on a long page ('reply to each post'): scroll with to_end if it loads more, one read_window, then one act_in_app call doing every item with near. Never survey a page by scrolling and screenshotting, and never stop at the first screenful." + (canFinish ? ` ${DONE_NOTE}` : '') + " Never submit payments, send messages or delete things unless the user clearly asked for exactly that; showing or pointing at a button is not a request to click it. Clicks on delete, pay, send or sign-out buttons always ask the user first, so when they asked you to click one, call act_in_app right away instead of asking in your reply; the app asks them. After a click that sends (Reply, Send, Post, Comment, Submit), take_screenshot to check it went through before saying so.",
         parameters: z.object({
           target: z.string().optional(),
           steps: z.array(z.object({
             // read_window isn't a step (the result already shows the window), but models put it in anyway; it's dropped
             // instead of failing the whole call. take_screenshot sends a picture of the window back after the steps.
-            do: z.enum(['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'key_down', 'key_up', 'click_at', 'wait', 'read_window', 'take_screenshot', 'screenshot']),
+            do: z.enum(['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'key_down', 'key_up', 'click_at', 'click_on', 'wait', 'read_window', 'take_screenshot', 'screenshot']),
+            what: z.string().optional(),
             id: z.number().int().optional(), field: z.string().optional(), text: z.string().optional(), option: z.string().optional(), near: z.string().optional(),
             key: z.string().optional(), direction: z.enum(['down', 'up', 'left', 'right']).optional(), amount: z.number().int().optional(), to_end: z.boolean().optional(),
             x: z.number().optional(), y: z.number().optional(), seconds: z.number().optional(),
@@ -999,6 +1021,14 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           const mapped = [];
           for (const [i, s] of steps.entries()) {
             if (s.do === 'click_at' && s.x != null && s.y != null) { const [x, y] = await shotPoint(s.x, s.y); mapped.push({ ...s, x, y, global: true }); }
+            else if (s.do === 'click_on') {
+              if (!s.what?.trim()) throw beforeRunning(`Step ${i + 1}: click_on needs what (the thing to click, described).`);
+              // Found by the on-device model in a picture taken now; the label is what it was asked for, so risky
+              // clicks ("the Delete button") still get the countdown or Allow.
+              const [x, y] = await gpuPoint(s.what, spec, ctx);
+              const { what, ...rest } = s;
+              mapped.push({ ...rest, do: 'click_at', x, y, global: true, label: what });
+            }
             else if (live && i < upTo && s.id != null) { const c = live(s.id); mapped.push({ ...s, id: c.id, label: c.label }); }
             else mapped.push(s);
           }
@@ -1007,7 +1037,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           const appName = sameApp && lastRead.app ? lastRead.app : asked;
           const inThisPlan = new Set(); // one plan acts in one window, so its own steps share an Allow even when the app isn't known yet
           for (const s of mapped) {
-            const label = s.do === 'click_text' ? s.text : s.do === 'click' ? s.label : s.do === 'choose' ? s.option : null;
+            const label = s.do === 'click_text' ? s.text : s.do === 'click' || s.do === 'click_at' ? s.label : s.do === 'choose' ? s.option : null;
             if (label && isRiskyClick(label)) {
               const kind = riskyKind(label);
               // "front" or "browser" could be a different app by the next call, so those aren't remembered past this plan.
