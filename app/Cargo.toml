@@ -32,6 +32,6 @@ x11rb = "=0.14.0"
 zbus = "=6.5.0"
 
 [profile.release]
-lto = true
-codegen-units = 1
+# Thin LTO with the default codegen units: release builds compile several times faster, the binaries are about the same.
+lto = "thin"
 strip = true
