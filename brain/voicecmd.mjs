@@ -44,6 +44,8 @@ export function doneParts(text) {
 }
 
 const same = (a, b) => words(a).join(' ') === words(b).join(' ');
+/** Same words, ignoring case and punctuation. */
+export const sameWords = same;
 
 // Words a command doesn't end on: "open Chrome and" is someone still talking.
 const GOES_ON = new Set(['and', 'then', 'or', 'but', 'to', 'the', 'a', 'an', 'in', 'on', 'with', 'for', 'of', 'so', 'because', 'um', 'uh', 'like', 'my', 'into', 'at', 'from', 'about', 'this', 'that', 'some', 'please']);
@@ -71,7 +73,10 @@ function after(all, started) {
  * when everything was already started), and the parts already started, so the request for the rest can say so.
  * The helper only sends a partial when the words change, so "the same for a while" is timed here (STILL_MS).
  */
-export function createEarlyVoice({ start, enabled = () => true, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
+// preview(text): the last thing said so far already reads as a whole command, before it's been still long enough to
+// start. The operator starts working it out then (sidekick.mjs speculate), without acting, so it's ready the moment it
+// starts for real.
+export function createEarlyVoice({ start, preview = () => {}, enabled = () => true, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
   let take = null;
   const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null }; };
   reset();
@@ -105,7 +110,12 @@ export function createEarlyVoice({ start, enabled = () => true, now = () => Date
         go(parts[i]);
       }
       take.prev = parts;
-      if (!take.stopped) take.t = timer(settle, STILL_MS);
+      if (take.stopped) return;
+      take.t = timer(settle, STILL_MS);
+      // The part still being said: worked out ahead (not run) once it reads as a whole command.
+      const all = String(take.text).split(SPLIT).map((p) => p?.trim()).filter(Boolean);
+      const tail = all.length > take.started.length ? all[all.length - 1] : null;
+      if (tail && all.length - 1 === take.started.length && isCommand(tail) && complete(tail)) preview(tail);
     },
     // Keys let go: if the words had already stopped changing, start what's left now instead of after the closing read.
     released() {

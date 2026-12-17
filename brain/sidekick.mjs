@@ -44,7 +44,7 @@ import { timingTable } from './timings.mjs';
 import { forMe, forMePrompt, redirect, saidYes } from './session.mjs';
 import { SHOW_ME_NOTE, captionOf, isShowMe } from './showme.mjs';
 import { createLineRunner } from './streamact.mjs';
-import { operatorSystem, runOperator } from './operator.mjs';
+import { createAhead, opContent, operatorSystem, runOperator } from './operator.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { stripNote, showcaseBeats } from './showcase.mjs';
@@ -53,7 +53,7 @@ import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
-import { createEarlyVoice, isCommand } from './voicecmd.mjs';
+import { createEarlyVoice, isCommand, sameWords } from './voicecmd.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, wantsLook } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
@@ -1644,6 +1644,47 @@ function warmOperator() {
   operatorRoute().then((r) => { if (r) warmStream({ ...r, system: operatorSystem(userName, { pointer: gpuPointer.ready() }) }); }).catch(() => {});
 }
 const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+// One look for the operator: the controls (accessibility, ~40 ms) and the picture (the live screen feed's newest
+// frame, else a capture), together.
+async function operatorLook(turn) {
+  const reader = tools.find((t) => t.name === 'read_window');
+  const [controls, seen] = await Promise.all([reader ? within(reader.execute({ target: 'front' }).catch(() => null), 700) : null, lookFirst(turn)]);
+  return { controls: typeof controls === 'string' ? controls : null, caption: seen?.caption ?? null, images: seen?.images ?? [] };
+}
+// Worked out ahead (voicecmd's preview): while they're still saying a command, the operator already looks and writes
+// its lines, without running any. When that command starts (the same words), its lines run at once instead of
+// waiting for a look and a model call. Words that change drop it for a new one. config.operatorAhead = false or
+// ENGINE_OPERATOR_AHEAD=0 turns it off.
+const AHEAD_MS = 20_000;
+let ahead = null;
+function dropAhead() { ahead?.abort(); ahead = null; }
+function speculate(words) {
+  if (operatorOff() || config.operatorAhead === false || process.env.ENGINE_OPERATOR_AHEAD === '0') return;
+  // Only while nothing else runs: a look taken now would be from before that request's clicks, and must not swap
+  // the window or screenshot that request is acting on.
+  if (busy || !isCommand(words) || wantsAgent(words)) return;
+  if (ahead && sameWords(ahead.words, words) && !ahead.failed) return;
+  dropAhead();
+  logLine('operator_ahead', { chars: words.length });
+  ahead = createAhead({
+    words,
+    start: async (onText, signal) => {
+      const route = await operatorRoute();
+      if (!route) throw new Error('no model for the operator');
+      const seen = await operatorLook(0);
+      if (signal.aborted) throw new Error('dropped');
+      await streamOnce({ ...route, system: operatorSystem(userName, { pointer: gpuPointer.ready() }), content: opContent({ user: userName, words, ...seen }), onText, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
+    },
+  });
+}
+// The worked-out-ahead look for these words, if it's fresh: taken (used once).
+function takeAhead(text) {
+  if (!ahead) return null;
+  if (Date.now() - ahead.at > AHEAD_MS || ahead.failed) { dropAhead(); return null; }
+  if (!sameWords(ahead.words, text)) return null; // maybe for a later part of what they said: left for it
+  const a = ahead; ahead = null;
+  return a;
+}
 async function runOperatorLane(text) {
   if (operatorOff()) return false;
   if (!isCommand(text.split('\n')[0]) || wantsAgent(text)) return false;
@@ -1651,6 +1692,9 @@ async function runOperatorLane(text) {
   const act = tools.find((t) => t.name === 'act_in_app'), opener = tools.find((t) => t.name === 'open'), reader = tools.find((t) => t.name === 'read_window');
   if (!route || !act || !opener) return false;
   const t0 = Date.now(), turn = startRequest();
+  const pre = takeAhead(text);
+  // Its lines may click by #N: the window's controls are read again for this request (same numbers if unchanged).
+  if (pre && reader) await within(reader.execute({ target: 'front' }).catch(() => null), 300);
   const ctl = new AbortController();
   controller = ctl; busy = true; menu();
   const system = operatorSystem(userName, { pointer: gpuPointer.ready() });
@@ -1658,12 +1702,8 @@ async function runOperatorLane(text) {
   ui({ kind: 'agent', e: { type: 'start' } });
   try {
     res = await runOperator({
-      user: userName, words: text, signal: ctl.signal, createLineRunner,
-      // The controls (accessibility, ~40 ms) and the picture (the live screen feed's newest frame, else a capture), together.
-      look: async () => {
-        const [controls, seen] = await Promise.all([reader ? within(reader.execute({ target: 'front' }).catch(() => null), 700) : null, lookFirst(turn)]);
-        return { controls: typeof controls === 'string' ? controls : null, caption: seen?.caption ?? null, images: seen?.images ?? [] };
-      },
+      user: userName, words: text, signal: ctl.signal, createLineRunner, ahead: pre,
+      look: () => operatorLook(turn),
       stream: ({ content, onText, signal }) => streamOnce({ ...route, system, content, onText, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
       run: async (step, signal) => {
         const ctx = { toolCallId: `op-${turn}-${n++}`, signal };
@@ -1676,7 +1716,7 @@ async function runOperatorLane(text) {
   busy = false; if (controller === ctl) controller = null;
   ui({ kind: 'agent', e: { type: 'done' } });
   menu();
-  logLine('operator', { turn, model: route.model, ms: Date.now() - t0, first: res.first, looks: res.looks, outcome: res.outcome, steps: res.did.length, error: res.error ? String(res.error).slice(0, 200) : null });
+  logLine('operator', { turn, model: route.model, ms: Date.now() - t0, first: res.first, ahead: !!pre, looks: res.looks, outcome: res.outcome, steps: res.did.length, error: res.error ? String(res.error).slice(0, 200) : null });
   if (res.outcome === 'stopped') return true;
   if (res.outcome === 'done') { activity.asked(text); instantDone.push(`did "${text}" (${res.did.join(', ')})`); return true; }
   if (res.did.length) {
@@ -2954,6 +2994,7 @@ async function onHighlight(area) {
 // Commands started while they were still talking (voicecmd.mjs): each runs as its own request, in order.
 const early = createEarlyVoice({
   start: (t) => { logLine('voice_early', { chars: t.length }); enqueue(t, { byVoice: true }); },
+  preview: (t) => speculate(t),
   enabled: () => config.actWhileTalking !== false && !liveCall.busy(),
 });
 // The listening session (two quick taps of the talk keys; the voice helper's, so Windows and Linux): the mic stays open

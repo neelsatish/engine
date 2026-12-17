@@ -127,27 +127,35 @@ export function opContent({ user, words, controls, caption, images, did = [], er
  *  stream({ content, onText, signal }) → the model's whole text (onText with each piece)
  *  run(step, signal) → the step's result text; throws when it fails
  *  createLineRunner (streamact.mjs's), signal, user, words, log(name, data)
- * Resolves { outcome: 'done' | 'handoff' | 'stopped', did: [labels], error, looks, first }.
+ *  ahead (optional): the first look worked out while they were still talking (createAhead): its lines are replayed,
+ *  then the rest as it streams, instead of a new look and call.
+ * Resolves { outcome: 'done' | 'handoff' | 'stopped', did: [labels], error, looks, first, ahead }.
  */
-export async function runOperator({ look, stream, run, createLineRunner, signal, user, words, log = () => {} }) {
+export async function runOperator({ look, stream, run, createLineRunner, signal, user, words, log = () => {}, ahead = null }) {
   const t0 = Date.now(), did = [];
   let error = null, first = null;
   for (let n = 1; n <= OP_TURNS; n++) {
     if (signal?.aborted) return { outcome: 'stopped', did, error, looks: n - 1, first };
-    const seen = await look();
+    const early = n === 1 ? ahead : null;
+    const seen = early ? null : await look();
     const runner = createLineRunner({
       parse: parseOpLine, maxSteps: OP_LINES, signal, label: opLabel,
       run: async (step) => { first ??= Date.now() - t0; return run(step, signal); },
     });
     const tLook = Date.now();
     let failed = null;
-    try { await stream({ content: opContent({ user, words, did, error, look: n, ...(seen ?? {}) }), onText: (d) => runner.push(d), signal }); }
+    try {
+      if (early) await early.attach((d) => runner.push(d), signal);
+      else await stream({ content: opContent({ user, words, did, error, look: n, ...(seen ?? {}) }), onText: (d) => runner.push(d), signal });
+    }
     catch (e) { failed = e; }
     if (failed || signal?.aborted) runner.cancel();
     const st = await runner.end({ complete: !failed && !signal?.aborted });
     did.push(...st.ran);
-    log('operator_look', { look: n, ms: Date.now() - tLook, ran: st.ran.length, done: !!st.done, handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 160) : failed ? String(failed?.message ?? failed).slice(0, 160) : null });
+    log('operator_look', { look: n, ms: Date.now() - tLook, ...(early ? { ahead: Date.now() - early.at } : {}), ran: st.ran.length, done: !!st.done, handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 160) : failed ? String(failed?.message ?? failed).slice(0, 160) : null });
     if (signal?.aborted) return { outcome: 'stopped', did, error, looks: n, first };
+    // The look worked out ahead failed before anything ran from it: look again now, as if there'd been none.
+    if (early && failed && !st.ran.length) { ahead = null; n--; continue; }
     if (failed) return { outcome: 'handoff', did, error: String(failed?.message ?? failed), looks: n, first };
     if (st.handoff) return { outcome: 'handoff', did, error, looks: n, first };
     if (st.error) { error = `${opLabel(st.error.step)}: ${st.error.message}`; continue; }
@@ -156,4 +164,31 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     if (!st.ran.length) return { outcome: 'handoff', did, error, looks: n, first }; // wrote nothing it could run
   }
   return { outcome: 'handoff', did, error, looks: OP_TURNS, first };
+}
+
+/**
+ * A first look worked out ahead, while the words are still coming: { words, at, attach(onText, signal), abort() }.
+ * start(onText, signal) runs the look and the model call; nothing is run from it. attach() replays what came so far
+ * and then the rest as it arrives, and resolves when the call ends (rejects if it failed). Only one attach.
+ */
+export function createAhead({ words, start, now = () => Date.now() }) {
+  const ctl = new AbortController(), chunks = [];
+  let sub = null, ended = false, failed = null, wake = null;
+  const finished = new Promise((res) => { wake = res; });
+  start((d) => { chunks.push(d); sub?.(d); }, ctl.signal).then(() => { ended = true; wake(); }, (e) => { failed = e; ended = true; wake(); });
+  return {
+    words, at: now(),
+    get ended() { return ended; },
+    get failed() { return failed; },
+    async attach(onText, signal) {
+      for (const d of chunks) onText(d);
+      sub = onText;
+      const stop = () => ctl.abort();
+      signal?.addEventListener?.('abort', stop, { once: true });
+      await finished;
+      signal?.removeEventListener?.('abort', stop);
+      if (failed) throw failed;
+    },
+    abort() { ctl.abort(); },
+  };
 }
