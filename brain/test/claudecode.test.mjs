@@ -123,6 +123,33 @@ assert.deepEqual(stopTypes, ['agent_done']);
 assert.equal(stopper.calls.interrupts, 1, 'Claude Code is interrupted');
 assert.equal(stopped.getMessages().at(-1).content[0].isError, true, 'the open tool call is closed');
 
+// done:true (a tool result with endRun): the run ends right after the tool, with no model call after it. Claude Code
+// is interrupted before its next answer, and whatever it started is dropped.
+{
+  const finisher = fakeQuery(async function* (ctx) {
+    await ctx.nextInput();
+    yield { type: 'system', subtype: 'init', session_id: SESSION };
+    yield { type: 'assistant', parent_tool_use_id: null, message: { id: 'f1', model: 'm', content: [{ type: 'tool_use', id: 't1', name: 'mcp__gg__click', input: {} }] } };
+    yield ev({ type: 'message_stop' });
+    const called = await ctx.rpc('tools/call', { name: 'click', arguments: {}, _meta: { 'claudecode/toolUseId': 't1' } });
+    assert.deepEqual(called.result.content, [{ type: 'text', text: 'Clicked.' }], 'Claude Code gets the result as usual');
+    yield { type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'Clicked.' }] }] } };
+    yield { type: 'assistant', parent_tool_use_id: null, message: { id: 'f2', model: 'm', content: [{ type: 'text', text: 'Done!' }] } };
+    yield { type: 'result', subtype: 'error_during_execution', errors: [] };
+  });
+  const click = { name: 'click', description: 'Click', parameters: z.object({}), execute: async () => ({ content: 'Clicked.', endRun: true }) };
+  const a = new ClaudeCodeAgent({ model: 'm', system: 's', tools: [click], executable: '/bin/claude', cwd: '/', env: {}, query: finisher.query, onRateLimit: () => {} });
+  const seen = [];
+  for await (const e of agentEvents(a.prompt('click it'))) seen.push(e.type);
+  assert.deepEqual(seen, ['turn_end', 'tool_call_start', 'tool_call_end', 'checkpoint', 'agent_done'], 'nothing after the finishing tool');
+  assert.equal(finisher.calls.interrupts, 1, 'Claude Code is stopped before its next answer');
+  const kept = a.getMessages();
+  assert.equal(kept.at(-1).role, 'tool', 'the history ends with the tool result');
+  assert.equal(kept.at(-1).content[0].content, 'Clicked.');
+  assert.equal('endRun' in kept.at(-1).content[0], false, 'endRun is never saved');
+  assert.ok(!JSON.stringify(kept).includes('Done!'), 'the cut-off answer is dropped');
+}
+
 // Warm spare: once a run ends, the next one's Claude Code is started ahead (same options, the session to resume)
 // and the next prompt takes it instead of starting one; its tools still go through our bridge.
 {
