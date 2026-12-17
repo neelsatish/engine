@@ -11,6 +11,7 @@ import { codexModels, probeCodex, resolveCodex } from './codex.mjs';
 import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, toolLog } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
 import { agentEvents, stallWatch } from './agentstream.mjs';
+import { WARM_TEXT, inertTools, shouldWarm } from './warm.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
 import {
   AUTH_PROVIDERS, AuthStorage, OPENAI_CHATGPT_KEY, apiKeyStorageKeys, claudeCodeEnv, dualAuthProvider, ensureClaudeCodeBinary, getAuthStorageKeys, getContextWindow, getDefaultModel, getModel,
@@ -886,8 +887,9 @@ const stripLive = (text) => (typeof text === 'string' && text.startsWith(LIVE_OP
 // { block, sig } where sig names the memory section it carries (null: none), relies the one it leaves to an older message.
 const liveBlocks = new Map();
 const sigOf = (t) => createHash('sha256').update(t).digest('hex').slice(0, 8);
-/** Puts each request's live block on it: the newest gets one made now, older ones keep theirs. */
-function withLive(msgs) {
+/** Puts each request's live block on it: the newest gets one made now, older ones keep theirs.
+ *  warm: a cache warm-up's own message (the newest) is left as it is and nothing new is made. */
+function withLive(msgs, { warm = false } = {}) {
   let last = -1;
   for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { last = i; break; }
   if (last < 0) return msgs;
@@ -900,6 +902,7 @@ function withLive(msgs) {
   for (let i = last - 1; i >= 0 && !carried; i--) if (msgs[i].role === 'user') carried = liveBlocks.get(keyOf(cleanOf(msgs[i])))?.sig ?? null;
   return msgs.map((m, i) => {
     if (m.role !== 'user') return m;
+    if (warm && i === last) return m;
     const clean = cleanOf(m), key = keyOf(clean);
     if (i !== last && !liveBlocks.has(key)) return clean === m.content ? m : { ...m, content: clean };
     const had = liveBlocks.get(key);
@@ -946,7 +949,10 @@ let session = null;
 // The last conversation: it carries on until New conversation (old turns are folded into a summary, not cut off).
 // Requests (and reminders due at launch) wait for it, so they continue it instead of starting a new one.
 const resumed = loadLatestSession().then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
-const BUDGET_CAP = 120_000;
+// Tokens of history per request (ENGINE_BUDGET overrides). Every token here is read again on each model call, and all
+// of it from scratch after a pause (the prompt cache has expired), so it stays small: old turns are folded into a
+// summary at 75 % of it (compactTrigger) and the newest ~9K tokens are kept as they were.
+const BUDGET_CAP = Number(process.env.ENGINE_BUDGET) || 48_000;
 // Tokens per request: kept tight for a quick reply out loud. The ChatGPT plan has its own windows (accountId).
 let credsAccountId;
 const requestBudget = () => Math.min(config.lite ? LITE_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
@@ -1000,6 +1006,8 @@ async function agentModel(override) {
   };
 }
 let agentRoute = null;
+// What the chat agent sends before the history (API route only), so a cache warm-up sends exactly the same.
+let agentPrefix = null;
 // The chat's thinking level (null: off); side calls never think harder than this.
 const CHAT_THINKING = process.env.ENGINE_THINKING === 'off' ? null : process.env.ENGINE_THINKING || 'low';
 // How hard a model thinks: the effort set for its slot (the default, a heavy job, a backup), within what it supports.
@@ -1018,11 +1026,13 @@ function makeAgent(cc) {
   const prior = forProvider(session?.messages ?? [], session?.provider, config.provider);
   if (session) { session.provider = config.provider; session.model = config.model; }
   agentRoute = cc ? 'claude-code' : 'api';
+  const sent = { system: system(), tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools };
+  agentPrefix = cc ? null : { ...sent, model: config.model, provider: config.provider, thinking: thinkingFor(routed?.slot ?? 'default', config.provider, config.model) };
   const common = {
     model: config.model,
-    system: system(),
+    system: sent.system,
     priorMessages: prior,
-    tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools,
+    tools: sent.tools,
     maxTurns: config.lite ? LITE_TURNS : 24,
     transformContext: (msgs, o) => {
       const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
@@ -1059,6 +1069,38 @@ function makeAgent(cc) {
   });
 }
 let credsBaseUrl;
+let lastCallAt = 0, lastWarmAt = 0;
+// After a pause, one tiny request with the chat's own prefix (tools, system prompt, history), sent while they talk,
+// so the real request reads that prefix from the prompt cache instead of from scratch (warm.mjs). It stops at its
+// first streamed token: by then the prefix has been read. Its tools are inert, and nothing it says is kept or shown.
+async function warmCache() {
+  const p = agentPrefix, s = session;
+  if (!p || !agent || agentRoute !== 'api' || p.model !== config.model || p.provider !== config.provider) return;
+  const history = agent.getMessages();
+  if (!shouldWarm({ lastCall: lastCallAt, lastWarm: lastWarmAt, messages: history.length, busy })) return;
+  lastWarmAt = Date.now();
+  const ctl = new AbortController(), t0 = Date.now(), stop = setTimeout(() => ctl.abort(), 20_000);
+  let first = null;
+  try {
+    const warm = new Agent({
+      model: p.model, provider: p.provider, system: p.system, tools: inertTools(p.tools), thinking: p.thinking,
+      priorMessages: history, maxTurns: 1, maxTokens: 16, signal: ctl.signal,
+      transformContext: (msgs) => withLive(fitContext(msgs, { budgetTokens: requestBudget() }), { warm: true }),
+      cacheRetention: 'long',
+      promptCacheKey: s?.id ? `engine-${s.id}` : undefined,
+      transportSessionId: s?.id ? `engine-${s.id}` : undefined,
+      resolveCredentials: async () => { const c = await credsFor(); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
+      baseUrl: credsBaseUrl,
+    });
+    for await (const e of agentEvents(warm.prompt(WARM_TEXT))) {
+      if (/_delta$|^tool_call_start$|^turn_end$/.test(e.type ?? '')) { first = Date.now() - t0; ctl.abort(); break; }
+      if (e.type === 'error') throw e.error;
+    }
+    logLine('cache_warm', { session: s?.id, ms: first ?? Date.now() - t0, messages: history.length });
+  } catch (e) {
+    if (first == null) logLine('cache_warm_failed', { session: s?.id, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 200) });
+  } finally { clearTimeout(stop); }
+}
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
@@ -1382,7 +1424,7 @@ async function readyAgent() {
 // About to be asked (talk keys down, the ask bubble open): Claude Code starts now instead of after the words
 // arrive. Queued like a request, so it never swaps the agent under one that's running.
 function warmUp() {
-  running = running.then(async () => { if (!busy && !(await readyAgent())) agent?.warm?.(); }).catch(() => {});
+  running = running.then(async () => { if (!busy && !(await readyAgent())) { agent?.warm?.(); warmCache().catch(() => {}); } }).catch(() => {});
 }
 // The front window, looked up when the talk keys are let go: the words take a moment more to arrive.
 let frontSoon = null;
@@ -1678,6 +1720,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         const u = e.usage ?? {};
         const seen = (u.inputTokens ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
         if (seen) lastInput = { session: session?.id, tokens: seen, measured: true };
+        lastCallAt = Date.now();
         use.calls++; use.in += u.inputTokens ?? 0; use.cacheRead += u.cacheRead ?? 0; use.cacheWrite += u.cacheWrite ?? 0; use.out += u.outputTokens ?? 0;
         if (process.env.ENGINE_USAGE) console.error(`[usage] in=${u.inputTokens ?? '?'} cacheRead=${u.cacheRead ?? 0} cacheWrite=${u.cacheWrite ?? 0} out=${u.outputTokens ?? '?'}`);
       }
