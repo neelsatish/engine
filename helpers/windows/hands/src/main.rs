@@ -12,6 +12,7 @@
 //   engine-hands find-text <target> <text> [scroll]
 //   engine-hands ocr-find <target> <text> [all]
 //   engine-hands refine '[[x,y,w,h],…]' [window:<id>]
+//   engine-hands open <target>                an app (by name), link or file, without PowerShell (launch.rs)
 //   engine-hands act <json>                   {"app":"Notepad","steps":[{"do":"fill","field":"Text editor","text":"hi"}]}
 //   engine-hands serve                        stays running: one JSON array of arguments per stdin line, each
 //                                             answered by its one JSON line on stdout (no start-up per command)
@@ -35,6 +36,8 @@ mod capture;
 mod escwatch;
 #[cfg(windows)]
 mod feed;
+#[cfg(windows)]
+mod launch;
 #[cfg(windows)]
 mod ocr;
 #[cfg(windows)]
@@ -130,6 +133,7 @@ fn serve() -> ! {
         }
     }));
     escwatch::start();
+    launch::warm();
     // stdin is read on a thread of its own, so a "cancel" line reaches a command that's still running.
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -330,6 +334,7 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             let (exact, rest): (Vec<Value>, Vec<Value>) = all.into_iter().partition(|m| logic::text_fold(m["text"].as_str().unwrap_or("").trim()) == ql);
             out(json!({ "ok": true, "matches": exact.into_iter().chain(rest).take(8).collect::<Vec<_>>() }))
         }
+        "open" => out(launch::open(arg(1).unwrap_or(""))),
         "act" => {
             let Some(plan) = arg(1) else { fail("bad plan") };
             act::act(plan)

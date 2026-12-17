@@ -47,7 +47,20 @@ export const run = (cmd, args, { onLine, ...opts } = {}) => new Promise((res) =>
 // Windows "open": Start-Process gets the target (and the app to open it in) through environment variables, so
 // nothing in them is ever parsed as a command (cmd's start split URLs at "&", and quotes in names broke it). Names
 // Start-Process can't start are found like the Start menu would (winapps.mjs).
-export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', WIN_OPEN_ENCODED], { env: { ...process.env, ENGINE_OPEN: target, ENGINE_OPEN_APP: app } });
+// Without an app to open it in, the hands helper opens it first (launch.rs: no PowerShell start-up, about half a second
+// saved on every "open Discord"); only what it can't find (Store apps, near names) goes to WIN_OPEN.
+// ENGINE_NATIVE_OPEN=0 always uses WIN_OPEN.
+const psOpen = (target, app) => run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', WIN_OPEN_ENCODED], { env: { ...process.env, ENGINE_OPEN: target, ENGINE_OPEN_APP: app } });
+export const winOpen = async (target, app = '') => {
+  if (!app && HANDS && !HANDS.endsWith('.mjs') && process.env.ENGINE_NATIVE_OPEN !== '0') {
+    const r = await runHands(['open', String(target)], { timeout: 8000 });
+    let o = null;
+    try { o = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* an older helper, or it ended */ }
+    if (!r.err && o?.ok) return { err: null, stdout: '', stderr: '' };
+    handsLog('open_fallback', { error: String(o?.error ?? r.err?.message ?? '').slice(0, 200) });
+  }
+  return psOpen(target, app);
+};
 // run_command's shell. Windows: cmd /d /s /c "…" passed as is (what Node's shell: true does); handed over as a plain
 // argument, Node escaped its quotes as \" which cmd doesn't read, so any command with quotes in it broke.
 export const shellFor = (command, platform = process.platform, env = process.env) => (platform === 'win32'

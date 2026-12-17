@@ -1561,6 +1561,7 @@ async function runFastAct(text) {
       return typeof r === 'string' ? r : '';
     },
     label: (st) => (st.text ? `${st.do} "${st.text.slice(0, 40)}"` : st.key ? `key ${st.key}` : st.do),
+    signal: ctl.signal,
   });
   let failed = null;
   try {
@@ -1568,12 +1569,14 @@ async function runFastAct(text) {
     await streamOnce({ ...(await sideRoute()), model: config.model, signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(25_000)]), system: fastActSystem(userName),
       content: [{ type: 'text', text: `${userName} said: "${text}"\n(${seen.caption})` }, ...seen.images], onText: (d) => runner.push(d) });
   } catch (e) { failed = e; }
-  const st = await runner.end();
+  // Stopped, timed out or cut off: what's queued doesn't run (the full agent finishes from what did).
+  if (failed || ctl.signal.aborted) runner.cancel();
+  const st = await runner.end({ complete: !failed && !ctl.signal.aborted });
   busy = false; if (controller === ctl) controller = null;
   ui({ kind: 'agent', e: { type: 'done' } });
   menu();
   const stopped = ctl.signal.aborted;
-  logLine('fast_act', { turn, ms: Date.now() - t0, first, steps: st.ran.length, handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 200) : failed ? String(failed?.message ?? failed).slice(0, 200) : null, stopped });
+  logLine('fast_act', { turn, ms: Date.now() - t0, first, steps: st.ran.length, ...(st.skipped ? { skipped: st.skipped } : {}), handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 200) : failed ? String(failed?.message ?? failed).slice(0, 200) : null, stopped });
   if (stopped) return true;
   if (!st.ran.length) return false; // declined, or nothing worked: the full agent does it
   activity.asked(text);

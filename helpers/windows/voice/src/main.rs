@@ -155,11 +155,31 @@ const SESSION_COOLDOWN: f64 = 0.25;
 // A release must last this long to count, so one glitchy frame of key state can't end a session.
 const RELEASE_DEBOUNCE: f64 = 0.09;
 const PAUSE_ENDS: f64 = 1.5;
+// Hands-free, a take that already reads as a finished sentence ends after this much quiet instead (pause_ends).
+const SENTENCE_ENDS: f64 = 0.9;
 const MAX_SESSION: f64 = 60.0;
 // Keep the mic open a moment after release so a word said while letting go isn't clipped.
 const TAIL: f64 = 0.3;
 const FINAL_TIMEOUT: f64 = 30.0;
+// Live reads come as often as the model keeps up (read_every): twice the last read's time, never more often than
+// READ_FASTEST or less often than READ_EVERY, so a slow PC reads as before and the model is busy at most half the time.
 const READ_EVERY: f64 = 0.8;
+const READ_FASTEST: f64 = 0.35;
+
+fn read_every(cost: f64) -> f64 {
+    (cost * 2.0).clamp(READ_FASTEST, READ_EVERY)
+}
+
+// Words a sentence doesn't end on: "open Chrome and." is someone still talking.
+const GOES_ON: &[&str] = &["and", "then", "or", "but", "to", "the", "a", "an", "in", "on", "with", "for", "of", "so", "because", "um", "uh", "like", "my", "into", "at"];
+
+/// How long a quiet spell ends a hands-free take: shorter once what was heard ends a sentence (". ? !", not on a word
+/// like "and" or "then"), the full PAUSE_ENDS while it's mid-thought.
+fn pause_ends(text: &str) -> f64 {
+    let t = text.trim_end();
+    let last = t.trim_end_matches(['.', '?', '!']).rsplit(' ').next().unwrap_or("").to_lowercase();
+    if t.ends_with(['.', '?', '!']) && !t.ends_with("...") && !GOES_ON.contains(&last.as_str()) { SENTENCE_ENDS } else { PAUSE_ENDS }
+}
 // Parakeet makes up words ("Thank you.") from silence, so a take is only read once the mic heard a voice:
 // about -49 dBFS, above room noise and below quiet speech.
 const SPEECH_LEVEL: f64 = 0.15;
@@ -236,6 +256,8 @@ struct Voice {
     engine_error: Option<String>,
     reading: bool,
     read_at: f64,
+    /// How long the last live read took (read_every).
+    read_cost: f64,
     read_len: usize,
     // How much of the take had come in when its words last changed.
     heard_len: usize,
@@ -298,6 +320,7 @@ impl Voice {
             engine_error: None,
             reading: false,
             read_at: 0.0,
+            read_cost: 0.2,
             read_len: 0,
             heard_len: 0,
             tail_until: None,
@@ -455,7 +478,7 @@ impl Voice {
                 }
                 let quiet = now - self.heard_at.max(self.voice_at);
                 let stale = self.read_len.saturating_sub(self.heard_len) as f64 / RATE as f64;
-                if !self.best.is_empty() && quiet > PAUSE_ENDS {
+                if !self.best.is_empty() && quiet > pause_ends(&self.best) {
                     self.end("pause", now);
                     self.finish();
                 } else if !self.best.is_empty() && stale > STALE_ENDS {
@@ -546,7 +569,7 @@ impl Voice {
     // While listening: re-read the whole take now and then, for live text and pause detection.
     fn maybe_read(&mut self, now: f64) {
         let Some(engine) = &self.engine else { return };
-        if !self.spoke || self.reading || now - self.read_at < READ_EVERY {
+        if !self.spoke || self.reading || now - self.read_at < read_every(self.read_cost) {
             return;
         }
         let audio = self.buf.lock().unwrap().clone();
@@ -592,6 +615,7 @@ impl Voice {
         }
         if !last {
             self.reading = false;
+            self.read_cost = (self.now() - self.read_at).max(0.0);
         }
         // A take started by the wake phrase: the phrase itself isn't part of what was said.
         let text = if self.woke && !text.is_empty() { self.wake.match_rest(&text).unwrap_or_else(|| wake::dropping(self.wake_words, &text)) } else { text };
@@ -1191,6 +1215,23 @@ mod tests {
         let (jobs, jrx) = mpsc::channel();
         let (tx, _events) = mpsc::channel();
         (Voice::new(Some(jobs), Some(wav.clone()), tx), jrx, wav)
+    }
+
+    #[test]
+    fn live_reads_keep_pace_with_the_model() {
+        assert_eq!(read_every(0.1), READ_FASTEST, "a quick model reads about three times a second");
+        assert_eq!(read_every(0.3), 0.6);
+        assert_eq!(read_every(2.0), READ_EVERY, "a slow PC reads no more often than before");
+    }
+
+    #[test]
+    fn a_finished_sentence_ends_the_take_sooner() {
+        assert_eq!(pause_ends("Open Discord."), SENTENCE_ENDS);
+        assert_eq!(pause_ends("What time is it?"), SENTENCE_ENDS);
+        assert_eq!(pause_ends("Open Chrome and."), PAUSE_ENDS, "still talking");
+        assert_eq!(pause_ends("Open Chrome, then."), PAUSE_ENDS);
+        assert_eq!(pause_ends("Open Chrome"), PAUSE_ENDS, "no sentence end yet");
+        assert_eq!(pause_ends("So I was thinking..."), PAUSE_ENDS);
     }
 
     #[test]

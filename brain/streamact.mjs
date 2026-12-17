@@ -33,10 +33,12 @@ export function parseStepLine(line) {
 /**
  * Runs steps as lines arrive. run(step) → Promise<string> (act_in_app's result) and throws when the step failed.
  * push(delta) with each piece of text; end() once the text is complete → { ran: [labels], handoff, error, results }.
+ * Stop (signal aborted) or cancel() (the model timed out or its stream broke): steps not yet started never run, and
+ * end({ complete: false }) leaves a last line that came without its newline alone (it may be cut off).
  */
-export function createLineRunner({ run, label = (s) => s.do }) {
+export function createLineRunner({ run, label = (s) => s.do, signal = null }) {
   let buf = '', chain = Promise.resolve(), stopped = false;
-  const st = { ran: [], handoff: false, error: null, results: [], lines: 0 };
+  const st = { ran: [], handoff: false, error: null, results: [], lines: 0, skipped: 0, dropped: false };
   const take = (line) => {
     if (stopped) return;
     const p = parseStepLine(line);
@@ -47,7 +49,7 @@ export function createLineRunner({ run, label = (s) => s.do }) {
     if (++st.lines > MAX_STEPS) { stopped = true; return; }
     const step = p.step;
     chain = chain.then(async () => {
-      if (st.error) return;
+      if (st.error || st.dropped || signal?.aborted) { st.skipped++; return; }
       try { st.results.push(await run(step)); st.ran.push(label(step)); } catch (e) { st.error = { step, message: String(e?.message ?? e) }; stopped = true; }
     });
   };
@@ -56,7 +58,9 @@ export function createLineRunner({ run, label = (s) => s.do }) {
       buf += delta;
       for (let k; (k = buf.indexOf('\n')) >= 0; buf = buf.slice(k + 1)) take(buf.slice(0, k));
     },
-    async end() { if (buf.trim()) take(buf); buf = ''; await chain; return st; },
+    async end({ complete = true } = {}) { if (complete && buf.trim() && !signal?.aborted) take(buf); buf = ''; await chain; return st; },
+    /** Nothing more runs: queued steps are dropped (the one running finishes or is stopped by its own signal). */
+    cancel() { stopped = true; st.dropped = true; },
     get started() { return st.lines > 0; },
   };
 }
