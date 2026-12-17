@@ -8,7 +8,14 @@
 // what was said, as on macOS (Windows only). On Wayland no app can watch the keyboard, so there {"cmd":"toggle"}
 // (sent for `engine --talk`, which people bind to a key) starts a take, and sends it when it comes again or on a
 // pause. With the wake word on, the mic stays open between takes and each thing said is read once, on this PC, for
-// "Hey Engine" (wake.rs); hearing it starts a hands-free take. Exits when stdin closes.
+// "Hey Engine" (wake.rs); hearing it starts a hands-free take. A listening session (two quick taps of the talk keys, or
+// {"cmd":"session","on":true}) keeps the mic open the same way, and anything said starts a take by itself, with no key
+// and no phrase: Skydive's "turn it on once and talk". Engine decides whether each thing said was meant for it.
+// Live mode ({"cmd":"live_mode"}, as on macOS): a tap of the talk keys is reported as {"type":"live_toggle"} (Engine
+// opens or hangs up a Gemini Live call) instead of starting a take, the wake word as {"type":"live_wake"}, and
+// {"cmd":"live_capture"} streams the open call's mic as {"type":"pcm","data":…} (16 kHz 16-bit mono, base64, about
+// every 100 ms). There's no echo cancelling here: Engine drops the mic while the call's voice plays (livecall.mjs).
+// Exits when stdin closes.
 //
 // engine-voice --model <dir> [--chord control,option]   normal use (Engine starts it)
 // engine-voice --perms                                   prints {"type":"perms","mic":…}
@@ -141,6 +148,10 @@ enum Phase {
 }
 
 const TAP_LIMIT: f64 = 0.25;
+// A second press of the talk keys this soon after a tap, with nothing said yet, turns the listening session on or off.
+const DOUBLE_TAP: f64 = 0.6;
+// In a listening session the mic opens again this soon after a take (the wake word waits WAKE_COOLDOWN).
+const SESSION_COOLDOWN: f64 = 0.25;
 // A release must last this long to count, so one glitchy frame of key state can't end a session.
 const RELEASE_DEBOUNCE: f64 = 0.09;
 const PAUSE_ENDS: f64 = 1.5;
@@ -250,6 +261,14 @@ struct Voice {
     // This take was started by the phrase, which took this many words: they aren't part of what was said.
     woke: bool,
     wake_words: usize,
+    // The listening session: on, held off while Engine speaks (so it never hears itself), and whether this take
+    // was started by it (no "I didn't hear you" for it, and Engine checks it was meant for it).
+    session: bool,
+    session_hold: bool,
+    session_take: bool,
+    // Live mode, and whether the open call wants the mic now.
+    live_mode: bool,
+    live_capture: bool,
     tx: Sender<Ev>,
     t0: Instant,
 }
@@ -299,6 +318,11 @@ impl Voice {
             wake_reading: false,
             woke: false,
             wake_words: 0,
+            session: false,
+            session_hold: false,
+            session_take: false,
+            live_mode: false,
+            live_capture: false,
             tx,
             t0: Instant::now(),
         }
@@ -322,6 +346,9 @@ impl Voice {
 
     fn tick(&mut self) {
         let now = self.now();
+        if self.live_capture {
+            self.send_pcm();
+        }
         self.tick_keys(now, keys::held());
         self.ink.set_armed(matches!(self.phase, Phase::Armed | Phase::Holding), now);
         self.ink.follow(now);
@@ -360,6 +387,15 @@ impl Voice {
         };
 
         match self.phase {
+            // Live mode: a tap opens or hangs up the call (Engine decides which); nothing is recorded here.
+            Phase::Idle if self.live_mode => {
+                if chord && !prev && !self.blocked {
+                    self.blocked = true;
+                    emit(json!({ "type": "live_toggle" }));
+                } else if !self.live_capture && self.wake_allowed(now) {
+                    self.start_wake(now);
+                }
+            }
             Phase::Idle => {
                 if chord && !prev && !self.blocked {
                     self.arm(now);
@@ -368,10 +404,14 @@ impl Voice {
                 }
             }
             Phase::Wake => {
-                if chord && !prev && !self.blocked {
+                if chord && !prev && !self.blocked && self.live_mode {
+                    self.stop_wake();
+                    self.blocked = true;
+                    emit(json!({ "type": "live_toggle" }));
+                } else if chord && !prev && !self.blocked {
                     self.stop_wake();
                     self.arm(now);
-                } else if !self.wake_on || self.wake_hold {
+                } else if !(self.wake_on || self.session) || self.held() {
                     self.stop_wake();
                 }
             }
@@ -399,6 +439,14 @@ impl Voice {
                 }
             }
             Phase::HandsFree => {
+                // A quick second tap with nothing said: the listening session goes on (or off).
+                if chord && !prev && !self.blocked && !self.session_take && self.best.is_empty() && now - self.listen_at < DOUBLE_TAP {
+                    self.end("double tap", now);
+                    self.cancel();
+                    self.blocked = true;
+                    self.set_session(!self.session);
+                    return;
+                }
                 // Pressing again switches to push-to-talk; letting go then sends.
                 if chord && !prev && !self.blocked {
                     self.phase = Phase::Holding;
@@ -515,7 +563,7 @@ impl Voice {
             return;
         }
         let shown = self.phase != Phase::Armed;
-        self.report_empty = shown;
+        self.report_empty = shown && !self.session_take;
         self.phase = Phase::Finishing;
         self.finish_at = self.now();
         self.ink.capture(self.now());
@@ -596,13 +644,17 @@ impl Voice {
         self.take += 1;
         self.phase = Phase::Idle;
         self.woke = false;
-        self.wake_cooldown_until = self.now() + WAKE_COOLDOWN;
+        let from_session = std::mem::take(&mut self.session_take);
+        self.wake_cooldown_until = self.now() + if self.session { SESSION_COOLDOWN } else { WAKE_COOLDOWN };
         let text = self.best.trim().to_string();
         let area = self.ink.take();
         if !text.is_empty() {
             // What was circled on screen while talking rides along with the words.
             let ms = ((self.now() - self.finish_at) * 1000.0).round().max(0.0);
             let mut msg = json!({ "type": "final", "text": text, "ms": ms as u64, "via": "parakeet" });
+            if from_session {
+                msg["session"] = true.into();
+            }
             if let Some(a) = area {
                 msg["area"] = a;
                 log("sent what was said, with the circled area");
@@ -633,7 +685,8 @@ impl Voice {
         self.report_empty = false;
         let now = self.now();
         self.woke = false;
-        self.wake_cooldown_until = now + WAKE_COOLDOWN;
+        self.session_take = false;
+        self.wake_cooldown_until = now + if self.session { SESSION_COOLDOWN } else { WAKE_COOLDOWN };
         self.ink.clear(now);
         emit(json!({ "type": "state", "state": "idle", "cancelled": true }));
     }
@@ -696,14 +749,137 @@ impl Voice {
             log(if on { "wake: paused while Engine answers" } else { "wake: resumed" });
         }
         self.wake_hold = on;
-        if on {
+        if self.held() {
             self.stop_wake();
         }
     }
 
+    /// Not listening between takes right now: Engine is answering (the wake word), or speaking (a session, which
+    /// otherwise keeps listening while Engine works, so they can add to or change what they asked).
+    fn held(&self) -> bool {
+        if self.session {
+            self.session_hold
+        } else {
+            self.wake_hold
+        }
+    }
+
+    fn set_live_mode(&mut self, on: bool) {
+        if on == self.live_mode {
+            return;
+        }
+        if self.phase == Phase::Wake {
+            self.stop_wake();
+        } else if self.phase != Phase::Idle {
+            self.cancel();
+        }
+        if !on {
+            self.set_live_capture(false);
+        }
+        self.live_mode = on;
+        log(&format!("live mode {}", if on { "on" } else { "off" }));
+    }
+
+    fn set_live_capture(&mut self, on: bool) {
+        if on == self.live_capture {
+            return;
+        }
+        if on && !self.live_mode {
+            return log("live capture refused: not in live mode");
+        }
+        if on {
+            if self.phase == Phase::Wake {
+                self.stop_wake();
+            }
+            if !keys::mic_allowed() {
+                emit(json!({ "type": "error", "code": "live_mic", "reason": "permission" }));
+                return;
+            }
+            if let Err(e) = self.open_audio() {
+                emit(json!({ "type": "error", "code": "live_mic", "reason": "failed", "message": e.detail }));
+                return;
+            }
+            self.live_capture = true;
+            log("live mic: on");
+        } else {
+            self.live_capture = false;
+            if self.phase == Phase::Idle {
+                self.stop_audio();
+                self.buf.lock().unwrap().clear();
+            }
+            log("live mic: off");
+        }
+    }
+
+    // The call's mic so far, as 16-bit PCM, once there's at least 100 ms of it.
+    fn send_pcm(&mut self) {
+        let audio = {
+            let mut buf = self.buf.lock().unwrap();
+            if buf.len() < RATE as usize / 10 {
+                return;
+            }
+            std::mem::take(&mut *buf)
+        };
+        let mut bytes = Vec::with_capacity(audio.len() * 2);
+        for x in audio {
+            bytes.extend_from_slice(&((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        }
+        emit(json!({ "type": "pcm", "data": base64(&bytes) }));
+    }
+
+    fn set_session(&mut self, on: bool) {
+        if on == self.session {
+            return;
+        }
+        self.session = on;
+        self.session_hold = false;
+        log(if on { "session: listening" } else { "session: off" });
+        emit(json!({ "type": "session", "on": on }));
+        if on {
+            self.wake_drops = 0;
+            self.wake_retry_at = 0.0;
+            self.wake_cooldown_until = 0.0;
+        } else if !self.wake_on || self.wake_hold {
+            self.stop_wake();
+        }
+    }
+
+    fn set_session_hold(&mut self, on: bool) {
+        self.session_hold = on;
+        if self.held() {
+            self.stop_wake();
+        }
+    }
+
+    // A session's mic heard a voice: that's the start of a take, from where the voice began.
+    fn begin_session_take(&mut self, now: f64) {
+        let start = self.utter.take().unwrap_or(0);
+        {
+            let mut buf = self.buf.lock().unwrap();
+            let cut = start.min(buf.len());
+            buf.drain(..cut);
+        }
+        self.woke = false;
+        self.session_take = true;
+        self.phase = Phase::HandsFree;
+        self.nothing_wait = 3.0;
+        self.chord_at = now;
+        self.take += 1;
+        self.spoke = true;
+        self.reading = false;
+        self.read_len = 0;
+        self.heard_len = 0;
+        self.best.clear();
+        self.blocked = false;
+        self.show_listening("session", now);
+    }
+
     // Never asks for anything: wake listening starts only once the model is there and the mic is allowed.
     fn wake_allowed(&mut self, now: f64) -> bool {
-        if !self.wake_on || self.wake_hold || self.engine.is_none() || now < self.wake_cooldown_until || now < self.wake_retry_at {
+        if self.live_capture || (self.live_mode && self.session) {
+            return false;
+        }
+        if !(self.wake_on || self.session) || self.held() || self.engine.is_none() || now < self.wake_cooldown_until || now < self.wake_retry_at {
             return false;
         }
         if !keys::mic_allowed() {
@@ -759,6 +935,9 @@ impl Voice {
 
     // Reads each thing said once, and keeps only the last moment of sound while nobody talks.
     fn tick_wake(&mut self, now: f64) {
+        if self.session && self.utter.is_some() {
+            return self.begin_session_take(now);
+        }
         let quiet = now - self.voice_at >= WAKE_PAUSE;
         if let Some(start) = self.utter {
             if !self.utter_read && !self.wake_reading && (quiet || now - self.utter_at >= WAKE_LONGEST) {
@@ -801,6 +980,13 @@ impl Voice {
         };
         log(&format!("wake: heard the phrase (distance {})", scan.distance.unwrap_or(0)));
         let now = self.now();
+        if self.live_mode {
+            // Live: the phrase opens a call, which listens itself.
+            self.stop_wake();
+            self.wake_cooldown_until = now + WAKE_COOLDOWN;
+            emit(json!({ "type": "live_wake" }));
+            return;
+        }
         // Same mic, same buffer from where the phrase began: the rest of the sentence is already the take's start.
         let start = self.utter.take().unwrap_or(0);
         {
@@ -845,6 +1031,11 @@ impl Voice {
                 }
                 // Engine is answering or speaking: don't listen for the phrase (it mustn't wake itself).
                 Some("wake_hold") => self.set_wake_hold(msg.get("on").and_then(Value::as_bool) == Some(true)),
+                // The listening session on or off (the panel or tray), and held off while Engine speaks.
+                Some("live_mode") => self.set_live_mode(msg.get("on").and_then(Value::as_bool) == Some(true)),
+                Some("live_capture") => self.set_live_capture(msg.get("on").and_then(Value::as_bool) == Some(true)),
+                Some("session") => self.set_session(msg.get("on").and_then(Value::as_bool) == Some(true)),
+                Some("session_hold") => self.set_session_hold(msg.get("on").and_then(Value::as_bool) == Some(true)),
                 Some("chord") => {
                     let mods: Vec<String> = msg.get("mods").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
                     self.set_chord(&mods);
@@ -875,6 +1066,23 @@ impl Voice {
         }
         false
     }
+}
+
+/// Standard base64 (with padding), for the Live call's mic frames.
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 fn arg(args: &[String], name: &str) -> Option<String> {
@@ -1115,6 +1323,56 @@ mod tests {
         v.tick();
         assert!(jobs.try_recv().is_err(), "one read per thing said, and one at a time");
         job
+    }
+
+    #[test]
+    fn base64_matches_the_standard() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(&[1, 0, 2, 0]), "AQACAA==");
+    }
+
+    #[test]
+    fn live_mode_streams_the_mic_as_pcm() {
+        let (mut v, _jobs, wav) = voice();
+        wake_cmd(&mut v, "live_capture", true);
+        assert!(!v.live_capture, "only in live mode");
+        wake_cmd(&mut v, "live_mode", true);
+        wake_cmd(&mut v, "live_capture", true);
+        assert!(v.live_capture && v.source.is_some(), "the call's mic is open");
+        v.tick();
+        assert_eq!(v.phase, Phase::Idle, "no take, no wake listening meanwhile");
+        wake_cmd(&mut v, "live_capture", false);
+        assert!(v.source.is_none(), "closed again");
+        let _ = std::fs::remove_file(wav);
+    }
+
+    #[test]
+    fn a_listening_session_starts_a_take_on_any_voice() {
+        let (mut v, _jobs, wav) = voice();
+        wake_cmd(&mut v, "session", true);
+        v.tick();
+        assert_eq!(v.phase, Phase::Wake, "the session keeps the mic open");
+        v.floor = NoiseFloor::default();
+        v.on_level(0.6);
+        v.tick();
+        assert_eq!(v.phase, Phase::HandsFree, "a voice starts a take, no key and no phrase");
+        assert!(v.session_take);
+        wake_cmd(&mut v, "session_hold", true);
+        assert_eq!(v.phase, Phase::HandsFree, "a take already going isn't cut off");
+        v.cancel();
+        v.tick();
+        assert_eq!(v.phase, Phase::Idle, "held while Engine speaks");
+        wake_cmd(&mut v, "session_hold", false);
+        v.wake_cooldown_until = 0.0;
+        v.tick();
+        assert_eq!(v.phase, Phase::Wake);
+        wake_cmd(&mut v, "session", false);
+        v.tick();
+        assert_eq!(v.phase, Phase::Idle, "off: the mic closes");
+        let _ = std::fs::remove_file(wav);
     }
 
     #[test]

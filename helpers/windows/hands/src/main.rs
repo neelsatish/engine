@@ -15,6 +15,8 @@
 //   engine-hands act <json>                   {"app":"Notepad","steps":[{"do":"fill","field":"Text editor","text":"hi"}]}
 //   engine-hands serve                        stays running: one JSON array of arguments per stdin line, each
 //                                             answered by its one JSON line on stdout (no start-up per command)
+//                                             (also "cancel", and "frames on <dir>" / "frames off": the screen
+//                                             feed, feed.rs; events of its own come as "!" lines on stderr)
 //   engine-hands --self-test                  the logic checks (no windows needed)
 //   engine-hands --smoke                      a real run against Notepad (CI)
 //
@@ -31,6 +33,8 @@ mod act;
 mod capture;
 #[cfg(windows)]
 mod escwatch;
+#[cfg(windows)]
+mod feed;
 #[cfg(windows)]
 mod ocr;
 #[cfg(windows)]
@@ -133,6 +137,8 @@ fn serve() -> ! {
             let Ok(line) = line else { break };
             if line.trim() == "cancel" {
                 CANCEL.store(true, Ordering::SeqCst);
+            } else if line.trim().starts_with("frames") {
+                feed::command(&line);
             } else if !line.trim().is_empty() && tx.send(line).is_err() {
                 break;
             }

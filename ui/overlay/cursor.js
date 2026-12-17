@@ -40,6 +40,8 @@
       color: #f1e9ff; font: 600 11px/1 system-ui, 'Segoe UI', sans-serif; white-space: nowrap; opacity: 0; visibility: hidden;
       pointer-events: auto; cursor: default; box-shadow: 0 2px 8px rgba(20, 6, 48, 0.45); }
     #engine-cursor .ec-chip:hover { background: rgba(60, 22, 96, 0.96); }
+    #engine-cursor .ec-ear { position: absolute; left: 0; top: 0; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%;
+      background: #7dffb0; box-shadow: 0 0 6px rgba(125, 255, 176, 0.9); opacity: 0; }
     #engine-cursor .ec-chip b { display: block; width: 8px; height: 8px; border-radius: 2px; background: #ff6b6b; }
   `;
   const arrowSvg = (cls, ghost) => {
@@ -69,7 +71,7 @@
     return s;
   };
 
-  let root = null, arrow = null, ghosts = [], ring = null, field = null, chip = null, chipText = null;
+  let root = null, arrow = null, ghosts = [], ring = null, field = null, chip = null, chipText = null, ear = null;
   const build = () => {
     if (root || !document.body) return !!root;
     const style = document.createElement('style');
@@ -92,6 +94,8 @@
     chip.appendChild(chipText);
     chip.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (st.busy) R.cursor.onStop?.(); });
     root.appendChild(chip);
+    ear = document.createElement('div'); ear.className = 'ec-ear';
+    root.appendChild(ear);
     document.body.appendChild(root);
     return true;
   };
@@ -101,7 +105,7 @@
   // between jobs: it doesn't follow the user's cursor).
   const st = {
     pos: null, v: [0, 0], ptr: null, side: -1, mode: 'follow', fl: null, working: false, last: 0, raf: 0,
-    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0, busy: false, paused: false, chip: 0,
+    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0, busy: false, paused: false, chip: 0, listening: false,
   };
   const onScreen = (x, y) => x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
   // Where it rests beside the cursor: its left, unless that's off the screen's left edge (then its right).
@@ -212,6 +216,11 @@
       chip.style.visibility = st.chip > 0.02 ? 'visible' : 'hidden';
       if (st.pos) chip.style.transform = `translate(${clamp(st.pos[0] + 14, 2, innerWidth - 90)}px, ${clamp(st.pos[1] + 20, 2, innerHeight - 24)}px)`;
     }
+    // A listening session is on: a small green dot by the arrow's tail.
+    if (ear) {
+      ear.style.opacity = String(st.listening ? st.shown * 0.95 : 0);
+      if (st.pos) ear.style.transform = `translate(${st.pos[0] + 13}px, ${st.pos[1] + 2}px)`;
+    }
     if (moving || st.shown !== st.want || st.trailFade > 0 || st.press > 0 || st.bob > 0 || Math.abs(st.tilt) > 0.05 || st.chip !== chipWant) kick();
     else st.last = 0;
   };
@@ -241,6 +250,8 @@
       if (st.mode !== 'fly') st.mode = 'rest';
       kick();
     },
+    // A listening session (two quick taps of the talk keys) is on or off: the green dot shows it.
+    listening(on) { st.listening = !!on; kick(); },
     // Engine is working (a request running, or acting): the Stop chip shows beside the arrow.
     busy(on) {
       on = !!on;

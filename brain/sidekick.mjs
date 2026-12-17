@@ -29,7 +29,7 @@ import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
-import { foldInput, foldPrompt, memoryFacts, oneAtATime, oneShot, parseBrain, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
+import { foldInput, foldPrompt, memoryFacts, oneAtATime, oneShot, streamOnce, parseBrain, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
 import { cleanWakeName, DEFAULT_WAKE_NAME, wakeName } from './wakename.mjs';
 import { DEFAULT_LIVE_MODEL, DEFAULT_VOICE_MODE, liveVoiceOf, setLiveVoice, setVoiceMode, voiceModeOf } from './voicemode.mjs';
@@ -38,8 +38,10 @@ import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
-import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancelHands, oneYesNoAtATime, setHandsEvents, setHandsLog, warmHands, winOpen } from './tools.mjs';
+import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancelHands, feedFrames, oneYesNoAtATime, screenFeed, setHandsEvents, setHandsLog, warmHands, winOpen } from './tools.mjs';
 import { timingTable } from './timings.mjs';
+import { forMe, forMePrompt, saidYes } from './session.mjs';
+import { createLineRunner, fastActSystem } from './streamact.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { stripNote, showcaseBeats } from './showcase.mjs';
@@ -1441,6 +1443,11 @@ const liveCall = createLiveCall({
   inkStarted: (id, seg) => ink.started(id, seg),
   // A hung-up call gets the memory pass a Classic conversation gets when it ends (logged as memory, why live_<how>).
   onEnd: (messages, why) => memoryPass({ id: 'live', messages }, `live_${why}`),
+  // Windows has no echo cancelling on the call's mic (the voice helper streams it raw).
+  echoGate: !MAC,
+  // While a call is open the screen feed runs, and each new frame goes into the call (about one a second): the
+  // closest Engine has to Skydive watching the desktop live.
+  onOpenChange: (on) => { feedFrames(on || sessionOn).catch(() => {}); },
   onActivity(e) {
     if (e.type === 'tool') liveActivity.start(e.id, e.name, e.args);
     if (e.type === 'toolEnd') liveActivity.end(e.id, !e.ok);
@@ -1485,8 +1492,54 @@ async function runInstant(text) {
   menu();
   return true;
 }
+// Acting while the model writes (streamact.mjs): a clear command about the screen gets a quick tool-less turn on the
+// default model that answers in steps, each run as soon as its line is written, through act_in_app. Declined (it
+// isn't a job for this screen), or a step failed: the full agent takes the request as usual, told what was done.
+// ENGINE_FAST_ACT=0 or config.fastActions = false turns it off.
+async function runFastAct(text) {
+  if (process.env.ENGINE_FAST_ACT === '0' || config.fastActions === false || config.lite || !HANDS_OK || !config.allowActions || !config.model) return false;
+  if (!isCommand(text.split('\n')[0]) || !wantsLook(text) || !runnableSpec(config.provider, config.model)) return false;
+  const act = tools.find((t) => t.name === 'act_in_app');
+  if (!act) return false;
+  const t0 = Date.now(), turn = startRequest();
+  const seen = await lookFirst(turn);
+  if (!seen) return false;
+  const ctl = new AbortController();
+  controller = ctl; busy = true; menu();
+  let n = 0, first = null;
+  const runner = createLineRunner({
+    run: async (step) => {
+      first ??= Date.now() - t0;
+      const r = await act.execute({ target: 'front', steps: [step] }, { toolCallId: `fast-${turn}-${n++}`, signal: ctl.signal });
+      return typeof r === 'string' ? r : '';
+    },
+    label: (st) => (st.text ? `${st.do} "${st.text.slice(0, 40)}"` : st.key ? `key ${st.key}` : st.do),
+  });
+  let failed = null;
+  try {
+    ui({ kind: 'agent', e: { type: 'start' } });
+    await streamOnce({ ...(await sideRoute()), model: config.model, signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(25_000)]), system: fastActSystem(userName),
+      content: [{ type: 'text', text: `${userName} said: "${text}"\n(${seen.caption})` }, ...seen.images], onText: (d) => runner.push(d) });
+  } catch (e) { failed = e; }
+  const st = await runner.end();
+  busy = false; if (controller === ctl) controller = null;
+  ui({ kind: 'agent', e: { type: 'done' } });
+  menu();
+  const stopped = ctl.signal.aborted;
+  logLine('fast_act', { turn, ms: Date.now() - t0, first, steps: st.ran.length, handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 200) : failed ? String(failed?.message ?? failed).slice(0, 200) : null, stopped });
+  if (stopped) return true;
+  if (!st.ran.length) return false; // declined, or nothing worked: the full agent does it
+  activity.asked(text);
+  if (st.error || failed) {
+    instantDone.push(`started on "${text}" and did ${st.ran.join(', ')}, then ${st.error ? `the step ${JSON.stringify(st.error.step)} failed: ${st.error.message}` : 'stopped'}; finish the rest of it`);
+    return false;
+  }
+  instantDone.push(`did "${text}" (${st.ran.join(', ')})`);
+  return true;
+}
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   if (!news && !image && !retryInfo && !String(text).startsWith('(') && await runInstant(String(text))) return;
+  if (!news && !image && !retryInfo && !String(text).startsWith('(') && await runFastAct(String(text))) return;
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || String(text).startsWith('(') ? '' : String(text);
   nextMessageLearn(turnWords);
@@ -1518,6 +1571,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const silent = !news && !String(text).startsWith('(') && isCommand(String(text).split('\n')[0]);
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
   const voice = VOICE_ON() && !silent ? speech.start() : (silent || speech.stop(), null);
+  if (voice) holdSession(true); // a listening session mustn't hear Engine's own voice
   turnVoice = voice;
   const spoken = voice && new SpeechText((t) => voice.say(t));
   let stalled = false, watch = null, learnAfter = false;
@@ -2188,6 +2242,7 @@ function menu() {
     { id: 'ask', label: `Ask ${lookName()}…`, enabled: !busy },
     ...(SNAP_OK ? [{ id: 'snap', label: 'Ask About an Area…', accel: keys().snap }] : []),
     { id: 'stop', label: 'Stop', enabled: busy || liveCall.open },
+    ...(VOICE_OK && !MAC && voiceReady() ? [{ id: 'session', label: sessionOn ? 'End Listening Session' : `Keep Listening (tap ${talkWords()} twice)` }] : []),
     { id: 'diagnostics', label: 'Save Diagnostics…', enabled: !diagnosing },
     ...(update.available ? [{ sep: true }, { id: 'install_update', label: update.page ? `Get Engine ${update.available}…` : update.installing ? `Installing ${update.available}…` : `Install Update ${update.available} and Restart`, enabled: !update.installing }] : []),
     { sep: true },
@@ -2326,7 +2381,15 @@ const speechLangId = () => (SPEECH_LANGS.includes(config.speechLang) ? config.sp
 let langInfo = null; // what the voice helper settled on for it: { id, engine, online }
 // Live mode on the Mac runs the helper even with Classic talking off: a call needs its chord and its mic, not the
 // speech model (in Live the helper has no takes; its wake word opens a call, live_wake).
-const liveTalk = () => MAC && voiceModeOf(config) === 'live';
+const liveTalk = () => (MAC || process.platform === 'win32') && voiceModeOf(config) === 'live';
+// The screen feed's frames into an open Live call, at most about one a second.
+let livePushAt = 0;
+screenFeed.onFrame(async (f) => {
+  if (!liveCall.open || Date.now() - livePushAt < 900) return;
+  livePushAt = Date.now();
+  const data = await fs.readFile(f.file).catch(() => null);
+  if (data) liveCall.pushImage(data, 'image/jpeg');
+});
 const voiceConfig = () => {
   send({ type: 'voice_config', enabled: VOICE_OK && (liveTalk() || (config.voice && voiceReady())), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: wakeName(config), lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
@@ -2375,14 +2438,17 @@ const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 let wordsAt = 0; // when the last spoken words arrived, to time how long they wait before their request starts
 function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
-  if (m.type === 'voice_state' && m.state === 'listening') { early.listening(); interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
+  // Talking over it stops it; a listening session's takes don't (they're often more to do, or chat that isn't for it).
+  if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'session') { early.listening(); warmUp(); }
+  else if (m.type === 'voice_state' && m.state === 'listening') { early.listening(); interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
+  else if (m.type === 'voice_session') onSession(m.on === true);
   else if (m.type === 'voice_partial' && typeof m.text === 'string') early.partial(m.text);
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
     wordsAt = Date.now();
-    onSpoken(m.text.trim(), m.area);
+    if (m.session) onSessionSpoken(m.text.trim(), m.area); else onSpoken(m.text.trim(), m.area);
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
   else if (m.type === 'voice_ready') { micPick(); liveCall.hangUp('helper'); voiceConfig(); } // a restarted helper has no call mic and none of the settings (the live mode among them)
@@ -2477,6 +2543,7 @@ function switchVoiceMode(mode) {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
+  else if (id === 'session') send({ type: 'session', on: !sessionOn });
   else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: ['esc', 'esc2', 'button'].includes(via) ? via : 'stop' }); endIntro(); cancelHands(); controller?.abort(); liveCall.hangUp('stop'); speech.stop(); ink.stop(cancelled); panel(); }
   else if (id === 'new') {
     endIntro();
@@ -2730,7 +2797,41 @@ const early = createEarlyVoice({
   start: (t) => { logLine('voice_early', { chars: t.length }); enqueue(t, { byVoice: true }); },
   enabled: () => config.actWhileTalking !== false && !liveCall.busy(),
 });
-async function onSpoken(text, area) {
+// The listening session (two quick taps of the talk keys; the voice helper's, so Windows and Linux): the mic stays open
+// and each thing said is its own take. While it's on, the screen feed runs (a fresh look is always at hand) and Engine
+// stops listening only while it speaks (session_hold), so they can add to or change what they asked while it works.
+let sessionOn = false, sessionHoldTimer = null;
+function holdSession(on) {
+  clearTimeout(sessionHoldTimer); sessionHoldTimer = null;
+  if (!sessionOn) return;
+  if (on) sessionHoldTimer = setTimeout(() => holdSession(false), 60_000);
+  send({ type: 'session_hold', on });
+}
+function onSession(on) {
+  sessionOn = !!on;
+  logLine('session', { on: sessionOn });
+  feedFrames(sessionOn || liveCall.open).catch(() => {});
+  if (!sessionOn) clearTimeout(sessionHoldTimer);
+  ui({ kind: 'session', on: sessionOn });
+  menu();
+}
+// Something said in a session: Engine's only if it was meant for Engine (session.mjs). A new thing to do waits for
+// what's running instead of cutting it off.
+async function onSessionSpoken(text, area) {
+  let verdict = forMe(text, { name: lookName(), wake: wakeName(config) });
+  if (verdict === 'ask') {
+    const t0 = Date.now();
+    try {
+      const ctl = AbortSignal.timeout(2500);
+      const { text: reply } = await oneShot({ ...(await sideRoute()), signal: ctl, chatThinking: null, system: forMePrompt(userName, lookName()), text: `Said: "${text}"` });
+      verdict = saidYes(reply) ? 'yes' : 'no';
+    } catch { verdict = 'no'; }
+    logLine('session_check', { ms: Date.now() - t0, yes: verdict === 'yes' });
+  }
+  if (verdict !== 'yes') { early.final(''); logLine('session_ignored', { chars: text.length }); return; }
+  return onSpoken(text, area, { interrupt: false });
+}
+async function onSpoken(text, area, { interrupt = true } = {}) {
   const e = early.final(text);
   if (e.started.length) {
     // Some of it is already under way: only the rest goes, after it, and nothing running is cut off.
@@ -2738,15 +2839,15 @@ async function onSpoken(text, area) {
     const told = e.mismatch ? `\n(Already started while they were talking, so don't do these again: ${e.started.map((x) => `"${x}"`).join(', ')}.)` : '';
     return enqueue(`${e.rest}${told}`, { image: takeSnap(), byVoice: true });
   }
-  if (!area?.file) return enqueue(text, { interrupt: true, image: takeSnap(), byVoice: true });
+  if (!area?.file) return enqueue(text, { interrupt, image: takeSnap(), byVoice: true });
   try {
     await fitImage(area.file);
     const image = await imageBlock(area.file, 'image/png');
     takeSnap(); // the drawing replaces an older ⌃⌥A snap
-    enqueue(text, { interrupt: true, image, note: describeMarks(area.strokes, area.rect), byVoice: true });
+    enqueue(text, { interrupt, image, note: describeMarks(area.strokes, area.rect), byVoice: true });
   } catch {
     fs.unlink(area.file).catch(() => {});
-    enqueue(text, { interrupt: true, image: takeSnap(), byVoice: true });
+    enqueue(text, { interrupt, image: takeSnap(), byVoice: true });
   }
 }
 // A pending snap goes with the next spoken question, if it comes within two minutes.
@@ -2926,7 +3027,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     logLine('auto_listen', { turn: m.turn });
     send({ type: 'listen', wait: autoListenOn() ? listenSecs() : 8 });
   }
-  else if (m.type === 'reply_said') { if (!busy) { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); } }
+  else if (m.type === 'reply_said') { holdSession(false); if (!busy) { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); } }
   else if (m.type === 'listen_cancel') { autoTurn = null; send({ type: 'listen_cancel' }); } // Esc while the mic is on
   // A link clicked on the research card: web and mail links only.
   else if (m.type === 'open_link') { const v = checkLink(m.url); if (v.level === SAFE) openUrl(String(m.url)); else console.error('open_link blocked:', v.reason); }

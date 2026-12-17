@@ -26,6 +26,7 @@ export const DRAW_HOLD_MS = 5000;
 // reply plays stops it before Gemini's `interrupted` arrives. A guess: needs a real-mic calibration pass by Neel (echo
 // cancellation leaves some of her own voice in; too low and she cuts herself off, too high and she talks over him).
 export const CUT_IN = { rms: 0.04, holdMs: 150 };
+export const ECHO_TAIL_MS = 300;
 // After a hang-up the wake word waits until her voice sent so far has had time to play, plus this long, so her goodbye
 // ("Very good, Engine signing off") can't open a new call.
 export const WAKE_SETTLE_MS = 1000;
@@ -49,7 +50,7 @@ const frameLevel = (data) => {
  * the tools and what they returned), for the memory pass Classic runs when a conversation ends; only when he said
  * enough (MIN_LEARN_CHARS), and never when the app quits.
  */
-export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, onActivity = () => {}, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
+export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, onActivity = () => {}, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now, echoGate = false, onOpenChange = () => {} }) {
   let brain = null, call = 0, capturing = false, opening = false;
   let ready = false, pending = []; // ready: the call is up; pending: crops waiting for it
   let turn = null; // her reply on screen: { shown, speech }
@@ -92,6 +93,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     turn = null;
   };
   const closed = () => {
+    onOpenChange(false);
     flushDraws();
     ready = false; pending = [];
     capture(false);
@@ -227,6 +229,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       if (me !== call) return b.stop(); // hung up (a mode switch, sleep) while it was being made
       opening = false;
       brain = b;
+      onOpenChange(true);
       stats = newStats();
       messages = []; words = { user: { text: '', kept: 0 }, engine: { text: '', kept: 0 } };
       log('live_start', {});
@@ -237,6 +240,9 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     fail,
     pcm(data) {
       if (!brain) return;
+      // echoGate (Windows: no echo cancelling on the mic): while her voice plays, and a moment after, the mic would
+      // hear her and answer itself, so it isn't sent. Talking over her needs headphones there.
+      if (echoGate && (speechId || now() < playEnd + ECHO_TAIL_MS)) return;
       brain.pushAudio(data);
       const { rms, ms } = frameLevel(data);
       stats.ms += ms; stats.sq += rms * rms * ms; stats.peak = Math.max(stats.peak, rms);

@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process';
 
 export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log = () => {}, onEvent = () => {} } = {}) {
-  let child = null, cur = null, out = '', err = '', dead = false;
+  let child = null, cur = null, out = '', err = '', dead = false, feedLine = null;
 
   const finish = (r) => {
     const c = cur; cur = null;
@@ -40,6 +40,8 @@ export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log 
     child.on('error', (e) => { if (me !== child) return; log('hands_serve_error', { error: String(e?.message ?? e) }); if (e?.code === 'ENOENT') dead = true; child = null; finish({ err: e, stdout: '' }); });
     child.on('exit', (code) => { if (me !== child) return; child = null; finish({ err: Object.assign(new Error(`hands helper ended (${code})`), { code }), stdout: '' }); });
     child.stdin.on('error', () => { /* it ended: 'exit' says so */ });
+    // A new helper (the last one ended or was stuck) picks the screen feed up again.
+    if (feedLine) { try { child.stdin.write(`${feedLine}\n`); } catch { /* ended */ } }
     return true;
   };
 
@@ -70,6 +72,14 @@ export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log 
       try { child.stdin.write('cancel\n'); } catch { /* ended */ }
       const c = cur, me = child;
       setTimeout(() => { if (cur === c && child === me) { child = null; try { me.kill(); } catch { /* gone */ } finish({ err: Object.assign(new Error('stopped'), { killed: true }), stdout: '' }); } }, 3000);
+      return true;
+    },
+    /** The screen feed (feed.rs): on into a folder, or off. Kept across helper restarts. */
+    frames(dir) {
+      feedLine = dir ? `frames on ${dir}` : null;
+      if (dead) return false;
+      if (!child) { if (!dir) return true; return start(); }
+      try { child.stdin.write(`${dir ? feedLine : 'frames off'}\n`); } catch { return false; }
       return true;
     },
     stop() { const c = child; child = null; dead = true; try { c?.stdin.end(); c?.kill(); } catch { /* gone */ } finish({ err: new Error('stopped'), stdout: '' }); },

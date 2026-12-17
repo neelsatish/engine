@@ -14,6 +14,7 @@ import { plain } from './showcase.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { createFrameGate } from './frames.mjs';
 import { createHandsServer } from './handserve.mjs';
+import { createFeed } from './feed.mjs';
 import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
@@ -142,7 +143,17 @@ const HANDS = process.env.ENGINE_HANDS || '';
 // On Windows one helper stays running (handserve.mjs): no process start-up per click or screenshot. While it's busy,
 // or with ENGINE_HANDS_SERVE=0, a command runs in a helper of its own as before. Every call is timed in the log.
 const HANDS_SERVE = process.platform === 'win32' && HANDS && !HANDS.endsWith('.mjs') && process.env.ENGINE_HANDS_SERVE !== '0'
-  ? createHandsServer(HANDS, { log: (k, f) => handsLog(k, f), onEvent: (e) => handsEvent(e) }) : null;
+  ? createHandsServer(HANDS, { log: (k, f) => handsLog(k, f), onEvent: (e) => { if (!screenFeed.event(e)) handsEvent(e); } }) : null;
+/** The screen feed's newest frame (feed.mjs), while it's on. */
+export const screenFeed = createFeed();
+const FEED_DIR = path.join(os.tmpdir(), `engine-feed-${process.pid}`);
+/** The screen feed on (a listening session or a Live call) or off. False when there's no running helper for it. */
+export async function feedFrames(on) {
+  if (!HANDS_SERVE) return false;
+  if (on) await fs.mkdir(FEED_DIR, { recursive: true }).catch(() => {});
+  else screenFeed.reset();
+  return HANDS_SERVE.frames(on ? FEED_DIR : null);
+}
 let handsLog = () => {}, handsEvent = () => {};
 /** The helper's own events (Esc pressed twice: { ev: 'esc2' }). */
 export const setHandsEvents = (fn) => { handsEvent = fn; };
@@ -387,7 +398,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     // Shot straight away, with nothing played on screen (Engine only shows a "looking" tag).
     // 1568 px is Claude's own cap; a bigger image gets shrunk again and its coordinates drift. The helper shrinks it
     // itself and says the final size; an older helper doesn't, so sips does it here.
-    const res = await hands('capture', file, spec, '1568');
+    // The screen feed's newest frame, when it still shows the front window as it is: no capture to wait for.
+    const f = spec === 'front' ? screenFeed.fresh() : null;
+    const res = f && await fs.copyFile(f.file, file).then(() => true, () => false)
+      ? { ok: true, file, window: f.window, pixels: f.pixels, fromFeed: true }
+      : await hands('capture', file, spec, '1568');
     const size = Array.isArray(res.pixels) && res.pixels.length === 2 ? res.pixels : await fitImage(file);
     const bounds = res.window?.bounds ?? res.bounds;
     // area: what the picture covers when it's more than the window (its child windows too); bounds still tell

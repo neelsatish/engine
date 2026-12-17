@@ -578,6 +578,7 @@
     if (m.kind === 'greet') { getAgent().act('wave'); return; }
     if (m.kind === 'intro') { if (capR()) N().say(m.text); else getAgent().intro(m.x, m.text); return; }
     if (m.kind === 'esc') { onEsc(); return; }
+    if (m.kind === 'session') { Engine.cursor?.listening?.(m.on); return; }
     if (m.kind === 'summon') {
       // ⌃⌥S toggles; the menu's Show Sidekick only ever shows.
       const a = getAgent();
