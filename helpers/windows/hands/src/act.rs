@@ -42,9 +42,31 @@ pub fn press_combo(mods: u8, vk: u16) {
     ms(50);
 }
 
+/// A key (with its modifiers) held down for a while, then let go: holding a game key, a push-to-talk key.
+pub fn hold_combo(mods: u8, vk: u16, hold: u64) {
+    let mod_keys: Vec<u16> = [(crate::logic::MOD_CTRL, 0x11), (crate::logic::MOD_SHIFT, 0x10), (crate::logic::MOD_ALT, 0x12), (crate::logic::MOD_WIN, 0x5B)].iter().filter(|m| mods & m.0 != 0).map(|m| m.1).collect();
+    let ext = if is_extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    let mut down: Vec<INPUT> = mod_keys.iter().map(|&m| key_input(m, 0, KEYBD_EVENT_FLAGS(0))).collect();
+    down.push(key_input(vk, 0, ext));
+    send(&down);
+    ms(hold);
+    let mut up = vec![key_input(vk, 0, ext | KEYEVENTF_KEYUP)];
+    up.extend(mod_keys.iter().rev().map(|&m| key_input(m, 0, KEYEVENTF_KEYUP)));
+    send(&up);
+    ms(50);
+}
+
 /// "cmd+a", "shift+tab", "return", "*" (cmd is Ctrl).
 pub fn press_key(combo: &str) -> bool {
+    press_key_for(combo, 0)
+}
+/// The same, held down for `hold` ms (0: a tap).
+pub fn press_key_for(combo: &str, hold: u64) -> bool {
     match parse_combo(combo) {
+        Some((m, k)) if hold > 0 => {
+            hold_combo(m, k, hold);
+            true
+        }
         Some((m, k)) => {
             press_combo(m, k);
             true
@@ -80,6 +102,17 @@ pub fn click(x: f64, y: f64) {
     send(&[mouse_input(MOUSEEVENTF_LEFTDOWN, 0)]);
     ms(40);
     send(&[mouse_input(MOUSEEVENTF_LEFTUP, 0)]);
+    ms(40);
+}
+
+/// A click with either button, held down for `hold` ms (0: a plain click).
+pub fn press_mouse(x: f64, y: f64, right: bool, hold: u64) {
+    move_to(x, y);
+    ms(40);
+    let (down, up) = if right { (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) } else { (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) };
+    send(&[mouse_input(down, 0)]);
+    ms(hold.max(40));
+    send(&[mouse_input(up, 0)]);
     ms(40);
 }
 
@@ -269,6 +302,15 @@ impl Ctx {
         }
         self.real_click(x, y)?;
         Ok(None)
+    }
+    /// A right click or a held button at a spot: always the real mouse (UI Automation can't do either).
+    fn real_press(&self, x: f64, y: f64, right: bool, hold: u64) -> Result<(), String> {
+        if let Some(name) = window_at(x, y).and_then(|u| hands_off(&u.exe)) {
+            return Err(format!("Blocked for safety: that spot is on {name}, and I never click in it."));
+        }
+        self.real()?;
+        press_mouse(x, y, right, hold);
+        Ok(())
     }
     fn real_click(&self, x: f64, y: f64) -> Result<(), String> {
         if let Some(name) = window_at(x, y).and_then(|u| hands_off(&u.exe)) {
@@ -599,6 +641,7 @@ impl Ctx {
             }
             "click_text" => {
                 let q = s_str(s, "text").unwrap_or("").to_string();
+                let (right, hold) = press_opts(s_str(s, "button"), s.get("hold").and_then(Value::as_f64));
                 let mut tree = self.tree();
                 // A checkbox or radio by its label: press the control itself; clicking the words doesn't always tick it.
                 let boxes: Vec<(Node, Value)> = self.controls.iter().filter(|c| [CT_CHECKBOX, CT_RADIO].contains(&c.0.ct) && fold(&label_of(&c.1)) == fold(&q) && c.1["offscreen"].as_bool() != Some(true)).cloned().collect();
@@ -657,9 +700,13 @@ impl Ctx {
                         }
                         let (x, y) = (r.mid_x(), r.mid_y());
                         self.emit_step("click_text", None, Some((x, y)), &q, None);
-                        self.spot_click(x, y, false)?;
-                        self.clicked_spot = true;
-                        self.done.push(format!("clicked \"{q}\" (found by reading the screen)"));
+                        if right || hold > 0 {
+                            self.real_press(x, y, right, hold)?;
+                        } else {
+                            self.spot_click(x, y, false)?;
+                        }
+                        self.clicked_spot = !right;
+                        self.done.push(format!("{} \"{q}\" (found by reading the screen)", press_word(right, hold)));
                         ms(150);
                         self.controls = walk(&self.w);
                         return Ok(());
@@ -673,6 +720,16 @@ impl Ctx {
                     return Err(format!("Stopped before clicking \"{text}\": it could delete, pay, send or sign out, and the user hasn't said yes to that. Tell them, and let them click it themselves."));
                 }
                 self.emit_step("click_text", Some(&e), None, &text, None);
+                // A right click or a held button: the real mouse on the middle of it.
+                if right || hold > 0 {
+                    scroll_into_view(&e.el);
+                    let Some(f) = live_rect(&e.el).or(e.r) else { return Err(format!("Step {n}: couldn't find where \"{q}\" is to {}.", if right { "right-click" } else { "hold" })) };
+                    self.real_press(f.mid_x(), f.mid_y(), right, hold)?;
+                    self.done.push(format!("{} \"{text}\"{opened}", press_word(right, hold)));
+                    ms(150);
+                    self.controls = walk(&self.w);
+                    return Ok(());
+                }
                 let pressed = match tree.index_of(&e.el) {
                     Some(k) => tree.press_text(k),
                     None => press(&e.el),
@@ -903,10 +960,11 @@ impl Ctx {
             "key" => {
                 let key = s_str(s, "key").unwrap_or("");
                 self.emit_step("key", None, None, key, None);
-                if !press_key(key) {
+                let (_, hold) = press_opts(None, s.get("hold").and_then(Value::as_f64));
+                if !press_key_for(key, hold) {
                     return Err(format!("Step {n}: unknown key {key}"));
                 }
-                self.done.push(format!("pressed {key}"));
+                self.done.push(if hold > 0 { format!("held {key} for {}s", (hold as f64 / 100.0).round() / 10.0) } else { format!("pressed {key}") });
             }
             "click_at" => {
                 let (Some(x), Some(y)) = (s.get("x").and_then(Value::as_f64), s.get("y").and_then(Value::as_f64)) else {
@@ -916,6 +974,14 @@ impl Ctx {
                 let (gx, gy) = if global { (x, y) } else { (self.w.r.x + x, self.w.r.y + y) };
                 self.emit_step("click_at", None, Some((gx, gy)), "", None);
                 let real_only = s.get("real").and_then(Value::as_bool) == Some(true);
+                let (right, hold) = press_opts(s_str(s, "button"), s.get("hold").and_then(Value::as_f64));
+                if right || hold > 0 {
+                    self.real_press(gx, gy, right, hold)?;
+                    self.done.push(format!("{} at {},{}", press_word(right, hold), x as i64, y as i64));
+                    self.clicked_spot = !right;
+                    ms(150);
+                    return Ok(());
+                }
                 match self.spot_click(gx, gy, real_only)? {
                     Some(label) if !label.trim().is_empty() => self.done.push(format!("clicked \"{}\" at {},{}", prefix(label.trim(), 60), x as i64, y as i64)),
                     _ => self.done.push(format!("clicked at {},{}", x as i64, y as i64)),

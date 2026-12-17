@@ -344,6 +344,22 @@ pub fn bg_press_ok(ct: i32, area: f64, win_area: f64, label: &str) -> bool {
     ![CT_WINDOW, CT_PANE, CT_DOCUMENT, CT_MENUBAR, CT_TABLE, CT_TREE, CT_LIST].contains(&ct) && area > 0.0 && (win_area <= 0.0 || area <= win_area * 0.25) && !risky(label)
 }
 
+/// A click step's extras: the right button (button "right") and how long to hold it, or a key, down (hold, in
+/// seconds, at most 10). (right, hold in ms).
+pub fn press_opts(button: Option<&str>, hold: Option<f64>) -> (bool, u64) {
+    let right = button.is_some_and(|b| b.trim().eq_ignore_ascii_case("right"));
+    let hold = hold.filter(|h| h.is_finite() && *h > 0.0).map_or(0, |h| (h.min(10.0) * 1000.0).round() as u64);
+    (right, hold)
+}
+/// What a click with those extras is called in the result ("right-clicked", "held … for 2s").
+pub fn press_word(right: bool, hold: u64) -> String {
+    match (right, hold) {
+        (false, 0) => "clicked".into(),
+        (true, 0) => "right-clicked".into(),
+        (r, h) => format!("held the {} button for {}s on", if r { "right" } else { "left" }, (h as f64 / 1000.0 * 10.0).round() / 10.0),
+    }
+}
+
 pub fn risky(s: &str) -> bool {
     if RISKY_CJK.iter().any(|w| s.contains(w)) {
         return true;
@@ -847,6 +863,10 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("a big clickable panel isn't pressed for one spot in it", !bg_press_ok(CT_GROUP, 400_000.0, 1_000_000.0, "")),
         ("a risky button by spot goes the old way", !bg_press_ok(CT_BUTTON, 2000.0, 1_000_000.0, "Delete")),
         ("Esc twice within a second stops; slower, or a first press alone, doesn't", double_tap(5000, 5600) && double_tap(4_294_967_000, 300) && !double_tap(5000, 6200) && !double_tap(0, 400)),
+        ("a right click is the right button, nothing held", press_opts(Some("Right"), None) == (true, 0)),
+        ("holding is capped at 10 seconds", press_opts(None, Some(30.0)) == (false, 10_000) && press_opts(None, Some(1.5)) == (false, 1500)),
+        ("no extras is a plain click", press_opts(None, None) == (false, 0) && press_opts(Some("left"), Some(-1.0)) == (false, 0) && press_word(false, 0) == "clicked"),
+        ("a held click says so", press_word(true, 2000) == "held the right button for 2s on"),
         ("long scrolled-off text keeps its start and end", offscreen_text((0..50).map(|i| (i as f64, format!("line number {i}"))).collect(), 100).last().map(String::as_str) == Some("line number 49")),
     ]
 }
