@@ -142,7 +142,8 @@ fn file_description(path: &str) -> Option<String> {
         if let Some((ptr, len)) = query(&format!("\\StringFileInfo\\{l}\\FileDescription")) {
             if len > 1 {
                 let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr as *const u16, len as usize - 1) });
-                let s = s.trim_matches(char::from(0)).trim().to_string();
+                // Up to the first NUL: some files give a length past the end of the name ("Spotify\0 8\x18\x01File").
+                let s = s.split('\0').next().unwrap_or("").trim().to_string();
                 if !s.is_empty() {
                     return Some(s);
                 }

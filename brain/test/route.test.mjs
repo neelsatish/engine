@@ -1,6 +1,6 @@
 // Hybrid models: which kind of job a request is, and which model it should run on (route.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy } from '../route.mjs';
+import { findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, wantsLook } from '../route.mjs';
 
 const no = () => false; // the agent check: not under test here
 const kinds = (t) => jobKinds(t, { agentCheck: no });
@@ -102,3 +102,7 @@ assert.equal(hybridOn(undefined), false);
 }
 
 console.log('route tests: passed');
+
+// A look at the front window goes along with requests about what's on screen now, not with chat or opening things.
+for (const t of ['like this video', 'click on the first result', 'scroll down a bit', 'go back', 'subscribe to this channel', 'pause it', 'press the blue button', "what's on my screen", 'play the second video on the page']) assert.equal(wantsLook(t), true, t);
+for (const t of ['open youtube', 'open Discord', 'thanks', 'what is the capital of France', 'write a python script that renames these', '(Reminder: call mum)']) assert.equal(wantsLook(t), false, t);

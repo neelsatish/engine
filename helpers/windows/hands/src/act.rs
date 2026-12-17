@@ -227,6 +227,21 @@ impl Ctx {
         }
         Ok(())
     }
+    /// A click at a spot that leaves the user's own cursor alone when it can: the thing under the spot pressed through
+    /// UI Automation (Engine's cursor on the overlay still flies there). Only when that can't be done (a canvas, a
+    /// window on top there) does it borrow the real cursor. Some(label) when it was done in the background.
+    fn spot_click(&self, x: f64, y: f64, real_only: bool) -> Result<Option<String>, String> {
+        if let Some(name) = window_at(x, y).and_then(|u| hands_off(&u.exe)) {
+            return Err(format!("Blocked for safety: that spot is on {name}, and I never click in it."));
+        }
+        if !real_only {
+            if let Some((label, _)) = press_at(x, y, self.w.pid, self.w.r.area()) {
+                return Ok(Some(label));
+            }
+        }
+        self.real_click(x, y)?;
+        Ok(None)
+    }
     fn real_click(&self, x: f64, y: f64) -> Result<(), String> {
         if let Some(name) = window_at(x, y).and_then(|u| hands_off(&u.exe)) {
             return Err(format!("Blocked for safety: that spot is on {name}, and I never click in it."));
@@ -614,7 +629,7 @@ impl Ctx {
                         }
                         let (x, y) = (r.mid_x(), r.mid_y());
                         self.emit_step("click_text", None, Some((x, y)), &q, None);
-                        self.real_click(x, y)?;
+                        self.spot_click(x, y, false)?;
                         self.clicked_spot = true;
                         self.done.push(format!("clicked \"{q}\" (found by reading the screen)"));
                         ms(150);
@@ -872,9 +887,13 @@ impl Ctx {
                 let global = s.get("global").and_then(Value::as_bool) == Some(true);
                 let (gx, gy) = if global { (x, y) } else { (self.w.r.x + x, self.w.r.y + y) };
                 self.emit_step("click_at", None, Some((gx, gy)), "", None);
-                click(gx, gy);
-                self.done.push(format!("clicked at {},{}", x as i64, y as i64));
+                let real_only = s.get("real").and_then(Value::as_bool) == Some(true);
+                match self.spot_click(gx, gy, real_only)? {
+                    Some(label) if !label.trim().is_empty() => self.done.push(format!("clicked \"{}\" at {},{}", prefix(label.trim(), 60), x as i64, y as i64)),
+                    _ => self.done.push(format!("clicked at {},{}", x as i64, y as i64)),
+                }
                 self.clicked_spot = true;
+                ms(150);
             }
             "wait" => {
                 let secs = s.get("seconds").and_then(Value::as_f64).unwrap_or(0.5).clamp(0.0, 5.0);
@@ -1016,7 +1035,8 @@ pub fn act(arg: &str) -> ! {
         }
         // Raw keys and typing land in the front app: take the cursor and keyboard, and if another app is in front
         // stop instead of typing into it.
-        if ["key", "type", "click_at"].contains(&what) {
+        // (click_at takes them itself, only when the spot can't be pressed in the background.)
+        if ["key", "type"].contains(&what) {
             if !take_real() {
                 let msg = c.busy();
                 c.stop(msg);

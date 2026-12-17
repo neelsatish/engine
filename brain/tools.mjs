@@ -861,12 +861,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       },
       {
         name: 'act_in_app',
-        description: "Do things in another app for the user: click, fill in forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order; put a whole task in one call. {do:'click_text', text} clicks a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text} fills one text field: field is its label or placeholder as shown (or id), it replaces the text and checks it took; use one fill per field, never click a label and type. {do:'choose', field, option} picks an option in a dropdown, select menu, type-to-search box or picker: it opens it, types or scrolls through the list (hundreds of options, even lists that only load rows as they scroll) and picks; field is its label or id. Never scroll a dropdown list yourself. To go to a web address, use the open tool (instant), not the address bar. To search a site that has a search page (YouTube, Google, Amazon, Wikipedia…), open its search URL (e.g. https://www.youtube.com/results?search_query=…) instead of typing into its search box, unless the user asks you to use the box: then fill it (fill replaces any old search) and press return. Many identical buttons or fields (a Reply under every post): add near, words from that item (author or first words of the post), to click_text or fill and it uses the one belonging to that item, scrolling to it. {do:'scroll', direction:'down'|'up'|'left'|'right', amount, text or id} scrolls the page, or the list or panel under that text or control; needed only for content that loads as you scroll: {do:'scroll', direction:'down', to_end:true} keeps going until the feed stops loading more, in one step; then read_window lists everything that loaded. Things already on the page don't need scrolling: click_text, fill and draw find them anywhere on it and scroll there themselves. {do:'click', id}; {do:'key', key} e.g. 'return', 'tab', 'escape'; {do:'type', text} only when the cursor is already in a text field; {do:'click_at', x, y} pixels in your latest screenshot, last resort; {do:'wait', seconds}. Dates: fill the date field with the date as the page shows dates (e.g. 10/30/2026); if a calendar opens instead, choose the month and year, then click_text the day (its label often reads like 'Choose Friday, October 30th, 2026'). After the steps the result lists the window's controls and text as they are now (after scrolls too), with fresh ids and field values, so check them there instead of calling read_window again. Every item on a long page ('reply to each post'): scroll with to_end if it loads more, one read_window, then one act_in_app call doing every item with near. Never survey a page by scrolling and screenshotting, and never stop at the first screenful. Never submit payments, send messages or delete things unless the user clearly asked for exactly that; showing or pointing at a button is not a request to click it. Clicks on delete, pay, send or sign-out buttons always ask the user first, so when they asked you to click one, call act_in_app right away instead of asking in your reply; the app asks them. After a click that sends (Reply, Send, Post, Comment, Submit), take_screenshot to check it went through before saying so.",
+        description: "Do things in another app for the user: click, fill in forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order; put a whole task in one call. {do:'click_text', text} clicks a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text} fills one text field: field is its label or placeholder as shown (or id), it replaces the text and checks it took; use one fill per field, never click a label and type. {do:'choose', field, option} picks an option in a dropdown, select menu, type-to-search box or picker: it opens it, types or scrolls through the list (hundreds of options, even lists that only load rows as they scroll) and picks; field is its label or id. Never scroll a dropdown list yourself. To go to a web address, use the open tool (instant), not the address bar. To search a site that has a search page (YouTube, Google, Amazon, Wikipedia…), open its search URL (e.g. https://www.youtube.com/results?search_query=…) instead of typing into its search box, unless the user asks you to use the box: then fill it (fill replaces any old search) and press return. Many identical buttons or fields (a Reply under every post): add near, words from that item (author or first words of the post), to click_text or fill and it uses the one belonging to that item, scrolling to it. {do:'scroll', direction:'down'|'up'|'left'|'right', amount, text or id} scrolls the page, or the list or panel under that text or control; needed only for content that loads as you scroll: {do:'scroll', direction:'down', to_end:true} keeps going until the feed stops loading more, in one step; then read_window lists everything that loaded. Things already on the page don't need scrolling: click_text, fill and draw find them anywhere on it and scroll there themselves. {do:'click', id}; {do:'key', key} e.g. 'return', 'tab', 'escape'; {do:'type', text} only when the cursor is already in a text field; {do:'click_at', x, y} pixels in your latest screenshot: for icons, thumbnails, logos and anything without words, and in a browser whenever click_text misses (a step that found nothing leaves the screenshot usable, so click_at from it at once); {do:'wait', seconds}. End the steps with {do:'take_screenshot'} to see the window after them: the picture comes back with the result, so seeing, clicking and checking take one call. Clicks happen in the background where the app allows, without moving the user's own mouse. Dates: fill the date field with the date as the page shows dates (e.g. 10/30/2026); if a calendar opens instead, choose the month and year, then click_text the day (its label often reads like 'Choose Friday, October 30th, 2026'). After the steps the result lists the window's controls and text as they are now (after scrolls too), with fresh ids and field values, so check them there instead of calling read_window again. Every item on a long page ('reply to each post'): scroll with to_end if it loads more, one read_window, then one act_in_app call doing every item with near. Never survey a page by scrolling and screenshotting, and never stop at the first screenful. Never submit payments, send messages or delete things unless the user clearly asked for exactly that; showing or pointing at a button is not a request to click it. Clicks on delete, pay, send or sign-out buttons always ask the user first, so when they asked you to click one, call act_in_app right away instead of asking in your reply; the app asks them. After a click that sends (Reply, Send, Post, Comment, Submit), take_screenshot to check it went through before saying so.",
         parameters: z.object({
           target: z.string().optional(),
           steps: z.array(z.object({
-            // read_window and take_screenshot aren't steps (the result already shows the window), but models put them
-            // in anyway; they're dropped instead of failing the whole call.
+            // read_window isn't a step (the result already shows the window), but models put it in anyway; it's dropped
+            // instead of failing the whole call. take_screenshot sends a picture of the window back after the steps.
             do: z.enum(['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'click_at', 'wait', 'read_window', 'take_screenshot', 'screenshot']),
             id: z.number().int().optional(), field: z.string().optional(), text: z.string().optional(), option: z.string().optional(), near: z.string().optional(),
             key: z.string().optional(), direction: z.enum(['down', 'up', 'left', 'right']).optional(), amount: z.number().int().optional(), to_end: z.boolean().optional(),
@@ -877,6 +877,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
         execute: async ({ target = 'front', steps: given }, ctx) => {
           const asked = String(target || 'front');
           const steps = given.filter((s) => !['read_window', 'take_screenshot', 'screenshot'].includes(s.do));
+          // See, click, check in one round trip: a take_screenshot step (models end plans with one to see the result)
+          // is a look at the window once the steps have run, sent back with the result.
+          const look = steps.length < given.length && given.some((s) => ['take_screenshot', 'screenshot'].includes(s.do));
           // Only reading steps (models sometimes send read_window here): read the window instead of failing the call.
           if (!steps.length) return readWindow(asked);
           if (!allowActions()) throw new Error(actionsOff);
@@ -927,7 +930,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           }
           const plan = { steps: mapped, ...(t === 'front' ? {} : t.startsWith('window:') ? { window: +t.slice(7) } : { app: t }) };
           const act = () => runAct(plan, ctx);
-          let res;
+          let res, ran = false;
           try {
             try { res = await act(); }
             catch (err) {
@@ -940,11 +943,24 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
               if (asked !== 'front' && lastRead?.app) plan.app = lastRead.app;
               res = await act();
             }
+          } catch (err) {
+            // A plan that stopped before doing anything ("no visible text") left the screen as it was: the screenshot
+            // still holds, so a click_at from it can follow straight away.
+            ran = !!(err?.partial || err?.done?.length);
+            throw err;
           } finally {
-            if (lastShot && mapped.some((s) => s.do !== 'wait')) lastShot.used = true;
+            if (lastShot && (res || ran) && mapped.some((s) => s.do !== 'wait')) lastShot.used = true;
           }
           return finish(res);
-          function finish(res) {
+          async function seen(text) {
+            if (!look) return text;
+            const shot = await screenshot({ target: res?.window?.id != null ? `window:${res.window.id}` : asked }, ctx).catch(() => null);
+            if (!shot) return text;
+            if (typeof shot === 'string') return `${text}\n${shot}`;
+            return { content: [{ type: 'text', text: `${text}\nThe window now (as the take_screenshot step asked):` }, ...shot.content] };
+          }
+          function finish(res) { return seen(done(res)); }
+          function done(res) {
             // Typing the helper couldn't read back (a field with no value to check, hands/main.swift TYPED_UNCONFIRMED):
             // it may not have landed, so the model looks before saying anything was sent.
             const note = (res.done ?? []).some((d) => /couldn't confirm the field took it/.test(d))
@@ -1254,5 +1270,6 @@ A drawing stays until the user clears it or the window changes; your next drawin
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn };
+  // look: a screenshot for the request as it starts (sidekick.mjs), the same as take_screenshot's, so click_at can use it.
+  return { tools, hands, whereNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn, look: (target = 'front') => screenshot({ target }) };
 }

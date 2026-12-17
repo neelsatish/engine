@@ -145,7 +145,10 @@ console.log('prompt (live handoff) tests: passed');
 {
   const at = side.indexOf('\nSpeed: '), ownCode = side.indexOf('\nOn screen or in an app: ');
   assert.ok(ownCode > at && ownCode < side.indexOf('\nSeveral things in one request'), 'right after Speed, where the tools are described');
-  assert.match(side, /\nOn screen or in an app: [^\n]*use the screen tools \(take_screenshot, read_window, open, act_in_app, draw\) directly[^\n]*never read, search or run commands on Engine's own code or tool definitions/, 'no reading its own source first');
+  assert.match(side, /\nOn screen or in an app: [^\n]*with the screen tools \(take_screenshot, read_window, open, act_in_app, draw\)[^\n]*Never read, search or run commands on Engine's own code or tool definitions/, 'no reading its own source first');
+  // Screen first, like a second cursor: clicks in the app, never a command for what a click does.
+  assert.match(side, /\nOn screen or in an app: [^\n]*Never use run_command, PowerShell or scripts for what a click does/, 'screen first, commands only as a fallback');
+  assert.match(side, /\nOn screen or in an app: [^\n]*click_at the spot from your latest screenshot right away/, 'browser clicks fall back to the screenshot');
 }
 console.log('prompt (own code) tests: passed');
 

@@ -421,6 +421,35 @@ pub fn collapse(el: &IUIAutomationElement) -> bool {
 pub fn press(el: &IUIAutomationElement) -> bool {
     invoke(el) || toggle(el) || select(el) || expand(el)
 }
+/// A click at a screen spot (points) without the user's cursor: the element under it, or one of its nearest
+/// ancestors, pressed through UI Automation (a text field is focused instead). Some(label, focused a field) when that
+/// worked; None when it needs a real click (another app is on top there, a canvas, the page itself, a big panel, a
+/// risky label, or nothing there can be pressed).
+pub fn press_at(x: f64, y: f64, pid: u32, win_area: f64) -> Option<(String, bool)> {
+    let (px, py) = crate::win::pt_to_px(x, y);
+    let a = &uia().a;
+    let mut el = unsafe { a.ElementFromPoint(windows::Win32::Foundation::POINT { x: px, y: py }) }.ok()?;
+    if unsafe { el.CurrentProcessId() }.ok()? as u32 != pid {
+        return None;
+    }
+    let walker = unsafe { a.ControlViewWalker() }.ok()?;
+    for _ in 0..5 {
+        let ct = unsafe { el.CurrentControlType() }.map(|c| c.0).unwrap_or(0);
+        let name = unsafe { el.CurrentName() }.map(|n| n.to_string()).unwrap_or_default();
+        let r = live_rect(&el)?;
+        if !r.inset(-2.0, -2.0).contains(x, y) || !bg_press_ok(ct, r.area(), win_area, &name) {
+            return None;
+        }
+        if ct == CT_EDIT || (ct == CT_COMBOBOX && editable_now(&el, ct)) {
+            return focus(&el).then_some((name, true));
+        }
+        if press(&el) {
+            return Some((name, false));
+        }
+        el = unsafe { walker.GetParentElement(&el) }.ok()?;
+    }
+    None
+}
 pub fn focus(el: &IUIAutomationElement) -> bool {
     unsafe { el.SetFocus() }.is_ok()
 }
