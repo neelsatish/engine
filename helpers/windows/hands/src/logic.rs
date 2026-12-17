@@ -766,6 +766,11 @@ pub fn ocr_matches(words: &[(String, Rect)], q: &str) -> Vec<Rect> {
 
 // ---------- checks shared by `cargo test` and `--self-test` ----------
 
+/// Two Esc presses this close (milliseconds, the keyboard hook's ticks; 0 is "no first press") stop Engine.
+pub fn double_tap(first: u32, second: u32) -> bool {
+    first != 0 && second.wrapping_sub(first) <= 1000
+}
+
 pub fn self_test() -> Vec<(&'static str, bool)> {
     let win = |id: i64, title: &str, w: f64, h: f64| Win { id, pid: 1, app: "App".into(), exe: "app".into(), title: title.into(), r: Rect::new(0.0, 0.0, w, h) };
     let mw = |v: Vec<Win>| main_window(&v).map(|w| w.id);
@@ -857,6 +862,7 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("the page itself is never pressed for a spot", !bg_press_ok(CT_DOCUMENT, 4000.0, 1_000_000.0, "") && !bg_press_ok(CT_PANE, 4000.0, 1_000_000.0, "")),
         ("a big clickable panel isn't pressed for one spot in it", !bg_press_ok(CT_GROUP, 400_000.0, 1_000_000.0, "")),
         ("a risky button by spot goes the old way", !bg_press_ok(CT_BUTTON, 2000.0, 1_000_000.0, "Delete")),
+        ("Esc twice within a second stops; slower, or a first press alone, doesn't", double_tap(5000, 5600) && double_tap(4_294_967_000, 300) && !double_tap(5000, 6200) && !double_tap(0, 400)),
         ("a right click is the right button, nothing held", press_opts(Some("Right"), None) == (true, 0)),
         ("holding is capped at 10 seconds", press_opts(None, Some(30.0)) == (false, 10_000) && press_opts(None, Some(1.5)) == (false, 1500)),
         ("no extras is a plain click", press_opts(None, None) == (false, 0) && press_opts(Some("left"), Some(-1.0)) == (false, 0) && press_word(false, 0) == "clicked"),

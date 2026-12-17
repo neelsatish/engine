@@ -1,11 +1,12 @@
 // One hands helper that stays running (`engine-hands serve`), so a click or a screenshot doesn't pay for a new
 // process and a fresh UI Automation start-up every time. Commands go in as one JSON array per line; each answers
 // with one JSON line on stdout, and its live progress ("@" lines) on stderr while it runs.
+// Lines starting with "!" on stderr are events of its own, any time (Esc pressed twice): onEvent gets them.
 // One command at a time: a call that comes while it's busy gets null, and the caller runs a helper of its own as
 // before, so two things at once (a read and a window list) still run side by side.
 import { spawn } from 'node:child_process';
 
-export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log = () => {} } = {}) {
+export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log = () => {}, onEvent = () => {} } = {}) {
   let child = null, cur = null, out = '', err = '', dead = false;
 
   const finish = (r) => {
@@ -29,7 +30,9 @@ export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log 
       err += d;
       for (let k; (k = err.indexOf('\n')) >= 0; err = err.slice(k + 1)) {
         const line = err.slice(0, k);
-        if (!cur || me !== child) continue;
+        if (me !== child) continue;
+        if (line[0] === '!') { try { onEvent(JSON.parse(line.slice(1))); } catch { /* not JSON, or the listener's fault */ } continue; }
+        if (!cur) continue;
         if (line[0] === '@') { try { cur.onLine?.(line); } catch { /* a listener's fault never fails the command */ } }
         else cur.stderr += `${line}\n`;
       }
@@ -59,6 +62,15 @@ export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log 
         }, timeout);
         try { child.stdin.write(`${JSON.stringify(argv.map(String))}\n`); } catch (e) { finish({ err: e, stdout: '' }); }
       });
+    },
+    /** Stops the command that's running: the helper ends an act run before its next step (and gives the cursor
+     *  back). One that doesn't answer within 3 s is ended. */
+    cancel() {
+      if (!cur || !child) return false;
+      try { child.stdin.write('cancel\n'); } catch { /* ended */ }
+      const c = cur, me = child;
+      setTimeout(() => { if (cur === c && child === me) { child = null; try { me.kill(); } catch { /* gone */ } finish({ err: Object.assign(new Error('stopped'), { killed: true }), stdout: '' }); } }, 3000);
+      return true;
     },
     stop() { const c = child; child = null; dead = true; try { c?.stdin.end(); c?.kill(); } catch { /* gone */ } finish({ err: new Error('stopped'), stdout: '' }); },
   };

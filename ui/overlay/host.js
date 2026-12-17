@@ -26,7 +26,10 @@
   };
   window.__engineBuddy = (m) => { Engine.wake?.(); Engine.buddy.onEvent?.(m); };
   // handsBusy: Engine is acting in another app (it may take the real cursor), so clicks always go through.
-  let hot = null, cursor = null, handsBusy = false;
+  let hot = null, cursor = null, handsBusy = false, borrowed = false;
+  // Engine's cursor's Stop chip takes clicks even while it acts, unless the helper has the real cursor right now.
+  const onStop = (x, y) => !borrowed && !Engine.game && !!Engine.cursor?.stopHit?.(x, y);
+  if (Engine.cursor) Engine.cursor.onStop = () => { send({ type: 'menu', id: 'stop', via: 'button' }); Engine.voiceOut?.stop(); };
   // Linux ("x11" or "wayland", set by the shell): clicks are let through by region instead (below).
   const LINUX = !!window.ENGINE_LINUX;
   const setHot = (h) => { if (!LINUX && h !== hot) { hot = h; invoke('set_hot', { hot: h }).catch(() => { hot = null; }); } };
@@ -37,12 +40,15 @@
     Engine.ink?.ptr(x, y);
     Engine.askBar?.ptr(x, y);
     const h = Engine.ptr(x, y, t);
-    setHot(h && !handsBusy && !Engine.game);
+    setHot((h && !handsBusy && !Engine.game) || onStop(x, y));
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
   // grows into place there while a reply is spoken): look again a few times a second, or a click on it goes to the
   // app below until the mouse moves. Linux sends its click areas on a timer of its own (below).
-  if (!LINUX) setInterval(() => { if (cursor && window.Engine?.ptr) setHot(Engine.ptr(cursor[0], cursor[1]) && !handsBusy && !Engine.game); }, 120);
+  if (!LINUX) setInterval(() => {
+    Engine.cursor?.busy?.(responding || handsBusy);
+    if (cursor && window.Engine?.ptr) setHot((Engine.ptr(cursor[0], cursor[1]) && !handsBusy && !Engine.game) || onStop(cursor[0], cursor[1]));
+  }, 120);
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
   // Sidekick stops following the cursor (agent.js).
   window.__engineGame = (on) => { if (!window.Engine) return; Engine.game = !!on; if (on) setHot(false); };
@@ -558,10 +564,15 @@
           if (own) own.act(px, py, m.step.do, [x - o.x, y - o.y, w, h]);
           else { hand?.begin(); hand?.at(px, py); }
         }
+      } else if (m.paused != null) {
+        // Waiting for the user to let go of the mouse: the real cursor is theirs, so the Stop chip works meanwhile.
+        borrowed = !m.paused;
+        own?.paused?.(m.paused);
       } else if (m.borrow) {
+        borrowed = true;
         // The helper moves the real cursor now: a Sidekick that's out holds still instead of chasing it.
         if (!own || getAgent().visible) hand?.begin();
-      } else { handsBusy = !!m.on; if (handsBusy) setHot(false); else { hand?.end(); own?.done(); } }
+      } else { handsBusy = !!m.on; borrowed = false; if (handsBusy) setHot(false); else { hand?.end(); own?.done(); own?.paused?.(false); } }
       return;
     }
     if (m.kind === 'greet') { getAgent().act('wave'); return; }

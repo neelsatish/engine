@@ -38,7 +38,7 @@ import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
-import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, oneYesNoAtATime, setHandsLog, warmHands, winOpen } from './tools.mjs';
+import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancelHands, oneYesNoAtATime, setHandsEvents, setHandsLog, warmHands, winOpen } from './tools.mjs';
 import { timingTable } from './timings.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
@@ -1283,6 +1283,8 @@ const logLine = (kind, data) => {
 // Every hands helper command is timed in the log, and on Windows the helper starts now, not at the first click.
 setHandsLog(logLine);
 warmHands();
+// Esc pressed twice anywhere (the helper's keyboard watch, Windows): stop whatever Engine is doing, like Stop.
+setHandsEvents((e) => { if (e?.ev === 'esc2' && (busy || liveCall.open)) onMenu('stop', 'esc2'); });
 
 // ---------- problems ----------
 // Every error someone sees is worded by errors.mjs: one short line. The raw error goes to the log (scrubbed) and is
@@ -2475,7 +2477,7 @@ function switchVoiceMode(mode) {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); liveCall.hangUp('stop'); speech.stop(); ink.stop(cancelled); panel(); }
+  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: ['esc', 'esc2', 'button'].includes(via) ? via : 'stop' }); endIntro(); cancelHands(); controller?.abort(); liveCall.hangUp('stop'); speech.stop(); ink.stop(cancelled); panel(); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();

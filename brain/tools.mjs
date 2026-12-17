@@ -142,8 +142,12 @@ const HANDS = process.env.ENGINE_HANDS || '';
 // On Windows one helper stays running (handserve.mjs): no process start-up per click or screenshot. While it's busy,
 // or with ENGINE_HANDS_SERVE=0, a command runs in a helper of its own as before. Every call is timed in the log.
 const HANDS_SERVE = process.platform === 'win32' && HANDS && !HANDS.endsWith('.mjs') && process.env.ENGINE_HANDS_SERVE !== '0'
-  ? createHandsServer(HANDS, { log: (k, f) => handsLog(k, f) }) : null;
-let handsLog = () => {};
+  ? createHandsServer(HANDS, { log: (k, f) => handsLog(k, f), onEvent: (e) => handsEvent(e) }) : null;
+let handsLog = () => {}, handsEvent = () => {};
+/** The helper's own events (Esc pressed twice: { ev: 'esc2' }). */
+export const setHandsEvents = (fn) => { handsEvent = fn; };
+/** Stop: the act run in progress ends before its next step. */
+export const cancelHands = () => HANDS_SERVE?.cancel() ?? false;
 /** Where hands timings go (the sidecar's log). */
 export const setHandsLog = (fn) => { handsLog = fn; };
 /** Starts the hands helper now, so the first command doesn't wait for it. */
@@ -337,6 +341,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       let ev;
       try { ev = JSON.parse(line.slice(1)); } catch { return; }
       if (ev.ev === 'borrow') ui({ kind: 'hands', borrow: true });
+      // The user is using the mouse or keyboard: Engine waits for them, then carries on (Engine's cursor shows it).
+      else if (ev.ev === 'paused' || ev.ev === 'resumed') ui({ kind: 'hands', paused: ev.ev === 'paused' });
       else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds, do: stepKind(ev.do) } });
     } : undefined;
     let r;
