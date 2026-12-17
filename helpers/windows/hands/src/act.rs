@@ -1172,9 +1172,11 @@ pub fn act(arg: &str) -> ! {
         out(json!({ "ok": false, "error": format!("Couldn't bring {} to the front, so nothing was typed or clicked. Ask the user to click its window once, then try again.", w.app), "done": [] }));
     }
     let lead = plan.get("lead_ms").and_then(Value::as_u64).unwrap_or(0).min(300);
-    let mut c = Ctx { controls: walk(&w), w, target, done: vec![], i: 0, clicked_spot: false, switched: false, lead };
-    progress(json!({ "ev": "start", "window": win_info(&c.w), "steps": steps.len() }));
     let dos: Vec<&str> = steps.iter().map(|s| s_str(s, "do").unwrap_or("")).collect();
+    // Reading every control of a big page takes a while: only when a step finds something by id or label.
+    let controls = if needs_controls(&dos) { walk(&w) } else { vec![] };
+    let mut c = Ctx { controls, w, target, done: vec![], i: 0, clicked_spot: false, switched: false, lead };
+    progress(json!({ "ev": "start", "window": win_info(&c.w), "steps": steps.len() }));
     let early = react_waits(&dos);
     let mut sig_before: Option<String> = None;
     for (i, s) in steps.iter().enumerate() {
@@ -1234,7 +1236,9 @@ pub fn act(arg: &str) -> ! {
         }
     }
     // A click or key may have changed the page: hand back what's there now, so no read_window round trip is needed.
-    let changing = dos.iter().any(|d| ["click", "click_text", "press_button", "key", "key_down", "key_up", "click_at", "fill", "choose", "scroll", "set"].contains(d));
+    // Not when the plan finishes the request (done): nobody reads it, so it would only hold the request up.
+    let finished = plan.get("done").and_then(Value::as_bool) == Some(true);
+    let changing = !finished && dos.iter().any(|d| ["click", "click_text", "press_button", "key", "key_down", "key_up", "click_at", "fill", "choose", "scroll", "set"].contains(d));
     if changing {
         // After a switch to a window the plan opened, show that one while it is still open.
         let w2 = c.switched.then(|| windows().into_iter().find(|x| x.id == c.w.id)).flatten().or_else(|| resolve(&c.target)).unwrap_or_else(|| c.w.clone());

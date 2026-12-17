@@ -670,6 +670,9 @@ let turnVoice = null;
 const { tools, hands, whereNow, frontBounds, ink, nextTurn, look } = createTools({
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, countdown: () => config.countdown !== false, showOnly: () => showOnly, pace: () => config.pace ?? 'normal', ask, openUrl, userName,
+  // done:true on act_in_app/open ends the request once it works, without another model call (DeskDive's
+  // finish_on_success). ENGINE_FINISH=0 turns it off.
+  canFinish: process.env.ENGINE_FINISH !== '0',
   ui: (m) => { if (!liveCall.holdDraw(m)) ui(m); },
   speak: (line) => { if (liveCall.open) return liveCall.say(); if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
@@ -1669,7 +1672,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because })}` : toAgent;
     const said = brief ? `${asked}\n(${brief.note})` : asked;
     const shown = showOnly ? `${said}\n(${SHOW_ME_NOTE})` : said;
-    const sent = silent ? `${said}\n(A command: just do it, without asking anything. Afterwards reply with at most a few words, or nothing.)` : shown;
+    const sent = silent ? `${said}\n(A command: just do it, without asking anything. Set done:true on the act_in_app or open call that finishes it; otherwise reply with at most a few words, or nothing.)` : shown;
     // An area snap rides along as an image in the same message. A request about what's on screen now brings a look at
     // the front window with it (wantsLook), so the first step can be the click itself.
     const seen = !image && HANDS_OK && config.allowActions && wantsLook(text) ? await lookFirst(turn) : null;

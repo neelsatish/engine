@@ -189,10 +189,16 @@ class SdkMessageMapper {
     if (!blocks.length) return [];
     const calls = new Map(this.unpairedToolCalls().map((c) => [c.id, c]));
     const events = [];
+    let ends = blocks.length > 0;
     const results = blocks.map((b) => {
       const id = String(b.tool_use_id);
       const bridged = this.o.takeResult(id);
-      if (bridged) return bridged;
+      if (bridged) {
+        const { endRun, ...kept } = bridged;
+        if (!endRun) ends = false;
+        return kept;
+      }
+      ends = false;
       const result = fromSdkToolResult(b), call = calls.get(id);
       events.push(
         { type: 'tool_call_start', toolCallId: id, name: call?.name ?? 'tool', args: call?.args ?? {} },
@@ -203,6 +209,8 @@ class SdkMessageMapper {
     this.o.messages.push({ role: 'tool', content: results });
     this.#current = undefined;
     events.push({ type: 'checkpoint', turn: this.turn });
+    // Every result of this batch asked to end the run: the loop stops Claude Code before its next model call.
+    if (ends) this.endRun = this.o.messages.length;
     return events;
   }
   // After an abort: close dangling tool calls so the transcript stays paired.
@@ -231,7 +239,7 @@ export function createToolBridge({ tools, signal, maxToolResultChars, onEvent })
   async function callTool(name, args, toolCallId, cancel) {
     const t0 = Date.now();
     onEvent({ type: 'tool_call_start', toolCallId, name, args });
-    let content, details, isError = false, invalidArgAttempt;
+    let content, details, isError = false, invalidArgAttempt, endRun = false;
     const tool = tools.find((t) => t.name === name);
     if (!tool) { content = unknownToolMessage(name, tools.map((t) => t.name)); isError = true; }
     else {
@@ -245,7 +253,7 @@ export function createToolBridge({ tools, signal, maxToolResultChars, onEvent })
         const signals = [cancel, AbortSignal.timeout(tool.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS), ...(sig ? [sig] : [])];
         const raw = await tool.execute(parsed, { signal: AbortSignal.any(signals), toolCallId, onUpdate: (update) => onEvent({ type: 'tool_call_update', toolCallId, update }) });
         const out = typeof raw === 'string' ? { content: raw } : raw;
-        content = out.content; details = out.details;
+        content = out.content; details = out.details; endRun = out.endRun === true;
         for (const k of invalidCounts.keys()) if (k.startsWith(`${name}:`)) invalidCounts.delete(k);
       } catch (err) {
         isError = true;
@@ -262,6 +270,8 @@ export function createToolBridge({ tools, signal, maxToolResultChars, onEvent })
     onEvent({ type: 'tool_call_end', toolCallId, result: preview(content), details, isError, durationMs: Date.now() - t0, ...(invalidArgAttempt === undefined ? {} : { invalidArgAttempt }) });
     const result = { type: 'tool_result', toolCallId, content, isError };
     capToolResults([result], maxToolResultChars);
+    // endRun (tools.mjs endWith): the run stops once Claude Code has this result, with no model call after it.
+    if (endRun && !isError) result.endRun = true;
     return result;
   }
 
@@ -386,7 +396,7 @@ function takeSpare(o, resume) {
 // One run: `messages` ends with the pending user turn(s); assistant and tool messages are appended to it.
 async function* claudeCodeLoop(messages, o) {
   const channel = new Channel();
-  let aborted = !!o.signal?.aborted, stderrTail = '';
+  let aborted = !!o.signal?.aborted, stderrTail = '', ended = 0;
   let start = messages.length;
   while (start > 0 && messages[start - 1].role === 'user') start--;
   const prior = messages.slice(0, start);
@@ -440,7 +450,13 @@ async function* claudeCodeLoop(messages, o) {
       const message = item.message;
       // After Stop, keep the transcript in step until Claude Code reports the interrupted result, but stop emitting.
       if (aborted) { if (message.type === 'result') break; mapper.handle(message); continue; }
-      if (message.type !== 'result') { yield* mapper.handle(message); continue; }
+      if (message.type !== 'result') {
+        yield* mapper.handle(message);
+        // A tool asked to end the run (done:true): stop Claude Code now instead of letting it ask the model again.
+        // The transcript keeps the tool result; whatever Claude Code starts after it is cut off and dropped below.
+        if (mapper.endRun && !ended) { ended = mapper.endRun; onAbort(); }
+        continue;
+      }
       if (message.subtype === 'error_max_turns') { hitMaxTurns = true; break; }
       if (message.subtype !== 'success') {
         const detail = (message.errors ?? []).join('\n') || mapper.syntheticError || stderrTail.trim();
@@ -455,7 +471,8 @@ async function* claudeCodeLoop(messages, o) {
     if (killTimer) clearTimeout(killTimer);
     q?.close();
   }
-  if (aborted) mapper.pairDanglingToolCalls(INTERRUPTED_NOTE);
+  if (ended) { messages.length = ended; mapper.lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant'); }
+  else if (aborted) mapper.pairDanglingToolCalls(INTERRUPTED_NOTE);
   if (hitMaxTurns) yield { type: 'max_turns', totalTurns: mapper.turn, maxTurns: o.maxTurns ?? 0 };
   yield { type: 'agent_done', totalTurns: mapper.turn, totalUsage: { ...mapper.totalUsage } };
   return { message: mapper.lastAssistant ?? { role: 'assistant', content: [] }, totalTurns: mapper.turn, totalUsage: { ...mapper.totalUsage } };
