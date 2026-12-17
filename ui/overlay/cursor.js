@@ -14,6 +14,8 @@
   const R = window.Engine;
   if (!R || typeof document === 'undefined') return;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // The Speed setting "Action pace": flights are quicker or slower to match how long each step waits (tools.mjs PACE_LEAD).
+  const PACE = { quick: 0.6, normal: 1, easy: 2.4 };
   const reduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 
   // The tip of the arrow sits this far from the user's tip: left of it and a little below, clear of their arrow's
@@ -43,6 +45,10 @@
     #engine-cursor .ec-ear { position: absolute; left: 0; top: 0; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%;
       background: #7dffb0; box-shadow: 0 0 6px rgba(125, 255, 176, 0.9); opacity: 0; }
     #engine-cursor .ec-chip b { display: block; width: 8px; height: 8px; border-radius: 2px; background: #ff6b6b; }
+    #engine-cursor .ec-say { position: absolute; left: 0; top: 0; max-width: 280px; padding: 6px 9px; border-radius: 9px;
+      background: rgba(28, 14, 52, 0.92); border: 1px solid rgba(177, 140, 255, 0.6); color: #f1e9ff;
+      font: 500 12px/1.35 system-ui, 'Segoe UI', sans-serif; opacity: 0; visibility: hidden; pointer-events: none;
+      box-shadow: 0 2px 10px rgba(20, 6, 48, 0.45); transition: opacity 0.25s; }
   `;
   const arrowSvg = (cls, ghost) => {
     const s = document.createElementNS(NS, 'svg');
@@ -71,7 +77,7 @@
     return s;
   };
 
-  let root = null, arrow = null, ghosts = [], ring = null, field = null, chip = null, chipText = null, ear = null;
+  let root = null, arrow = null, ghosts = [], ring = null, field = null, chip = null, chipText = null, ear = null, say = null;
   const build = () => {
     if (root || !document.body) return !!root;
     const style = document.createElement('style');
@@ -96,6 +102,8 @@
     root.appendChild(chip);
     ear = document.createElement('div'); ear.className = 'ec-ear';
     root.appendChild(ear);
+    say = document.createElement('div'); say.className = 'ec-say';
+    root.appendChild(say);
     document.body.appendChild(root);
     return true;
   };
@@ -103,9 +111,13 @@
   // pos: the arrow's tip, in overlay px. mode: 'follow' (only before it has a place: it starts beside the user's
   // cursor), 'fly' (on its way to a spot), 'hold' (on the spot it just acted on) and 'rest' (where it last worked,
   // between jobs: it doesn't follow the user's cursor).
+  // The chip's words: a countdown, Paused, or plain Stop.
+  function chipLabel() {
+    if (build() && chipText) chipText.textContent = st.count ? `${st.count} · Stop` : st.paused ? 'Paused · Stop' : 'Stop';
+  }
   const st = {
     pos: null, v: [0, 0], ptr: null, side: -1, mode: 'follow', fl: null, working: false, last: 0, raf: 0,
-    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0, busy: false, paused: false, chip: 0, listening: false,
+    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0, busy: false, paused: false, count: null, countTimer: 0, sayTimer: 0, pace: 'normal', chip: 0, listening: false,
   };
   const onScreen = (x, y) => x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
   // Where it rests beside the cursor: its left, unless that's off the screen's left edge (then its right).
@@ -122,7 +134,7 @@
   const easeBack = (u) => (u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
   const flyTo = (x, y, { dur, back = false, then = null } = {}) => {
     const from = st.pos ?? [x, y], d = Math.hypot(x - from[0], y - from[1]);
-    const t = reduced.matches || d < 2 ? 0 : dur ?? clamp(0.06 + d / 6000, 0.075, 0.15);
+    const t = reduced.matches || d < 2 ? 0 : (dur ?? clamp(0.06 + d / 6000, 0.075, 0.15)) * (PACE[st.pace] ?? 1);
     // Bend the path a little to one side, like a flick of the wrist.
     const bend = back ? -0.08 : 0.12;
     const c = [(from[0] + x) / 2 - (y - from[1]) * bend, (from[1] + y) / 2 + (x - from[0]) * bend];
@@ -214,7 +226,7 @@
     if (chip) {
       chip.style.opacity = String(st.chip);
       chip.style.visibility = st.chip > 0.02 ? 'visible' : 'hidden';
-      if (st.pos) chip.style.transform = `translate(${clamp(st.pos[0] + 14, 2, innerWidth - 90)}px, ${clamp(st.pos[1] + 20, 2, innerHeight - 24)}px)`;
+      if (st.pos) chip.style.transform = `translate(${clamp(st.pos[0] + 14, 2, innerWidth - (chip.offsetWidth || 90) - 4)}px, ${clamp(st.pos[1] + 20, 2, innerHeight - 24)}px)`;
     }
     // A listening session is on: a small green dot by the arrow's tail.
     if (ear) {
@@ -252,18 +264,50 @@
     },
     // A listening session (two quick taps of the talk keys) is on or off: the green dot shows it.
     listening(on) { st.listening = !!on; kick(); },
+    pace(p) { if (PACE[p]) st.pace = p; },
+    // An answer, shown beside the arrow for a few seconds (as it's spoken), like Skydive's on-screen answers.
+    // caption(null) hides it at once.
+    caption(text) {
+      if (!build()) return;
+      clearTimeout(st.sayTimer);
+      const t = String(text ?? '').trim();
+      if (!t || !st.pos) { say.style.opacity = '0'; say.style.visibility = 'hidden'; return; }
+      say.textContent = t;
+      const w = Math.min(280, say.offsetWidth || 280), h = say.offsetHeight || 40;
+      const x = clamp(st.pos[0] + 14, 4, innerWidth - w - 4), y = st.pos[1] + 46 + h < innerHeight ? st.pos[1] + 46 : Math.max(4, st.pos[1] - h - 10);
+      say.style.transform = `translate(${x}px, ${y}px)`;
+      say.style.visibility = 'visible'; say.style.opacity = '1';
+      st.sayTimer = setTimeout(() => { say.style.opacity = '0'; st.sayTimer = setTimeout(() => { say.style.visibility = 'hidden'; }, 300); }, clamp(t.split(/\s+/).length * 380, 4000, 12000));
+    },
     // Engine is working (a request running, or acting): the Stop chip shows beside the arrow.
     busy(on) {
       on = !!on;
       if (on === st.busy) return;
       st.busy = on;
-      if (!on) this.paused(false);
+      if (!on) { this.countdown(null); this.paused(false); }
       kick();
     },
     // The user is using the mouse during a step that needs it: Engine waits ("Paused"), then carries on.
     paused(on) {
       st.paused = !!on;
-      if (build() && chipText) chipText.textContent = st.paused ? 'Paused · Stop' : 'Stop';
+      chipLabel();
+    },
+    // A risky click (send, delete, pay) waits a moment first: the chip counts down ("Sending "x" in 3 · Stop") and
+    // a press stops it. countdown(null) ends it.
+    countdown(text, ms = 3000) {
+      clearInterval(st.countTimer);
+      st.count = null;
+      if (text) {
+        const end = performance.now() + ms;
+        const tick = () => {
+          const left = Math.ceil((end - performance.now()) / 1000);
+          if (left <= 0) { clearInterval(st.countTimer); st.count = null; } else st.count = `${text} in ${left}`;
+          chipLabel();
+        };
+        st.countTimer = setInterval(tick, 200);
+        tick();
+      } else chipLabel();
+      kick();
     },
     // Whether (x, y), overlay px, is on the Stop chip: then the overlay takes the click.
     stopHit(x, y) {

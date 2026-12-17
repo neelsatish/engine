@@ -29,3 +29,14 @@ export const forMePrompt = (user, name) => `A voice assistant called ${name} run
 
 /** The side model's answer, read loosely: true only for a clear yes. */
 export const saidYes = (reply) => /^\W*yes\b/i.test(String(reply ?? '').trim());
+
+// Said while Engine is working: a change of mind. 'stop' (just stop), 'change' (stop and do this instead), or null.
+// A bare "no" isn't enough: in a session it is as likely said to someone else.
+const STOP_ONLY = /^(?:(?:no+,? )?(?:stop|cancel|hold on|wait|never ?mind)(?: (?:it|that|now|please))?|that's enough)[.!]*$/i;
+const CHANGE = /^(?:no+|nope|wait|actually|not that|wrong one|i meant|i mean|scratch that|oops|sorry)\b|\b(?:the other one|instead|not that one|i meant)\b/i;
+export function redirect(text) {
+  const t = String(text ?? '').trim();
+  if (STOP_ONLY.test(t)) return 'stop';
+  if (words(t).length >= 2 && CHANGE.test(t)) return 'change';
+  return null;
+}

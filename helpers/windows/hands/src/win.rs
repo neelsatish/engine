@@ -464,3 +464,29 @@ pub fn window_at(x: f64, y: f64) -> Option<Win> {
 pub fn front_title() -> String {
     text_of(front_hwnd())
 }
+
+/// Types into a window without the real keyboard: posts each character to the control that has focus on the
+/// window's thread (a browser's page view), so the user can keep typing elsewhere. Only plain text (no new lines or
+/// tabs). false when that thread has no focused control.
+pub fn post_chars(id: i64, text: &str) -> bool {
+    use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, PostMessageW, GUITHREADINFO, WM_CHAR};
+    if text.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    let w = hwnd(id);
+    let thread = unsafe { GetWindowThreadProcessId(w, None) };
+    if thread == 0 {
+        return false;
+    }
+    let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    if unsafe { GetGUIThreadInfo(thread, &mut info) }.is_err() || info.hwndFocus.0.is_null() {
+        return false;
+    }
+    for unit in text.encode_utf16() {
+        if unsafe { PostMessageW(Some(info.hwndFocus), WM_CHAR, WPARAM(unit as usize), LPARAM(1)) }.is_err() {
+            return false;
+        }
+    }
+    true
+}

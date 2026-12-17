@@ -77,7 +77,7 @@ let liveCall = null;
 // Wired the way sidekick.mjs wires it: while a call is open, draw's lines are said by her and its overlay segments
 // are held by the call until her voice for them starts.
 const made = createTools({
-  allowActions: () => actionsOn, ask: async (q) => { allowAsked.push(q?.placeholder); return allowAnswer ?? true; }, openUrl: noop, onCommitments: noop, showList: async () => { lists.push('shown'); }, fmtWhen: String, commitmentsText: () => '', userName: 'Neel',
+  allowActions: () => actionsOn, ask: async (q) => { allowAsked.push(q?.placeholder); return allowAnswer ?? true; }, countdown: () => false, openUrl: noop, onCommitments: noop, showList: async () => { lists.push('shown'); }, fmtWhen: String, commitmentsText: () => '', userName: 'Neel',
   speak: (line) => (liveCall?.open ? liveCall.say(line) : false),
   ui: (m) => {
     if (liveCall?.holdDraw(m)) return;

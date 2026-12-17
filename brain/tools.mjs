@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { SHOW_ME_REFUSAL } from './showme.mjs';
 import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, resolveTargets, wholeLines } from './draw.mjs';
 import { plain } from './showcase.mjs';
@@ -32,6 +33,8 @@ export const resolveAt = (p, dir) => { const s = String(p ?? ''); return /^~(?=$
 const clip = (s, n) => (s.length > n ? s.slice(0, n) + `\n…(${s.length - n} more characters)` : s);
 // windowsHide: no console window flashing up for each command or screenshot on Windows.
 // onLine: called with each line of stderr as it arrives (the hands helper's live progress).
+/** How long a risky click waits for Stop before it goes ahead (confirmClick). */
+export const COUNTDOWN_MS = 3000;
 export const run = (cmd, args, { onLine, ...opts } = {}) => new Promise((res) => {
   const child = execFile(cmd, args, { maxBuffer: 8 << 20, timeout: 60_000, windowsHide: true, ...opts }, (err, stdout, stderr) => res({ err, stdout: String(stdout), stderr: String(stderr) }));
   if (!onLine || !child.stderr) return;
@@ -215,6 +218,8 @@ export const imageBlock = async (file, mediaType) => {
 // Engine's own cursor on the overlay (cursor.js) flies to each spot an act plan lands on. The helper waits this long
 // after saying where, so the cursor arrives as the click or typing happens instead of just after it.
 export const CURSOR_LEAD_MS = 90;
+/** Speed setting "Action pace": how long each step waits for Engine's cursor to get there. quick: no wait. */
+export const PACE_LEAD = { quick: 0, normal: CURSOR_LEAD_MS, easy: 240 };
 /** An act plan (JSON) with the cursor's lead added; anything that isn't a plan object goes through untouched. */
 export function withLead(json, lead = CURSOR_LEAD_MS) {
   let plan;
@@ -297,7 +302,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Engine isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Engine isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, countdown = () => true, showOnly = () => false, pace = () => 'normal', rememberAllow = true, jobs = null, skills = null }) {
   // Relative paths (and run_command) start in workdir: ~/Engine Data for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -344,7 +349,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     // Acting in an app may take the real cursor: meanwhile clicks go through the overlay, even where the Sidekick or
     // its bubble sits on the spot being clicked.
     const acting = args[0] === 'act';
-    if (acting) { ui({ kind: 'hands', on: true }); args = [args[0], withLead(args[1]), ...args.slice(2)]; }
+    if (acting) { const p = PACE_LEAD[pace()] != null ? pace() : 'normal'; ui({ kind: 'hands', on: true, pace: p }); args = [args[0], withLead(args[1], PACE_LEAD[p]), ...args.slice(2)]; }
     // While it acts, Engine's cursor (cursor.js) flies to where each step lands. Only the spot and the kind of step
     // are passed on, never what is typed.
     const onLine = acting ? (line) => {
@@ -390,6 +395,25 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     if (skipAllow()) return true;
     const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal);
     return isYes(answer);
+  }
+  // A risky click (delete, pay, send, sign out) the user asked for: like Skydive, a short pause they can stop instead
+  // of a yes/no to answer. Engine's cursor counts down ("Sending in 3…"); Stop, or Esc twice, cancels it (false).
+  // countdown() off: the Allow prompt as before.
+  const noWord = () => (countdown() && !skipAllow() ? 'stopped it' : 'said no');
+  async function confirmClick(label, question, ctx) {
+    if (skipAllow()) return true;
+    if (!countdown()) return confirm(question, ctx);
+    const word = { delete: 'Deleting', pay: 'Paying', send: 'Sending', sign_out: 'Signing out' }[riskyKind(label)] ?? 'Clicking';
+    ui({ kind: 'countdown', text: `${word} "${String(label).slice(0, 40)}"`, ms: COUNTDOWN_MS });
+    const ok = await new Promise((res) => {
+      const sig = ctx?.signal;
+      if (sig?.aborted) return res(false);
+      const t = setTimeout(() => { sig?.removeEventListener?.('abort', stop); res(true); }, COUNTDOWN_MS);
+      const stop = () => { clearTimeout(t); res(false); };
+      sig?.addEventListener?.('abort', stop, { once: true });
+    });
+    ui({ kind: 'countdown', done: true, ok });
+    return ok;
   }
 
   // The helper's screenshot: one window or app (even behind others), or the screen; shrunk by the helper itself.
@@ -589,8 +613,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       const b = hits[0]?.bounds;
       if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)) throw err;
       const words = String(hits[0].text ?? q).trim() || q;
-      if (!s.confirmed && isRiskyClick(words) && !(await confirm(`Click "${words}"? It could delete, pay, send or sign out.`, ctx))) {
-        throw Object.assign(new Error(`${userName} said no, so I didn't click "${words}" (nothing after it ran either).`), { partial: i > 0 });
+      if (!s.confirmed && isRiskyClick(words) && !(await confirmClick(words, `Click "${words}"? It could delete, pay, send or sign out.`, ctx))) {
+        throw Object.assign(new Error(`${userName} ${noWord()}, so I didn't click "${words}" (nothing after it ran either).`), { partial: i > 0 });
       }
       const before = err.done ?? plan.steps.slice(0, i).map((x) => x.do);
       let res;
@@ -920,6 +944,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           const look = steps.length < given.length && given.some((s) => ['take_screenshot', 'screenshot'].includes(s.do));
           // Only reading steps (models sometimes send read_window here): read the window instead of failing the call.
           if (!steps.length) return readWindow(asked);
+          if (showOnly()) throw new Error(SHOW_ME_REFUSAL);
           if (!allowActions()) throw new Error(actionsOff);
           if (steps.some((s) => CHANGING.has(s.do))) agentChangesScreen();
           // "Type a web address into the browser's bar and press Return" is just opening a link: do that directly
@@ -956,8 +981,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
               if (!inThisPlan.has(kind) && !(key && allowedClicks.keys.has(key))) {
                 const where = appName === 'front' ? '' : ` in ${appName}`;
                 const covers = key ? ` Allow covers every "${kind}" click there for the rest of this request.` : '';
-                if (!(await confirm(`Click "${label}"${where}? It could delete, pay, send or sign out.${covers}`, ctx))) {
-                  throw new Error(`${userName} said no, so I didn't click "${label}" (nothing after it ran either).`);
+                if (!(await confirmClick(label, `Click "${label}"${where}? It could delete, pay, send or sign out.${covers}`, ctx))) {
+                  throw new Error(`${userName} ${noWord()}, so I didn't click "${label}" (nothing after it ran either).`);
                 }
                 inThisPlan.add(kind);
                 if (key) allowedClicks.keys.add(key);
