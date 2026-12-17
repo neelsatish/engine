@@ -302,7 +302,24 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Engine isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, countdown = () => true, showOnly = () => false, pace = () => 'normal', rememberAllow = true, jobs = null, skills = null }) {
+/** What the model is told about done (act_in_app and open). */
+export const DONE_NOTE = "Set done:true when this call finishes what the user asked and nothing needs saying afterwards (a command like \"click Timeout\", \"open Roblox\", \"pause the video\"): the request ends the moment it works, with no reply. Leave it off for a question, when there are more steps, or when you want to check the result first.";
+
+/** A tool result that ends the request when `end` is set: no model call after it (gg-agent's endRun; the Claude Code
+ *  route stops its run the same way, claudecode.mjs). */
+export function endWith(text, end) {
+  return end ? { content: text, endRun: true } : text;
+}
+
+/** A finished plan's waits at the very end only delay the end of the request: nobody looks after them. */
+export function dropTrailingWaits(steps, ending) {
+  if (!ending) return steps;
+  let n = steps.length;
+  while (n > 1 && steps[n - 1]?.do === 'wait') n--;
+  return steps.slice(0, n);
+}
+
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Engine isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, countdown = () => true, showOnly = () => false, pace = () => 'normal', rememberAllow = true, jobs = null, skills = null, canFinish = false }) {
   // Relative paths (and run_command) start in workdir: ~/Engine Data for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -922,7 +939,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       },
       {
         name: 'act_in_app',
-        description: "Do things in another app for the user: click, fill in forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order; put a whole task in one call. {do:'click_text', text} clicks a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text} fills one text field: field is its label or placeholder as shown (or id), it replaces the text and checks it took; use one fill per field, never click a label and type. {do:'choose', field, option} picks an option in a dropdown, select menu, type-to-search box or picker: it opens it, types or scrolls through the list (hundreds of options, even lists that only load rows as they scroll) and picks; field is its label or id. Never scroll a dropdown list yourself. To go to a web address, use the open tool (instant), not the address bar. To search a site that has a search page (YouTube, Google, Amazon, Wikipedia…), open its search URL (e.g. https://www.youtube.com/results?search_query=…) instead of typing into its search box, unless the user asks you to use the box: then fill it (fill replaces any old search) and press return. Many identical buttons or fields (a Reply under every post): add near, words from that item (author or first words of the post), to click_text or fill and it uses the one belonging to that item, scrolling to it. {do:'scroll', direction:'down'|'up'|'left'|'right', amount, text or id} scrolls the page, or the list or panel under that text or control; needed only for content that loads as you scroll: {do:'scroll', direction:'down', to_end:true} keeps going until the feed stops loading more, in one step; then read_window lists everything that loaded. Things already on the page don't need scrolling: click_text, fill and draw find them anywhere on it and scroll there themselves. {do:'click', id}; {do:'key', key} e.g. 'return', 'tab', 'escape'; {do:'type', text} only when the cursor is already in a text field; {do:'click_at', x, y} pixels in your latest screenshot: for icons, thumbnails, logos and anything without words, and in a browser whenever click_text misses (a step that found nothing leaves the screenshot usable, so click_at from it at once); {do:'wait', seconds}. Right-click (a context menu) or press and hold: add button:'right' and/or hold (seconds, up to 10) to click_text or click_at, e.g. {do:'click_at', x, y, button:'right'} then click_text the menu item; {do:'key', key, hold} holds a key down; several keys at once are one combo, e.g. {do:'key', key:'w+d', hold:2} or 'shift+w'. To keep keys held while other steps run, {do:'key_down', key:'w'} … {do:'key_up', key:'w'} (key_up with key 'all' lets go of everything; every held key is let go when the call ends anyway). End the steps with {do:'take_screenshot'} to see the window after them: the picture comes back with the result, so seeing, clicking and checking take one call. Clicks happen in the background where the app allows, without moving the user's own mouse. Dates: fill the date field with the date as the page shows dates (e.g. 10/30/2026); if a calendar opens instead, choose the month and year, then click_text the day (its label often reads like 'Choose Friday, October 30th, 2026'). After the steps the result lists the window's controls and text as they are now (after scrolls too), with fresh ids and field values, so check them there instead of calling read_window again. Every item on a long page ('reply to each post'): scroll with to_end if it loads more, one read_window, then one act_in_app call doing every item with near. Never survey a page by scrolling and screenshotting, and never stop at the first screenful. Never submit payments, send messages or delete things unless the user clearly asked for exactly that; showing or pointing at a button is not a request to click it. Clicks on delete, pay, send or sign-out buttons always ask the user first, so when they asked you to click one, call act_in_app right away instead of asking in your reply; the app asks them. After a click that sends (Reply, Send, Post, Comment, Submit), take_screenshot to check it went through before saying so.",
+        description: "Do things in another app for the user: click, fill in forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order; put a whole task in one call. {do:'click_text', text} clicks a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text} fills one text field: field is its label or placeholder as shown (or id), it replaces the text and checks it took; use one fill per field, never click a label and type. {do:'choose', field, option} picks an option in a dropdown, select menu, type-to-search box or picker: it opens it, types or scrolls through the list (hundreds of options, even lists that only load rows as they scroll) and picks; field is its label or id. Never scroll a dropdown list yourself. To go to a web address, use the open tool (instant), not the address bar. To search a site that has a search page (YouTube, Google, Amazon, Wikipedia…), open its search URL (e.g. https://www.youtube.com/results?search_query=…) instead of typing into its search box, unless the user asks you to use the box: then fill it (fill replaces any old search) and press return. Many identical buttons or fields (a Reply under every post): add near, words from that item (author or first words of the post), to click_text or fill and it uses the one belonging to that item, scrolling to it. {do:'scroll', direction:'down'|'up'|'left'|'right', amount, text or id} scrolls the page, or the list or panel under that text or control; needed only for content that loads as you scroll: {do:'scroll', direction:'down', to_end:true} keeps going until the feed stops loading more, in one step; then read_window lists everything that loaded. Things already on the page don't need scrolling: click_text, fill and draw find them anywhere on it and scroll there themselves. {do:'click', id}; {do:'key', key} e.g. 'return', 'tab', 'escape'; {do:'type', text} only when the cursor is already in a text field; {do:'click_at', x, y} pixels in your latest screenshot: for icons, thumbnails, logos and anything without words, and in a browser whenever click_text misses (a step that found nothing leaves the screenshot usable, so click_at from it at once); {do:'wait', seconds} only for something slow to load: a click, key, fill or scroll already waits until the page reacts, so don't add a wait after one just in case (a wait right after one ends as soon as the page has changed). Right-click (a context menu) or press and hold: add button:'right' and/or hold (seconds, up to 10) to click_text or click_at, e.g. {do:'click_at', x, y, button:'right'} then click_text the menu item; {do:'key', key, hold} holds a key down; several keys at once are one combo, e.g. {do:'key', key:'w+d', hold:2} or 'shift+w'. To keep keys held while other steps run, {do:'key_down', key:'w'} … {do:'key_up', key:'w'} (key_up with key 'all' lets go of everything; every held key is let go when the call ends anyway). End the steps with {do:'take_screenshot'} to see the window after them: the picture comes back with the result, so seeing, clicking and checking take one call. Clicks happen in the background where the app allows, without moving the user's own mouse. Dates: fill the date field with the date as the page shows dates (e.g. 10/30/2026); if a calendar opens instead, choose the month and year, then click_text the day (its label often reads like 'Choose Friday, October 30th, 2026'). After the steps the result lists the window's controls and text as they are now (after scrolls too), with fresh ids and field values, so check them there instead of calling read_window again. Every item on a long page ('reply to each post'): scroll with to_end if it loads more, one read_window, then one act_in_app call doing every item with near. Never survey a page by scrolling and screenshotting, and never stop at the first screenful." + (canFinish ? ` ${DONE_NOTE}` : '') + " Never submit payments, send messages or delete things unless the user clearly asked for exactly that; showing or pointing at a button is not a request to click it. Clicks on delete, pay, send or sign-out buttons always ask the user first, so when they asked you to click one, call act_in_app right away instead of asking in your reply; the app asks them. After a click that sends (Reply, Send, Post, Comment, Submit), take_screenshot to check it went through before saying so.",
         parameters: z.object({
           target: z.string().optional(),
           steps: z.array(z.object({
@@ -934,14 +951,18 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
             x: z.number().optional(), y: z.number().optional(), seconds: z.number().optional(),
             button: z.enum(['left', 'right']).optional(), hold: z.number().min(0).max(10).optional(),
           })).min(1).max(40),
+          done: z.boolean().optional(),
         }),
         executionMode: 'sequential',
-        execute: async ({ target = 'front', steps: given }, ctx) => {
+        execute: async ({ target = 'front', steps: given, done: last = false }, ctx) => {
           const asked = String(target || 'front');
-          const steps = given.filter((s) => !['read_window', 'take_screenshot', 'screenshot'].includes(s.do));
           // See, click, check in one round trip: a take_screenshot step (models end plans with one to see the result)
           // is a look at the window once the steps have run, sent back with the result.
-          const look = steps.length < given.length && given.some((s) => ['take_screenshot', 'screenshot'].includes(s.do));
+          const look = given.some((s) => ['take_screenshot', 'screenshot'].includes(s.do));
+          // done (DeskDive's finish_on_success): these steps finish the request, so the request ends once they work,
+          // with no model call after them. A plan that asks to look afterwards isn't finished: the model checks first.
+          const ending = !!last && canFinish && !look;
+          const steps = dropTrailingWaits(given.filter((s) => !['read_window', 'take_screenshot', 'screenshot'].includes(s.do)), ending);
           // Only reading steps (models sometimes send read_window here): read the window instead of failing the call.
           if (!steps.length) return readWindow(asked);
           if (showOnly()) throw new Error(SHOW_ME_REFUSAL);
@@ -952,7 +973,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           const url = typedAddress(asked, steps);
           if (url) {
             const r = await tools.find((x) => x.name === 'open').execute({ target: url, app: /^(front|browser)$/i.test(asked) ? undefined : asked });
-            return `${r} (went straight to the address instead of typing it)`;
+            return endWith(`${r} (went straight to the address instead of typing it)`, ending);
           }
           // Stay on the exact window read for this request: an app can have several, and keystrokes must land in this one.
           const sameApp = lastRead?.turn === turn && (asked === 'front' || (lastRead.app ?? '').toLowerCase().includes(asked.toLowerCase()) || (asked.toLowerCase() === 'browser'));
@@ -991,7 +1012,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
             }
             delete s.label;
           }
-          const plan = { steps: mapped, ...(t === 'front' ? {} : t.startsWith('window:') ? { window: +t.slice(7) } : { app: t }) };
+          // done: the helper skips re-reading the window afterwards (nobody reads it).
+          const plan = { steps: mapped, ...(ending ? { done: true } : {}), ...(t === 'front' ? {} : t.startsWith('window:') ? { window: +t.slice(7) } : { app: t }) };
           const act = () => runAct(plan, ctx);
           let res, ran = false;
           try {
@@ -1023,7 +1045,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
             if (typeof shot === 'string') return `${text}\n${shot}`;
             return { content: [{ type: 'text', text: `${text}\nThe window now (as the take_screenshot step asked):` }, ...shot.content] };
           }
-          function finish(res) { return seen(done(res)); }
+          // Ends the request here only when everything took: typing that couldn't be read back gets the model's look.
+          async function finish(res) { const text = await seen(done(res)); return typeof text === 'string' && !/\nNot confirmed:/.test(text) ? endWith(text, ending) : text; }
           function done(res) {
             // Typing the helper couldn't read back (a field with no value to check, hands/main.swift TYPED_UNCONFIRMED):
             // it may not have landed, so the model looks before saying anything was sent.
@@ -1131,9 +1154,9 @@ A drawing stays until the user clears it or the window changes; your next drawin
     }),
     createWebFetchTool(undefined, { guardUrl: guardFetch }),
     {
-      name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").',
-      parameters: z.object({ target: z.string(), app: z.string().optional() }),
-      execute: async ({ target, app }) => {
+      name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").' + (canFinish ? ` ${DONE_NOTE}` : ''),
+      parameters: z.object({ target: z.string(), app: z.string().optional(), done: z.boolean().optional() }),
+      execute: async ({ target, app, done: last = false }) => {
         let t = String(target).trim();
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
@@ -1157,7 +1180,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
         if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);
         if (lastShot) lastShot.used = true;
-        return `Opened ${t}${inApp.length ? ` in ${app}` : ''}.`;
+        return endWith(`Opened ${t}${inApp.length ? ` in ${app}` : ''}.`, !!last && canFinish);
       },
     },
     {

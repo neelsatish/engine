@@ -373,10 +373,16 @@ pub fn risky(s: &str) -> bool {
     })
 }
 
-/// The waits (by index) that come right after a click or key, so they can end once the page has reacted.
+/// The waits (by index) that come right after a click, key, fill or scroll, so they can end once the page has reacted.
 pub fn react_waits(dos: &[&str]) -> Vec<usize> {
-    let reacts = ["click", "click_text", "press_button", "key", "click_at", "choose"];
+    let reacts = ["click", "click_text", "press_button", "key", "click_at", "choose", "fill", "set", "scroll"];
     (1..dos.len()).filter(|&i| dos[i] == "wait" && reacts.contains(&dos[i - 1])).collect()
+}
+
+/// Whether a plan needs the window's controls read before its first step: only steps that find things by id or
+/// label do. Clicking at a spot, keys, typing and waits don't, so they start without reading the whole window.
+pub fn needs_controls(dos: &[&str]) -> bool {
+    dos.iter().any(|d| !["click_at", "key", "key_down", "key_up", "wait", "type"].contains(d))
 }
 
 /// Of many matches (every post's "Reply" button), the one that belongs with the anchor text: the first one at or
@@ -903,6 +909,9 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("wait at the end after a key can end early", react_waits(&["fill", "key", "wait"]) == vec![2]),
         ("a wait first or after typing runs in full", react_waits(&["wait", "type", "wait", "read_window"]).is_empty()),
         ("each wait after a click counts", react_waits(&["click_at", "wait", "click_at", "wait", "take_screenshot"]) == vec![1, 3]),
+        ("a wait after a fill or a scroll can end early", react_waits(&["fill", "wait", "scroll", "wait"]) == vec![1, 3]),
+        ("clicks at a spot, keys and typing start without reading the window", !needs_controls(&["click_at", "wait", "key", "type", "key_down", "key_up"])),
+        ("steps by id or label read it first", needs_controls(&["click_text"]) && needs_controls(&["key", "fill"]) && needs_controls(&["click"]) && needs_controls(&["scroll"])),
         ("risky labels need a yes", risky("Delete account") && risky("Place your order") && risky("Cancel my subscription") && risky("Löschen") && risky("削除する")),
         ("everyday labels don't", !risky("Save") && !risky("Undelete") && !risky("Sender name") && !risky("Cancel") && !risky("Payment details")),
         ("cmd is Ctrl on Windows", parse_combo("cmd+a") == Some((MOD_CTRL, 0x41)) && parse_combo("Cmd + S") == Some((MOD_CTRL, 0x53))),
