@@ -5,6 +5,9 @@
 //
 // It's DOM, not the shared canvas: a few small elements moved with transforms, each with pointer-events: none and
 // none of them in Engine.ptr's hit test, so it never takes a click and the overlay stays click-through around it.
+// The one exception is its Stop chip, shown beside it while Engine works (a request running or acting in an app):
+// host.js makes the overlay take clicks only while the user's cursor is over it (stopHit). While the user is using
+// the mouse during a step that needs it, the chip says Paused: Engine waits for them, then carries on.
 // It only repaints while something moves. The helper waits a moment after it reports each spot (the plan's lead_ms,
 // tools.mjs), and the flight is about that long, so the arrow arrives as the click or keystrokes happen.
 (() => {
@@ -32,6 +35,12 @@
       border: 2px solid #b18cff; box-shadow: 0 0 10px rgba(157, 92, 255, 0.8); opacity: 0; }
     #engine-cursor .ec-field { position: absolute; left: 0; top: 0; border-radius: 6px; border: 2px solid #b18cff;
       box-shadow: 0 0 0 3px rgba(157, 92, 255, 0.18), 0 0 14px rgba(157, 92, 255, 0.55); opacity: 0; }
+    #engine-cursor .ec-chip { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 5px; height: 20px;
+      padding: 0 8px 0 6px; border-radius: 10px; background: rgba(28, 14, 52, 0.92); border: 1px solid rgba(177, 140, 255, 0.75);
+      color: #f1e9ff; font: 600 11px/1 system-ui, 'Segoe UI', sans-serif; white-space: nowrap; opacity: 0; visibility: hidden;
+      pointer-events: auto; cursor: default; box-shadow: 0 2px 8px rgba(20, 6, 48, 0.45); }
+    #engine-cursor .ec-chip:hover { background: rgba(60, 22, 96, 0.96); }
+    #engine-cursor .ec-chip b { display: block; width: 8px; height: 8px; border-radius: 2px; background: #ff6b6b; }
   `;
   const arrowSvg = (cls, ghost) => {
     const s = document.createElementNS(NS, 'svg');
@@ -60,7 +69,7 @@
     return s;
   };
 
-  let root = null, arrow = null, ghosts = [], ring = null, field = null;
+  let root = null, arrow = null, ghosts = [], ring = null, field = null, chip = null, chipText = null;
   const build = () => {
     if (root || !document.body) return !!root;
     const style = document.createElement('style');
@@ -76,6 +85,13 @@
     arrow = arrowSvg(null, false);
     arrow.style.opacity = '0';
     root.appendChild(arrow);
+    chip = document.createElement('div'); chip.className = 'ec-chip';
+    chip.setAttribute('role', 'button'); chip.setAttribute('aria-label', 'Stop Engine');
+    chip.appendChild(document.createElement('b'));
+    chipText = document.createElement('span'); chipText.textContent = 'Stop';
+    chip.appendChild(chipText);
+    chip.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (st.busy) R.cursor.onStop?.(); });
+    root.appendChild(chip);
     document.body.appendChild(root);
     return true;
   };
@@ -85,7 +101,7 @@
   // between jobs: it doesn't follow the user's cursor).
   const st = {
     pos: null, v: [0, 0], ptr: null, side: -1, mode: 'follow', fl: null, working: false, last: 0, raf: 0,
-    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0,
+    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0, busy: false, paused: false, chip: 0,
   };
   const onScreen = (x, y) => x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
   // Where it rests beside the cursor: its left, unless that's off the screen's left edge (then its right).
@@ -187,7 +203,16 @@
       g.style.opacity = String(o);
       if (o > 0) g.style.transform = `translate(${p[0] - 1.1}px, ${p[1] - 1.1}px) rotate(${st.tilt}deg) scale(${1 - i * 0.06})`;
     });
-    if (moving || st.shown !== st.want || st.trailFade > 0 || st.press > 0 || st.bob > 0 || Math.abs(st.tilt) > 0.05) kick();
+    // The Stop chip: beside the arrow, below and right of its tip, while Engine works.
+    const chipWant = st.busy && st.pos && st.shown > 0.5 ? 1 : 0;
+    st.chip += (chipWant - st.chip) * (1 - Math.exp(-dt * 14));
+    if (Math.abs(chipWant - st.chip) < 0.02) st.chip = chipWant;
+    if (chip) {
+      chip.style.opacity = String(st.chip);
+      chip.style.visibility = st.chip > 0.02 ? 'visible' : 'hidden';
+      if (st.pos) chip.style.transform = `translate(${clamp(st.pos[0] + 14, 2, innerWidth - 90)}px, ${clamp(st.pos[1] + 20, 2, innerHeight - 24)}px)`;
+    }
+    if (moving || st.shown !== st.want || st.trailFade > 0 || st.press > 0 || st.bob > 0 || Math.abs(st.tilt) > 0.05 || st.chip !== chipWant) kick();
     else st.last = 0;
   };
   const kick = () => { if (!st.raf && build()) st.raf = requestAnimationFrame(frame); };
@@ -216,6 +241,26 @@
       if (st.mode !== 'fly') st.mode = 'rest';
       kick();
     },
-    get state() { return { mode: st.mode, pos: st.pos?.slice() ?? null, shown: st.shown }; },
+    // Engine is working (a request running, or acting): the Stop chip shows beside the arrow.
+    busy(on) {
+      on = !!on;
+      if (on === st.busy) return;
+      st.busy = on;
+      if (!on) this.paused(false);
+      kick();
+    },
+    // The user is using the mouse during a step that needs it: Engine waits ("Paused"), then carries on.
+    paused(on) {
+      st.paused = !!on;
+      if (build() && chipText) chipText.textContent = st.paused ? 'Paused · Stop' : 'Stop';
+    },
+    // Whether (x, y), overlay px, is on the Stop chip: then the overlay takes the click.
+    stopHit(x, y) {
+      if (!chip || !st.busy || st.chip < 0.5) return false;
+      const r = chip.getBoundingClientRect();
+      return x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3;
+    },
+    onStop: null,
+    get state() { return { mode: st.mode, pos: st.pos?.slice() ?? null, shown: st.shown, busy: st.busy, paused: st.paused }; },
   };
 })();

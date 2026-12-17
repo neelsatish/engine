@@ -30,6 +30,8 @@ mod act;
 #[cfg(windows)]
 mod capture;
 #[cfg(windows)]
+mod escwatch;
+#[cfg(windows)]
 mod ocr;
 #[cfg(windows)]
 mod select;
@@ -49,6 +51,10 @@ static SERVING: AtomicBool = AtomicBool::new(false);
 /// What out() unwinds with while serving: the command's answer is already written.
 struct Answered;
 
+/// `serve`: the sidecar said stop (a "cancel" line), or Esc was pressed twice. An act run stops before its next
+/// step, and stops waiting for the user to let go of the mouse. Cleared when the next command starts.
+pub static CANCEL: AtomicBool = AtomicBool::new(false);
+
 pub fn out(v: Value) -> ! {
     #[cfg(windows)]
     act::give_back();
@@ -64,6 +70,13 @@ pub fn out(v: Value) -> ! {
 
 pub fn fail(msg: &str) -> ! {
     out(json!({ "ok": false, "error": msg }))
+}
+
+/// Something that isn't part of a command (Esc twice): one JSON line on stderr, prefixed with "!".
+pub fn event(v: Value) {
+    let mut e = std::io::stderr().lock();
+    let _ = writeln!(e, "!{v}");
+    let _ = e.flush();
 }
 
 /// Live progress for the overlay while acting: one JSON line per event on stderr, prefixed with "@".
@@ -112,12 +125,20 @@ fn serve() -> ! {
             default_hook(info);
         }
     }));
-    let stdin = std::io::stdin();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
-            continue;
+    escwatch::start();
+    // stdin is read on a thread of its own, so a "cancel" line reaches a command that's still running.
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if line.trim() == "cancel" {
+                CANCEL.store(true, Ordering::SeqCst);
+            } else if !line.trim().is_empty() && tx.send(line).is_err() {
+                break;
+            }
         }
+    });
+    for line in rx {
         let args: Vec<String> = match serde_json::from_str(&line) {
             Ok(a) => a,
             Err(_) => {
@@ -135,6 +156,7 @@ fn serve() -> ! {
             let _ = o.flush();
             continue;
         }
+        CANCEL.store(false, Ordering::SeqCst);
         act::reset();
         win::forget_names();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| windows_main(&cmd, &args)));

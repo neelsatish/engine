@@ -750,6 +750,11 @@ pub fn ocr_matches(words: &[(String, Rect)], q: &str) -> Vec<Rect> {
 
 // ---------- checks shared by `cargo test` and `--self-test` ----------
 
+/// Two Esc presses this close (milliseconds, the keyboard hook's ticks; 0 is "no first press") stop Engine.
+pub fn double_tap(first: u32, second: u32) -> bool {
+    first != 0 && second.wrapping_sub(first) <= 1000
+}
+
 pub fn self_test() -> Vec<(&'static str, bool)> {
     let win = |id: i64, title: &str, w: f64, h: f64| Win { id, pid: 1, app: "App".into(), exe: "app".into(), title: title.into(), r: Rect::new(0.0, 0.0, w, h) };
     let mw = |v: Vec<Win>| main_window(&v).map(|w| w.id);
@@ -841,6 +846,7 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("the page itself is never pressed for a spot", !bg_press_ok(CT_DOCUMENT, 4000.0, 1_000_000.0, "") && !bg_press_ok(CT_PANE, 4000.0, 1_000_000.0, "")),
         ("a big clickable panel isn't pressed for one spot in it", !bg_press_ok(CT_GROUP, 400_000.0, 1_000_000.0, "")),
         ("a risky button by spot goes the old way", !bg_press_ok(CT_BUTTON, 2000.0, 1_000_000.0, "Delete")),
+        ("Esc twice within a second stops; slower, or a first press alone, doesn't", double_tap(5000, 5600) && double_tap(4_294_967_000, 300) && !double_tap(5000, 6200) && !double_tap(0, 400)),
         ("long scrolled-off text keeps its start and end", offscreen_text((0..50).map(|i| (i as f64, format!("line number {i}"))).collect(), 100).last().map(String::as_str) == Some("line number 49")),
     ]
 }

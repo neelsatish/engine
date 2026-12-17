@@ -117,8 +117,17 @@ fn idle_ms() -> u32 {
     unsafe { GetTickCount() }.wrapping_sub(li.dwTime)
 }
 
-/// Makes sure this run has the real cursor and keyboard. The first time: tell the user (the Sidekick says so), and
-/// if they're using the mouse or keyboard give them a moment to let go; if they keep going, don't take over (false).
+/// Stop was asked for (the sidecar's Stop, or Esc twice): the run ends before its next step.
+fn cancelled() -> bool {
+    crate::CANCEL.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// How long a step that needs the real mouse waits for the user to let go of it before giving up.
+const WAIT_FOR_USER: Duration = Duration::from_secs(45);
+
+/// Makes sure this run has the real cursor and keyboard. The first time: tell the user (the Sidekick says so). If
+/// they're using the mouse or keyboard, what they do comes first: Engine pauses ("paused") and carries on once
+/// they've let go for a second ("resumed"), the way Skydive does. Only Stop, or 45 s of them still going, gives up.
 fn take_real() -> bool {
     {
         let b = B.lock().unwrap();
@@ -129,14 +138,25 @@ fn take_real() -> bool {
     B.lock().unwrap().used_real = true;
     progress(json!({ "ev": "borrow" }));
     ms(900);
-    let until = Instant::now() + Duration::from_secs(8);
+    let start = Instant::now();
+    let mut paused = false;
     while idle_ms() < 1000 {
-        if Instant::now() > until {
+        if cancelled() || start.elapsed() > WAIT_FOR_USER {
+            if paused {
+                progress(json!({ "ev": "resumed" }));
+            }
             progress(json!({ "ev": "return" }));
             B.lock().unwrap().user_busy = true;
             return false;
         }
+        if !paused && start.elapsed() > Duration::from_millis(300) {
+            paused = true;
+            progress(json!({ "ev": "paused" }));
+        }
         ms(100);
+    }
+    if paused {
+        progress(json!({ "ev": "resumed" }));
     }
     let mut p = POINT::default();
     let _ = unsafe { GetCursorPos(&mut p) };
@@ -210,7 +230,10 @@ impl Ctx {
         self.i + 1
     }
     fn busy(&self) -> String {
-        format!("Step {}: needs the real mouse, but the user was typing or using the mouse, so I didn't take over (their keys would have gone into {}). Nothing after it ran. Tell them, and offer to finish when they're free.", self.n(), self.w.app)
+        if cancelled() {
+            return format!("Stopped at step {}: the user stopped it (Stop, or Esc twice). Nothing after it ran. Don't carry on or try again unless they ask.", self.n());
+        }
+        format!("Step {}: needs the real mouse, but the user kept typing or using the mouse for 45 seconds, so I didn't take over (their keys would have gone into {}). Nothing after it ran. Tell them, and offer to finish when they're free.", self.n(), self.w.app)
     }
     fn stop(&self, msg: String) -> ! {
         out(json!({ "ok": false, "error": msg, "done": self.done }))
@@ -1011,6 +1034,10 @@ pub fn act(arg: &str) -> ! {
     for (i, s) in steps.iter().enumerate() {
         c.i = i;
         let what = dos[i];
+        if cancelled() {
+            let msg = c.busy();
+            c.stop(msg);
+        }
         {
             let mut b = B.lock().unwrap();
             b.used_real = false;

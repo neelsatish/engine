@@ -7,7 +7,8 @@ import { stageTimes, timingTable } from '../timings.mjs';
 
 const fake = fileURLToPath(new URL('./fakehandserve.mjs', import.meta.url));
 const logs = [];
-const srv = createHandsServer(process.execPath, { args: [fake], log: (k, f) => logs.push([k, f]) });
+const events = [];
+const srv = createHandsServer(process.execPath, { args: [fake], log: (k, f) => logs.push([k, f]), onEvent: (e) => events.push(e) });
 
 const lines = [];
 const r1 = await srv.run(['front'], { onLine: (l) => lines.push(l) });
@@ -21,6 +22,15 @@ assert.equal(srv.busy(), true);
 assert.equal(srv.run(['front']), null, 'busy: the caller runs its own helper');
 assert.equal(JSON.parse((await slow).stdout).cmd, 'act');
 assert.equal(srv.run(['select', 'x.png']) , null, 'select always runs on its own');
+
+await srv.run(['esc']);
+assert.deepEqual(events, [{ ev: 'esc2' }], 'events of its own reach onEvent');
+
+const long = srv.run(['act', '{"wait":5000}']);
+await new Promise((r) => setTimeout(r, 100));
+assert.equal(srv.cancel(), true);
+assert.equal(JSON.parse((await long).stdout).error, 'Stopped', 'cancel stops the act run in the helper');
+assert.equal(srv.cancel(), false, 'nothing running: nothing to cancel');
 
 const stuck = await srv.run(['act', '{"wait":5000}'], { timeout: 200 });
 assert.ok(stuck.err?.killed, 'too slow: killed');
