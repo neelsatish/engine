@@ -47,6 +47,7 @@
   // app below until the mouse moves. Linux sends its click areas on a timer of its own (below).
   if (!LINUX) setInterval(() => {
     Engine.cursor?.busy?.(responding || handsBusy);
+    Engine.cursor?.hearing?.(hearing);
     if (cursor && window.Engine?.ptr) setHot((Engine.ptr(cursor[0], cursor[1]) && !handsBusy && !Engine.game) || onStop(cursor[0], cursor[1]));
   }, 120);
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
