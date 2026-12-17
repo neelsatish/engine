@@ -13,6 +13,8 @@
 //   engine-hands ocr-find <target> <text> [all]
 //   engine-hands refine '[[x,y,w,h],…]' [window:<id>]
 //   engine-hands act <json>                   {"app":"Notepad","steps":[{"do":"fill","field":"Text editor","text":"hi"}]}
+//   engine-hands serve                        stays running: one JSON array of arguments per stdin line, each
+//                                             answered by its one JSON line on stdout (no start-up per command)
 //   engine-hands --self-test                  the logic checks (no windows needed)
 //   engine-hands --smoke                      a real run against Notepad (CI)
 //
@@ -38,6 +40,14 @@ mod win;
 
 use serde_json::{json, Value};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// `serve`: the helper stays running and answers one command per stdin line, so a command costs no process start
+/// (and no UI Automation start-up) each time. out() then ends the command, not the process.
+static SERVING: AtomicBool = AtomicBool::new(false);
+
+/// What out() unwinds with while serving: the command's answer is already written.
+struct Answered;
 
 pub fn out(v: Value) -> ! {
     #[cfg(windows)]
@@ -45,6 +55,10 @@ pub fn out(v: Value) -> ! {
     let mut o = std::io::stdout().lock();
     let _ = writeln!(o, "{v}");
     let _ = o.flush();
+    drop(o);
+    if SERVING.load(Ordering::SeqCst) {
+        std::panic::resume_unwind(Box::new(Answered));
+    }
     std::process::exit(0)
 }
 
@@ -75,9 +89,65 @@ fn main() {
         self_test();
     }
     #[cfg(windows)]
+    if cmd == "serve" {
+        serve();
+    }
+    #[cfg(windows)]
     windows_main(&cmd, &args);
     #[cfg(not(windows))]
     fail(&format!("{cmd}: this helper only runs on Windows"));
+}
+
+/// `serve`: reads one JSON array of arguments per line (["capture","C:\\x.jpg","front","1568"]) and runs it as if
+/// it had been given on the command line. Each command answers with exactly one stdout line, as a run of its own
+/// would. A real crash (not out()) ends the process, so nothing runs on with a half-changed state; the sidecar
+/// starts a new one.
+#[cfg(windows)]
+fn serve() -> ! {
+    use std::io::BufRead;
+    SERVING.store(true, Ordering::SeqCst);
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info.payload().downcast_ref::<Answered>().is_none() {
+            default_hook(info);
+        }
+    }));
+    let stdin = std::io::stdin();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let args: Vec<String> = match serde_json::from_str(&line) {
+            Ok(a) => a,
+            Err(_) => {
+                let mut o = std::io::stdout().lock();
+                let _ = writeln!(o, "{}", json!({ "ok": false, "error": "bad command line" }));
+                let _ = o.flush();
+                continue;
+            }
+        };
+        let cmd = args.first().cloned().unwrap_or_default();
+        if matches!(cmd.as_str(), "" | "serve" | "--smoke" | "--self-test" | "select") {
+            // select runs its own window and message loop: it stays a run of its own.
+            let mut o = std::io::stdout().lock();
+            let _ = writeln!(o, "{}", json!({ "ok": false, "error": format!("{cmd}: not available while serving") }));
+            let _ = o.flush();
+            continue;
+        }
+        act::reset();
+        win::forget_names();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| windows_main(&cmd, &args)));
+        if let Err(p) = r {
+            if p.downcast_ref::<Answered>().is_none() {
+                let mut o = std::io::stdout().lock();
+                let _ = writeln!(o, "{}", json!({ "ok": false, "error": "The hands helper crashed." }));
+                let _ = o.flush();
+                std::process::exit(1);
+            }
+        }
+    }
+    std::process::exit(0)
 }
 
 #[cfg(windows)]
@@ -278,6 +348,26 @@ mod smoke {
         serde_json::from_str(text.trim().lines().last().unwrap_or("{}")).unwrap_or(json!({}))
     }
 
+    fn serve_two(cmds: &[Value]) -> Vec<Value> {
+        use std::io::{BufRead, BufReader, Write};
+        let exe = std::env::current_exe().expect("own path");
+        let Ok(mut p) = Command::new(exe).arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return vec![] };
+        let mut input = p.stdin.take().expect("stdin");
+        let mut lines = BufReader::new(p.stdout.take().expect("stdout")).lines();
+        let mut got = vec![];
+        for c in cmds {
+            let _ = writeln!(input, "{c}");
+            let _ = input.flush();
+            match lines.next() {
+                Some(Ok(l)) => got.push(serde_json::from_str(&l).unwrap_or(json!({}))),
+                _ => break,
+            }
+        }
+        drop(input);
+        let _ = p.wait();
+        got
+    }
+
     fn wait_window(pred: impl Fn(&Value) -> bool) -> Option<Value> {
         let until = Instant::now() + Duration::from_secs(20);
         while Instant::now() < until {
@@ -312,6 +402,10 @@ mod smoke {
 
         let loc = hands(&["locate", "app:Notepad"]);
         check("locate app:Notepad finds it", loc["window"]["id"].as_i64() == Some(id), loc.to_string());
+
+        // serve: the same commands, one per line, from one running helper.
+        let served = serve_two(&[json!(["locate", "app:Notepad"]), json!(["bogus"])]);
+        check("serve answers each command on its own line", served.len() == 2 && served[0]["window"]["id"].as_i64() == Some(id) && served[1]["ok"] == json!(false), format!("{served:?}"));
 
         let file = std::env::temp_dir().join(format!("engine-smoke-{}.jpg", std::process::id()));
         let file_s = file.to_string_lossy().to_string();

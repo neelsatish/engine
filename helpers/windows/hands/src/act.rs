@@ -179,6 +179,11 @@ fn take_real() -> bool {
     true
 }
 
+/// A new command in `serve`: nothing borrowed, nothing noted from the last one.
+pub fn reset() {
+    *B.lock().unwrap() = Borrow { bg: true, win: None, fg_active: false, saved: None, used_real: false, user_busy: false };
+}
+
 /// Gives the cursor and the front app back, if a step borrowed them.
 pub fn give_back() {
     let (saved, win) = {

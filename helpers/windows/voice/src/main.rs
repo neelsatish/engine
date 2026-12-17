@@ -230,6 +230,8 @@ struct Voice {
     heard_len: usize,
     tail_until: Option<f64>,
     final_until: Option<f64>,
+    // When the key was let go (or hands-free talk ended): the final words' "ms" counts from here.
+    finish_at: f64,
     test_audio: Option<PathBuf>,
     ink: ink::Ink,
     // Wake word: on in settings; held off while Engine answers and speaks; resting just after a take.
@@ -281,6 +283,7 @@ impl Voice {
             heard_len: 0,
             tail_until: None,
             final_until: None,
+            finish_at: 0.0,
             test_audio,
             ink: ink::Ink::default(),
             wake_on: false,
@@ -514,6 +517,7 @@ impl Voice {
         let shown = self.phase != Phase::Armed;
         self.report_empty = shown;
         self.phase = Phase::Finishing;
+        self.finish_at = self.now();
         self.ink.capture(self.now());
         if shown {
             emit(json!({ "type": "state", "state": "processing" }));
@@ -597,7 +601,8 @@ impl Voice {
         let area = self.ink.take();
         if !text.is_empty() {
             // What was circled on screen while talking rides along with the words.
-            let mut msg = json!({ "type": "final", "text": text });
+            let ms = ((self.now() - self.finish_at) * 1000.0).round().max(0.0);
+            let mut msg = json!({ "type": "final", "text": text, "ms": ms as u64, "via": "parakeet" });
             if let Some(a) = area {
                 msg["area"] = a;
                 log("sent what was said, with the circled area");
