@@ -108,16 +108,25 @@
     return true;
   };
 
-  // pos: the arrow's tip, in overlay px. mode: 'follow' (only before it has a place: it starts beside the user's
-  // cursor), 'fly' (on its way to a spot), 'hold' (on the spot it just acted on) and 'rest' (where it last worked,
-  // between jobs: it doesn't follow the user's cursor).
+  // pos: the arrow's tip, in overlay px. mode: 'follow' (beside the user's cursor), 'fly' (on its way to a spot or
+  // back), 'hold' (on the spot it just acted on). It shows only while Engine is active (Neel, 2026-12-17): hearing
+  // them, in a listening session, answering or acting. Idle, it's gone; when Engine wakes it appears beside the
+  // user's cursor, follows it, flies out to each spot it works on and comes back.
   // The chip's words: a countdown, Paused, or plain Stop.
   function chipLabel() {
     if (build() && chipText) chipText.textContent = st.count ? `${st.count} · Stop` : st.paused ? 'Paused · Stop' : 'Stop';
   }
   const st = {
     pos: null, v: [0, 0], ptr: null, side: -1, mode: 'follow', fl: null, working: false, last: 0, raf: 0,
-    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0, busy: false, paused: false, count: null, countTimer: 0, sayTimer: 0, pace: 'normal', chip: 0, listening: false,
+    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0, busy: false, paused: false, count: null, countTimer: 0, sayTimer: 0, pace: 'normal', chip: 0, listening: false, hearing: false,
+  };
+  const active = () => st.busy || st.listening || st.hearing || st.working;
+  // Engine woke up: the arrow starts beside the user's cursor (not wherever it was last time) and follows it.
+  const wake = () => {
+    if (!active() || st.mode === 'fly' || st.working) return;
+    if (st.shown < 0.05 && st.ptr) { st.pos = besidePtr(); st.v = [0, 0]; st.trail = []; }
+    st.mode = 'follow';
+    kick();
   };
   const onScreen = (x, y) => x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
   // Where it rests beside the cursor: its left, unless that's off the screen's left edge (then its right).
@@ -182,7 +191,7 @@
       moving = true;
       if (u >= 1) {
         st.fl = null; st.v = [0, 0];
-        st.mode = f.back ? 'follow' : st.working ? 'hold' : 'rest';
+        st.mode = st.working && !f.back ? 'hold' : 'follow';
         f.then?.();
       }
     } else if (st.mode === 'follow' && st.ptr && st.pos) {
@@ -199,7 +208,7 @@
     st.trail.length = Math.min(st.trail.length, TRAIL + 1);
     if (st.mode !== 'fly') st.trailFade = Math.max(0, st.trailFade - dt * 6);
     // Visible: on this screen and not hidden for a fullscreen game; always while it's out acting.
-    st.want = !R.game && st.pos && (st.mode === 'follow' ? st.ptr && onScreen(st.ptr[0], st.ptr[1]) : onScreen(st.pos[0], st.pos[1])) ? 1 : 0;
+    st.want = !R.game && active() && st.pos && (st.mode === 'follow' ? st.ptr && onScreen(st.ptr[0], st.ptr[1]) : onScreen(st.pos[0], st.pos[1])) ? 1 : 0;
     st.shown += (st.want - st.shown) * (1 - Math.exp(-dt * 18));
     if (Math.abs(st.want - st.shown) < 0.01) st.shown = st.want;
     // Leans into fast moves a little; presses in on a click; bobs on a scroll.
@@ -243,8 +252,7 @@
     ptr(x, y) {
       st.ptr = [x, y];
       // Coming (back) onto this screen while out of sight: start beside it, not gliding over from wherever it was.
-      // Its first place: beside the user's cursor on this screen. From then on it rests and moves on its own.
-      if (st.mode === 'follow' && !st.pos && onScreen(x, y)) { st.pos = besidePtr(); st.v = [0, 0]; st.trail = []; st.mode = 'rest'; }
+      if (st.mode === 'follow' && (!st.pos || st.shown < 0.05) && onScreen(x, y)) { st.pos = besidePtr(); st.v = [0, 0]; st.trail = []; }
       kick();
     },
     // Engine is about to act at (x, y), overlay px: shoot over and show it land. kind: 'click', 'type' or 'scroll';
@@ -255,15 +263,17 @@
       if (!st.pos || st.shown < 0.05) { st.pos = [x, y]; st.v = [0, 0]; st.trail = []; }
       flyTo(x, y, { then: () => land(kind, rect) });
     },
-    // The work is over: it rests where it last worked, its own cursor, until the next job.
+    // The work is over: back beside the user's cursor while Engine is still active (it hides once it isn't).
     done() {
       if (!st.working) return;
       st.working = false;
-      if (st.mode !== 'fly') st.mode = 'rest';
-      kick();
+      if (active() && st.ptr && st.pos && onScreen(st.ptr[0], st.ptr[1])) flyTo(...besidePtr(), { dur: reduced.matches ? 0 : 0.22, back: true });
+      else { st.mode = 'follow'; st.fl = null; kick(); }
     },
+    // The talk keys are held (or a wake phrase heard): Engine is listening to this take.
+    hearing(on) { on = !!on; if (on === st.hearing) return; st.hearing = on; wake(); kick(); },
     // A listening session (two quick taps of the talk keys) is on or off: the green dot shows it.
-    listening(on) { st.listening = !!on; kick(); },
+    listening(on) { st.listening = !!on; wake(); kick(); },
     pace(p) { if (PACE[p]) st.pace = p; },
     // An answer, shown beside the arrow for a few seconds (as it's spoken), like Skydive's on-screen answers.
     // caption(null) hides it at once.
@@ -285,6 +295,7 @@
       if (on === st.busy) return;
       st.busy = on;
       if (!on) { this.countdown(null); this.paused(false); }
+      wake();
       kick();
     },
     // The user is using the mouse during a step that needs it: Engine waits ("Paused"), then carries on.
