@@ -46,6 +46,37 @@ assert.equal(parseStepLine('{"do":"wait","seconds":60}').step.seconds, 3, 'waits
   await r.end();
   assert.deepEqual(ran, ['return']);
 }
+{ // Stop while steps are queued: the one running finishes, the rest never start, and a cut-off last line is left.
+  const ran = [], ctl = new AbortController();
+  let release;
+  const r = createLineRunner({ signal: ctl.signal, run: async (s) => { ran.push(s.text); if (s.text === 'A') await new Promise((res) => { release = res; }); return 'ok'; } });
+  r.push('{"do":"click_text","text":"A"}\n{"do":"click_text","text":"B"}\n{"do":"click_text","text":"C"}\n{"do":"type","text":"half"}');
+  await new Promise((res) => setTimeout(res, 0));
+  ctl.abort();
+  release();
+  const st = await r.end({ complete: false });
+  assert.deepEqual(ran, ['A'], 'nothing queued runs after Stop');
+  assert.equal(st.skipped, 2);
+}
+{ // The model timed out or its stream broke: cancel() drops what's queued, even without Stop.
+  const ran = [];
+  let release;
+  const r = createLineRunner({ run: async (s) => { ran.push(s.text); if (s.text === 'A') await new Promise((res) => { release = res; }); return 'ok'; } });
+  r.push('{"do":"click_text","text":"A"}\n{"do":"click_text","text":"B"}\n');
+  await new Promise((res) => setTimeout(res, 0));
+  r.cancel();
+  release();
+  const st = await r.end({ complete: false });
+  assert.deepEqual(ran, ['A']);
+  assert.equal(st.dropped, true);
+}
+{ // Two identical steps are two steps (scroll twice), not a repeat to drop.
+  let n = 0;
+  const r = createLineRunner({ run: async () => { n++; return 'ok'; } });
+  r.push('{"do":"scroll","direction":"down"}\n{"do":"scroll","direction":"down"}\n');
+  await r.end();
+  assert.equal(n, 2);
+}
 assert.match(fastActSystem('Neel'), /one JSON object per line/);
 // Several keys held at once, and a right-click, pass through; key_down isn't a fast step (held keys end with each call).
 assert.deepEqual(parseStepLine('{"do":"key","key":"w+d","hold":2}'), { step: { do: 'key', key: 'w+d', hold: 2 } });

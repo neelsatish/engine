@@ -841,6 +841,33 @@ pub fn double_tap(first: u32, second: u32) -> bool {
     first != 0 && second.wrapping_sub(first) <= 1000
 }
 
+/// An app or shortcut name reduced to letters and digits, lowercase (winapps.mjs nameKey, WIN_OPEN's Key): "Opera GX"
+/// and "operagx" are the same name.
+pub fn app_key(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// `open`'s own lookup: the shortcut or install folder whose name is exactly the one said (letters and digits only,
+/// case ignored), shortest first. Only exact names: a near match ("Opera" for "Opera GX Browser") goes to WIN_OPEN's
+/// fuller search, which also sees Store apps, so the native path never opens a different app than it would.
+pub fn exact_app<'a>(names: impl IntoIterator<Item = &'a str>, want: &str) -> Option<usize> {
+    let k = app_key(want);
+    if k.is_empty() {
+        return None;
+    }
+    names
+        .into_iter()
+        .enumerate()
+        .filter(|(_, n)| !n.to_lowercase().contains("uninstall") && app_key(n) == k)
+        .min_by_key(|(_, n)| n.chars().count())
+        .map(|(i, _)| i)
+}
+
+/// A bare app name, not a link or a path: only these are looked up among shortcuts.
+pub fn bare_name(t: &str) -> bool {
+    !t.trim().is_empty() && !t.contains(['\\', '/', ':'])
+}
+
 pub fn self_test() -> Vec<(&'static str, bool)> {
     let win = |id: i64, title: &str, w: f64, h: f64| Win { id, pid: 1, app: "App".into(), exe: "app".into(), title: title.into(), r: Rect::new(0.0, 0.0, w, h) };
     let mw = |v: Vec<Win>| main_window(&v).map(|w| w.id);
@@ -945,6 +972,9 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("holding is capped at 10 seconds", press_opts(None, Some(30.0)) == (false, 10_000) && press_opts(None, Some(1.5)) == (false, 1500)),
         ("no extras is a plain click", press_opts(None, None) == (false, 0) && press_opts(Some("left"), Some(-1.0)) == (false, 0) && press_word(false, 0) == "clicked"),
         ("a held click says so", press_word(true, 2000) == "held the right button for 2s on"),
+        ("a shortcut is found by its exact name, spaces and case aside", exact_app(["Discord Updater", "Discord", "Uninstall Discord"], "discord") == Some(1) && exact_app(["Opera GX Browser"], "Opera GX").is_none() && exact_app(["Rusty Files"], "RustyFiles") == Some(0)),
+        ("uninstallers and empty names are never opened", exact_app(["Uninstall Discord", "Discord Uninstall"], "discord uninstall").is_none() && exact_app(["Discord"], " - ").is_none()),
+        ("links and paths are not app names", bare_name("Discord") && !bare_name("https://x.com") && !bare_name("C:\\x") && !bare_name("a/b") && !bare_name(" ")),
         ("long scrolled-off text keeps its start and end", offscreen_text((0..50).map(|i| (i as f64, format!("line number {i}"))).collect(), 100).last().map(String::as_str) == Some("line number 49")),
     ]
 }

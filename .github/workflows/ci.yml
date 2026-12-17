@@ -102,6 +102,16 @@ jobs:
         if: runner.os == 'Windows'
         run: app/binaries/engine-hands-x86_64-pc-windows-msvc.exe --smoke
 
+      # `open` without PowerShell (launch.rs): a name that's nowhere fails quietly (no error box) and says so, so the
+      # sidecar falls back to WIN_OPEN.
+      - name: Native open of a missing app fails quietly
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          out=$(app/binaries/engine-hands-x86_64-pc-windows-msvc.exe open "Engine No Such App 7f3a")
+          echo "$out"
+          echo "$out" | grep -q '"missing":true'
+
       # The debug app starts under a virtual X screen, moves the old-layout sidekick.json into Engine Data/Data, starts its
       # sidecar (its "start" log line, in Engine Data/Data/logs) and keeps running; a
       # second launch with --summon reaches it (single instance over D-Bus) and the overlay reports its click areas.
