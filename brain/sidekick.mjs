@@ -2561,7 +2561,9 @@ function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
   // Talking over it stops it; a listening session's takes don't (they're often more to do, or chat that isn't for it).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'session') { early.listening(); warmUp(); }
-  else if (m.type === 'voice_state' && m.state === 'listening') { early.listening(); interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
+  // Talking again while it works no longer cuts the work off (Neel: things should go through as he speaks): only its
+  // voice stops. What's said then runs after it, unless it's a stop or a change of mind (onTalked).
+  else if (m.type === 'voice_state' && m.state === 'listening') { early.listening(); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
   else if (m.type === 'voice_session') onSession(m.on === true);
   else if (m.type === 'voice_partial' && typeof m.text === 'string') early.partial(m.text);
   else if (m.type === 'voice_state' && m.state === 'processing') { frontSoon = { at: Date.now(), p: whereNow() }; early.released(); }
@@ -2569,7 +2571,7 @@ function onVoice(m) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
     wordsAt = Date.now();
-    if (m.session) onSessionSpoken(m.text.trim(), m.area); else onSpoken(m.text.trim(), m.area);
+    if (m.session) onSessionSpoken(m.text.trim(), m.area); else onTalked(m.text.trim(), m.area);
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
   else if (m.type === 'voice_ready') { micPick(); liveCall.hangUp('helper'); voiceConfig(); } // a restarted helper has no call mic and none of the settings (the live mode among them)
@@ -2963,6 +2965,15 @@ async function onSessionSpoken(text, area) {
   }
   if (verdict !== 'yes') { early.final(''); logLine('session_ignored', { chars: text.length }); return; }
   return onSpoken(text, area, { interrupt: false });
+}
+// Said with the talk keys: while something runs, "stop" stops it and "no, the other one" replaces it; anything else
+// is more to do, queued after it.
+function onTalked(text, area) {
+  const turn = busy ? redirect(text) : null;
+  if (turn) logLine('redirect', { kind: turn });
+  if (turn === 'stop') { early.final(''); return onMenu('stop', 'voice'); }
+  if (turn) cancelHands();
+  return onSpoken(text, area, { interrupt: !!turn });
 }
 async function onSpoken(text, area, { interrupt = true } = {}) {
   const e = early.final(text);
