@@ -51,10 +51,10 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
  * One tool-less turn on the given model, streamed: onText(delta) with each piece as it arrives. content: text, or
  * text and images. Thinking off (it's for fast steps). Resolves the whole text. Used by streamact.mjs.
  */
-export async function streamOnce({ system, content, provider, model, cc, credsFor, cwd, signal, onText }) {
+export async function streamOnce({ system, content, provider, model, cc, credsFor, cwd, signal, onText, keepWarm = false }) {
   const common = { model, system, tools: [], maxTurns: 1, thinking: undefined, signal };
   const agent = cc
-    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd })
+    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd, keepWarm })
     : new Agent({
       ...common, provider,
       resolveCredentials: async () => { const c = await credsFor(model); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
@@ -66,6 +66,13 @@ export async function streamOnce({ system, content, provider, model, cc, credsFo
     else if (e.type === 'error') throw e.error;
   }
   return out;
+}
+
+/** Claude Code route only: start a process now for the next streamOnce with these options (keepWarm), so that call
+ *  doesn't wait ~0.7 s for one to start. Other routes have nothing to start. */
+export function warmStream({ system, model, cc, cwd }) {
+  if (!cc) return;
+  new ClaudeCodeAgent({ model, system, tools: [], maxTurns: 1, thinking: undefined, executable: cc.executable, env: cc.env, cwd, keepWarm: true }).warm();
 }
 
 /**

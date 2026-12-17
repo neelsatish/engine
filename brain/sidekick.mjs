@@ -30,7 +30,7 @@ import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
-import { foldInput, foldPrompt, memoryFacts, oneAtATime, oneShot, streamOnce, parseBrain, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
+import { foldInput, foldPrompt, memoryFacts, oneAtATime, oneShot, streamOnce, warmStream, parseBrain, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
 import { cleanWakeName, DEFAULT_WAKE_NAME, wakeName } from './wakename.mjs';
 import { DEFAULT_LIVE_MODEL, DEFAULT_VOICE_MODE, liveVoiceOf, setLiveVoice, setVoiceMode, voiceModeOf } from './voicemode.mjs';
@@ -43,7 +43,8 @@ import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancel
 import { timingTable } from './timings.mjs';
 import { forMe, forMePrompt, redirect, saidYes } from './session.mjs';
 import { SHOW_ME_NOTE, captionOf, isShowMe } from './showme.mjs';
-import { createLineRunner, fastActSystem } from './streamact.mjs';
+import { createLineRunner } from './streamact.mjs';
+import { operatorSystem, runOperator } from './operator.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { stripNote, showcaseBeats } from './showcase.mjs';
@@ -1454,6 +1455,7 @@ async function readyAgent() {
 // arrive. Queued like a request, so it never swaps the agent under one that's running.
 function warmUp() {
   running = running.then(async () => { if (!busy && !(await readyAgent())) { agent?.warm?.(); warmCache().catch(() => {}); } }).catch(() => {});
+  warmOperator();
 }
 // The front window, looked up when the talk keys are let go: the words take a moment more to arrive.
 let frontSoon = null;
@@ -1520,7 +1522,7 @@ const liveCall = createLiveCall({
   echoGate: !MAC,
   // While a call is open the screen feed runs, and each new frame goes into the call (about one a second): the
   // closest Engine has to Skydive watching the desktop live.
-  onOpenChange: (on) => { feedFrames(on || sessionOn).catch(() => {}); },
+  onOpenChange: (on) => { feedFrames(on || sessionOn || liveScreen()).catch(() => {}); },
   onActivity(e) {
     if (e.type === 'tool') liveActivity.start(e.id, e.name, e.args);
     if (e.type === 'toolEnd') liveActivity.end(e.id, !e.ok);
@@ -1621,59 +1623,73 @@ async function gpuStatusText() {
   const top = users.filter((u) => u.mb > 0).slice(0, 4).map((u) => `${u.name.replace(/\.exe$/i, '')} ${(u.mb / 1024).toFixed(1)} GB`);
   return `${mine}${top.length ? ` Using graphics memory now: ${top.join(', ')}.` : ''}`;
 }
-// Acting while the model writes (streamact.mjs): a clear command about the screen gets a quick tool-less turn on the
-// default model that answers in steps, each run as soon as its line is written, through act_in_app. Declined (it
-// isn't a job for this screen), or a step failed: the full agent takes the request as usual, told what was done.
-// ENGINE_FAST_ACT=0 or config.fastActions = false turns it off.
-async function runFastAct(text) {
-  if (process.env.ENGINE_FAST_ACT === '0' || config.fastActions === false || config.lite || !HANDS_OK || !config.allowActions || !config.model) return false;
-  if (!isCommand(text.split('\n')[0]) || !wantsLook(text) || !runnableSpec(config.provider, config.model)) return false;
-  const act = tools.find((t) => t.name === 'act_in_app');
-  if (!act) return false;
+// The operator lane (operator.mjs): a spoken or typed command goes first to a small operator with a short fixed
+// prompt and no chat history, on a fast model (Haiku 5.5 when Claude is signed in), that sees the front window's
+// controls and picture and writes one short line per action, each run as soon as it's written (through act_in_app,
+// so every safety check and Allow prompt still applies). After lines that change the screen it gets a fresh look,
+// until it writes done. Not a job for the screen (handoff), or still not done after its looks: the full agent takes
+// the request as usual, told what was done. ENGINE_OPERATOR=0 (or ENGINE_FAST_ACT=0, config.fastActions = false)
+// turns it off; ENGINE_OPERATOR_MODEL or config.operatorModel picks its model.
+const OP_MODEL = () => process.env.ENGINE_OPERATOR_MODEL || config.operatorModel || 'claude-haiku-5-5';
+async function operatorRoute() {
+  const m = OP_MODEL();
+  if (runnableSpec('anthropic', m)) return { provider: 'anthropic', model: m, cc: await claudeCodeRoute('anthropic').catch(() => null), credsFor: (id) => credsFor('anthropic', id), cwd: WORKDIR };
+  if (config.model && runnableSpec(config.provider, config.model)) return { ...(await sideRoute()), model: config.model };
+  return null;
+}
+const operatorOff = () => process.env.ENGINE_OPERATOR === '0' || process.env.ENGINE_FAST_ACT === '0' || config.fastActions === false || config.lite || !HANDS_OK || !config.allowActions;
+// A Claude Code process started ahead for the operator (talk keys down), so its first line doesn't wait ~0.7 s.
+function warmOperator() {
+  if (operatorOff()) return;
+  operatorRoute().then((r) => { if (r) warmStream({ ...r, system: operatorSystem(userName, { pointer: gpuPointer.ready() }) }); }).catch(() => {});
+}
+const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+async function runOperatorLane(text) {
+  if (operatorOff()) return false;
+  if (!isCommand(text.split('\n')[0]) || wantsAgent(text)) return false;
+  const route = await operatorRoute().catch(() => null);
+  const act = tools.find((t) => t.name === 'act_in_app'), opener = tools.find((t) => t.name === 'open'), reader = tools.find((t) => t.name === 'read_window');
+  if (!route || !act || !opener) return false;
   const t0 = Date.now(), turn = startRequest();
-  const seen = await lookFirst(turn);
-  if (!seen) return false;
   const ctl = new AbortController();
   controller = ctl; busy = true; menu();
-  let n = 0, first = null;
-  const runner = createLineRunner({
-    run: async (step) => {
-      first ??= Date.now() - t0;
-      const r = await act.execute({ target: 'front', steps: [step] }, { toolCallId: `fast-${turn}-${n++}`, signal: ctl.signal });
-      return typeof r === 'string' ? r : '';
-    },
-    label: (st) => (st.text ? `${st.do} "${st.text.slice(0, 40)}"` : st.what ? `click_on "${String(st.what).slice(0, 40)}"` : st.key ? `key ${st.key}` : st.do),
-    signal: ctl.signal,
-  });
-  let failed = null;
+  const system = operatorSystem(userName, { pointer: gpuPointer.ready() });
+  let n = 0, res;
+  ui({ kind: 'agent', e: { type: 'start' } });
   try {
-    ui({ kind: 'agent', e: { type: 'start' } });
-    await streamOnce({ ...(await sideRoute()), model: config.model, signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(25_000)]), system: fastActSystem(userName, { pointer: gpuPointer.ready() }),
-      content: [{ type: 'text', text: `${userName} said: "${text}"\n(${seen.caption})` }, ...seen.images], onText: (d) => runner.push(d) });
-  } catch (e) { failed = e; }
-  // Stopped, timed out or cut off: what's queued doesn't run (the full agent finishes from what did).
-  if (failed || ctl.signal.aborted) runner.cancel();
-  const st = await runner.end({ complete: !failed && !ctl.signal.aborted });
+    res = await runOperator({
+      user: userName, words: text, signal: ctl.signal, createLineRunner,
+      // The controls (accessibility, ~40 ms) and the picture (the live screen feed's newest frame, else a capture), together.
+      look: async () => {
+        const [controls, seen] = await Promise.all([reader ? within(reader.execute({ target: 'front' }).catch(() => null), 700) : null, lookFirst(turn)]);
+        return { controls: typeof controls === 'string' ? controls : null, caption: seen?.caption ?? null, images: seen?.images ?? [] };
+      },
+      stream: ({ content, onText, signal }) => streamOnce({ ...route, system, content, onText, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
+      run: async (step, signal) => {
+        const ctx = { toolCallId: `op-${turn}-${n++}`, signal };
+        const r = step.do === 'open' ? await opener.execute({ target: step.target }, ctx) : await act.execute({ target: 'front', steps: [step] }, ctx);
+        return typeof r === 'string' ? r : '';
+      },
+      log: (k, d) => logLine(k, { turn, ...d }),
+    });
+  } catch (e) { res = { outcome: 'handoff', did: [], error: String(e?.message ?? e), looks: 0, first: null }; }
   busy = false; if (controller === ctl) controller = null;
   ui({ kind: 'agent', e: { type: 'done' } });
   menu();
-  const stopped = ctl.signal.aborted;
-  logLine('fast_act', { turn, ms: Date.now() - t0, first, steps: st.ran.length, ...(st.skipped ? { skipped: st.skipped } : {}), handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 200) : failed ? String(failed?.message ?? failed).slice(0, 200) : null, stopped });
-  if (stopped) return true;
-  if (!st.ran.length) return false; // declined, or nothing worked: the full agent does it
-  activity.asked(text);
-  if (st.error || failed) {
-    instantDone.push(`started on "${text}" and did ${st.ran.join(', ')}, then ${st.error ? `the step ${JSON.stringify(st.error.step)} failed: ${st.error.message}` : 'stopped'}; finish the rest of it`);
-    return false;
+  logLine('operator', { turn, model: route.model, ms: Date.now() - t0, first: res.first, looks: res.looks, outcome: res.outcome, steps: res.did.length, error: res.error ? String(res.error).slice(0, 200) : null });
+  if (res.outcome === 'stopped') return true;
+  if (res.outcome === 'done') { activity.asked(text); instantDone.push(`did "${text}" (${res.did.join(', ')})`); return true; }
+  if (res.did.length) {
+    activity.asked(text);
+    instantDone.push(`started on "${text}" and did ${res.did.join(', ')}${res.error ? `, then: ${res.error}` : ''}; finish the rest of it`);
   }
-  instantDone.push(`did "${text}" (${st.ran.join(', ')})`);
-  return true;
+  return false; // the full agent does it (or the rest of it)
 }
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   if (!news && !image && !retryInfo && !String(text).startsWith('(') && await runInstant(String(text))) return;
   // "Show me where…": pointed at with draw, never clicked (showme.mjs).
   showOnly = !news && !String(text).startsWith('(') && isShowMe(String(text).split('\n')[0]);
-  if (!showOnly && !news && !image && !retryInfo && !String(text).startsWith('(') && await runFastAct(String(text))) return;
+  if (!showOnly && !news && !image && !retryInfo && !String(text).startsWith('(') && await runOperatorLane(String(text))) return;
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || String(text).startsWith('(') ? '' : String(text);
   nextMessageLearn(turnWords);
@@ -2944,6 +2960,12 @@ const early = createEarlyVoice({
 // and each thing said is its own take. While it's on, the screen feed runs (a fresh look is always at hand) and Engine
 // stops listening only while it speaks (session_hold), so they can add to or change what they asked while it works.
 let sessionOn = false, sessionHoldTimer = null;
+// The live screen feed (Neel, 2026-12-17: "live stream my screen to Engine"): on whenever Engine runs, not just in a
+// listening session or a Live call, so every look (the operator's, the agent's first) is the newest frame with no
+// capture to wait for. The helper checks the front window about every 400 ms and sends a frame only when it changed.
+// config.liveScreen = false or ENGINE_LIVE_SCREEN=0: only in a session or a call, as before.
+const liveScreen = () => config.liveScreen !== false && process.env.ENGINE_LIVE_SCREEN !== '0';
+const feedWanted = () => sessionOn || liveCall.open || liveScreen();
 function holdSession(on) {
   clearTimeout(sessionHoldTimer); sessionHoldTimer = null;
   if (!sessionOn) return;
@@ -2953,7 +2975,7 @@ function holdSession(on) {
 function onSession(on) {
   sessionOn = !!on;
   logLine('session', { on: sessionOn });
-  feedFrames(sessionOn || liveCall.open).catch(() => {});
+  feedFrames(feedWanted()).catch(() => {});
   if (!sessionOn) clearTimeout(sessionHoldTimer);
   ui({ kind: 'session', on: sessionOn });
   menu();
@@ -3250,6 +3272,7 @@ ensureModel();
 refreshCatalogs();
 // The first request after launch gets a warm Claude Code too.
 if (config.onboarded) warmUp();
+if (config.onboarded && liveScreen()) feedFrames(true).catch(() => {});
 // Due commitments turn into a nudge, but only when Sidekick isn't mid-conversation.
 async function remindTick() {
   if (busy || queued || loggingIn || onboarding) { reminderRetry(); return; }

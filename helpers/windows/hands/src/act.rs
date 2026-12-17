@@ -231,9 +231,24 @@ const USER_QUIET_MS: u32 = 300;
 /// A key or mouse button physically down right now (held talk keys included): real input sent now would mix with
 /// it (a click with Ctrl+Alt held is a different click), so it waits.
 fn input_held() -> bool {
-    [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
-        .iter()
-        .any(|k| (unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000) != 0)
+    held_name().is_some()
+}
+
+/// Which key or button is physically down right now, for the log ("ctrl", "left button"…), or None.
+fn held_name() -> Option<&'static str> {
+    [
+        (VK_CONTROL, "ctrl"),
+        (VK_MENU, "alt"),
+        (VK_SHIFT, "shift"),
+        (VK_LWIN, "win"),
+        (VK_RWIN, "win"),
+        (VK_LBUTTON, "left button"),
+        (VK_RBUTTON, "right button"),
+        (VK_MBUTTON, "middle button"),
+    ]
+    .iter()
+    .find(|(k, _)| (unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000) != 0)
+    .map(|(_, n)| *n)
 }
 
 /// How long a step that needs the real mouse waits for the user to let go of it before giving up.
@@ -268,7 +283,10 @@ fn take_real() -> bool {
         }
         if !paused && start.elapsed() > Duration::from_millis(300) {
             paused = true;
-            progress(json!({ "ev": "paused" }));
+            // What it's waiting on, for the log (hands_waited): a key or button held down, else their own input
+            // (mouse moving, typing) within the last USER_QUIET_MS.
+            let why = held_name().unwrap_or("input");
+            progress(json!({ "ev": "paused", "why": why }));
         }
         ms(100);
     }

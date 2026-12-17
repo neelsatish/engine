@@ -403,7 +403,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     if (acting) { const p = PACE_LEAD[pace()] != null ? pace() : 'normal'; ui({ kind: 'hands', on: true, pace: p }); args = [args[0], withLead(args[1], PACE_LEAD[p]), ...args.slice(2)]; }
     // While it acts, Engine's cursor (cursor.js) flies to where each step lands. Only the spot and the kind of step
     // are passed on, never what is typed.
-    let pausedAt = 0;
+    let pausedAt = 0, pausedWhy = null;
     const onLine = acting ? (line) => {
       if (line[0] !== '@') return;
       let ev;
@@ -413,7 +413,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       // Logged with how long it waited, since held talk keys count as using the keyboard.
       else if (ev.ev === 'paused' || ev.ev === 'resumed') {
         ui({ kind: 'hands', paused: ev.ev === 'paused' });
-        if (ev.ev === 'paused') pausedAt = Date.now(); else if (pausedAt) { handsLog('hands_waited', { ms: Date.now() - pausedAt }); pausedAt = 0; }
+        if (ev.ev === 'paused') { pausedAt = Date.now(); pausedWhy = ev.why ?? null; } else if (pausedAt) { handsLog('hands_waited', { ms: Date.now() - pausedAt, why: pausedWhy }); pausedAt = 0; }
       }
       else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds, do: stepKind(ev.do) } });
     } : undefined;

@@ -36,17 +36,17 @@ export function parseStepLine(line) {
  * Stop (signal aborted) or cancel() (the model timed out or its stream broke): steps not yet started never run, and
  * end({ complete: false }) leaves a last line that came without its newline alone (it may be cut off).
  */
-export function createLineRunner({ run, label = (s) => s.do, signal = null }) {
+export function createLineRunner({ run, label = (s) => s.do, signal = null, parse = parseStepLine, maxSteps = MAX_STEPS }) {
   let buf = '', chain = Promise.resolve(), stopped = false;
-  const st = { ran: [], handoff: false, error: null, results: [], lines: 0, skipped: 0, dropped: false };
+  const st = { ran: [], handoff: false, done: false, error: null, results: [], lines: 0, skipped: 0, dropped: false };
   const take = (line) => {
     if (stopped) return;
-    const p = parseStepLine(line);
+    const p = parse(line);
     if (!p) return;
-    if (p.done) { stopped = true; return; }
+    if (p.done) { stopped = true; st.done = true; return; }
     // Only before anything ran: a handoff after steps is the model changing its mind, so stop there instead.
     if (p.handoff) { stopped = true; if (!st.lines) st.handoff = true; return; }
-    if (++st.lines > MAX_STEPS) { stopped = true; return; }
+    if (++st.lines > maxSteps) { stopped = true; return; }
     const step = p.step;
     chain = chain.then(async () => {
       if (st.error || st.dropped || signal?.aborted) { st.skipped++; return; }
