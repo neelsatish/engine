@@ -1,6 +1,8 @@
 # Release: push an engine-v version tag or run it by hand.
-# Builds the Windows installer only (Neel's call, 2026-12-17: no macOS or Linux builds) and attaches it to a draft
-# GitHub release for you to review and publish. CI (ci.yml) builds and tests every push and pull request.
+# Builds the Windows installer only (Neel's call, 2026-12-17: no macOS or Linux builds), attaches it to a release and
+# publishes it once latest.json is up (Neel's call, 2026-12-17: releases go out without anyone touching GitHub), then
+# starts update-feed.yml, since a release published with the workflow's own token fires no release event.
+# CI (ci.yml) builds and tests every push and pull request.
 #
 # Kept fast on purpose: the Tauri CLI comes prebuilt (cargo-binstall) instead of compiling for ~12 minutes, Rust
 # dependencies come from rust-cache (saved even when a later step fails), and the sidecar tests are left to CI.
@@ -19,6 +21,7 @@ on:
 
 permissions:
   contents: write
+  actions: write # to start update-feed.yml after publishing
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -211,3 +214,15 @@ jobs:
           '
           cat latest.json
           gh release upload "$TAG" latest.json --clobber
+      - name: Publish the release and update the feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(node -p "require('./app/tauri.conf.json').version")
+          TAG="${GITHUB_REF_NAME}"; [[ "$TAG" == engine-v* ]] || TAG="engine-v$VER"
+          gh release edit "$TAG" --draft=false --latest
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx latest.json; then
+            gh workflow run update-feed.yml -f tag="$TAG"
+          else
+            echo "No latest.json on $TAG: published, but the in-app updater feed stays as it was."
+          fi
