@@ -34,13 +34,10 @@ cd .. && ./build.sh dev                 # web files + sidecar + debug `cargo bui
 There is no linter configured yet.
 
 Releases: bump the version in `tauri.conf.json`, `Cargo.toml` and `Cargo.lock`, then push a matching `engine-v*` tag (or run
-`.github/workflows/release.yml` by hand). It builds a macOS DMG (Apple silicon and Intel), an unsigned Windows installer
-and the Linux beta (AppImage, .deb, .rpm, built on Ubuntu 24.04 because ONNX Runtime needs glibc 2.38) into a draft
-GitHub release. Mac builds are signed and notarized only when the Apple secrets are set, and ad-hoc signed otherwise.
-The Linux leg may fail without stopping the release. Asset names carry no version (`Engine-macos-arm64.dmg`,
-`Engine-windows-x64-setup.exe`, ...) because the one-line installers `get.sh` (macOS, Linux) and `get.ps1` (Windows,
-stock PowerShell 5.1) read the `updates` branch to find the current desktop release tag. Keep the names in those
-scripts and in release.yml in step. `latest.json` is written only when the updater signing key is set.
+`.github/workflows/release.yml` by hand). It builds the Windows installer only (no macOS or Linux builds, Neel's
+call on 2026-12-17) into a draft GitHub release. The asset name carries no version (`Engine-windows-x64-setup.exe`)
+because the one-line installer `get.ps1` reads the `updates` branch to find the current desktop release tag. Keep the
+name in get.ps1 and in release.yml in step. `latest.json` is written only when the updater signing key is set.
 
 ## Commits
 

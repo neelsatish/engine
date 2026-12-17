@@ -15,12 +15,12 @@ concurrency:
 
 jobs:
   build:
-    # Linux for the shared code and the Linux beta (voice helper, overlay), macOS for the Swift helpers, Windows for
-    # its Rust helpers (voice and hands).
+    # Windows for the app Neel ships and its Rust helpers (voice and hands); Linux for the shared code and a quick
+    # app smoke test. No macOS (Neel, 2026-12-17: Windows only).
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -64,28 +64,13 @@ jobs:
             app -> target
             helpers/windows/voice -> target
             helpers/windows/hands -> target
+          cache-on-failure: true
 
       # Copies the web files into dist/, bundles the sidecar, then `cargo build` (debug). On macOS this also
       # compiles the Swift helpers; on Windows it builds the voice and hands helpers first, on Linux the voice helper
       # (release, as shipped).
       - name: Build
         run: ./build.sh dev
-
-      - name: Test the macOS voice helper
-        if: runner.os == 'macOS'
-        run: |
-          app/binaries/engine-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-gain
-          app/binaries/engine-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-wake
-          app/binaries/engine-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-snap
-          app/binaries/engine-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-clicks
-          app/binaries/engine-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-chord
-          app/binaries/engine-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-mics
-          app/binaries/engine-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-livemic
-
-      - name: Test the macOS hands helper
-        if: runner.os == 'macOS'
-        run: |
-          app/binaries/engine-hands-"$(rustc -vV | sed -n 's/^host: //p')" --self-test
 
       # The shell's own checks (second-launch flags; on Linux the session, click areas, autostart and screenshots).
       - name: Test the app shell

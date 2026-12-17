@@ -40,6 +40,6 @@ windows = { version = "=0.62.2", features = [
 ] }
 
 [profile.release]
-lto = true
-codegen-units = 1
+# Thin LTO with the default codegen units: release builds compile several times faster, the binaries are about the same.
+lto = "thin"
 strip = true
