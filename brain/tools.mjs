@@ -403,13 +403,18 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     if (acting) { const p = PACE_LEAD[pace()] != null ? pace() : 'normal'; ui({ kind: 'hands', on: true, pace: p }); args = [args[0], withLead(args[1], PACE_LEAD[p]), ...args.slice(2)]; }
     // While it acts, Engine's cursor (cursor.js) flies to where each step lands. Only the spot and the kind of step
     // are passed on, never what is typed.
+    let pausedAt = 0;
     const onLine = acting ? (line) => {
       if (line[0] !== '@') return;
       let ev;
       try { ev = JSON.parse(line.slice(1)); } catch { return; }
       if (ev.ev === 'borrow') ui({ kind: 'hands', borrow: true });
       // The user is using the mouse or keyboard: Engine waits for them, then carries on (Engine's cursor shows it).
-      else if (ev.ev === 'paused' || ev.ev === 'resumed') ui({ kind: 'hands', paused: ev.ev === 'paused' });
+      // Logged with how long it waited, since held talk keys count as using the keyboard.
+      else if (ev.ev === 'paused' || ev.ev === 'resumed') {
+        ui({ kind: 'hands', paused: ev.ev === 'paused' });
+        if (ev.ev === 'paused') pausedAt = Date.now(); else if (pausedAt) { handsLog('hands_waited', { ms: Date.now() - pausedAt }); pausedAt = 0; }
+      }
       else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds, do: stepKind(ev.do) } });
     } : undefined;
     let r;
@@ -661,6 +666,23 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       // "What is my name?" on the line "1. What is my name?": a whole line (bar its list number) beats words inside one.
       if (hits.length > 1) { const whole = wholeLines(hits, [q, bare]); if (whole.length) hits = whole; }
       if (hits.length > 1) throw new Error(`Step ${i + 1}: "${q.replace(/"/g, "'")}" appears ${hits.length} times on screen, so I didn't guess which. Take a screenshot and use click_at on the one you mean.`);
+      // Not in the accessibility tree or the pixels' words (an icon's tooltip name, words styled as a picture): with
+      // GPU mode on, Engine's own pointer finds it by description, like an AI cursor, instead of failing the plan.
+      if (!hits.length && gpu?.ready()) {
+        let pt = null;
+        try { pt = await gpuPoint(q, where, ctx); } catch { /* fall through to the error */ }
+        if (pt) {
+          if (!s.confirmed && isRiskyClick(q) && !(await confirmClick(q, `Click "${q}"? It could delete, pay, send or sign out.`, ctx))) {
+            throw Object.assign(new Error(`${userName} ${noWord()}, so I didn't click "${q}" (nothing after it ran either).`), { partial: i > 0 });
+          }
+          const before = err.done ?? plan.steps.slice(0, i).map((x) => x.do);
+          let res;
+          try { res = await hands('act', JSON.stringify({ ...plan, steps: [{ do: 'click_at', x: pt[0], y: pt[1], global: true, label: q, ...(isRiskyClick(q) ? { confirmed: true } : {}) }, ...plan.steps.slice(i + 1)] })); }
+          catch (e) { throw Object.assign(e, { partial: true }); }
+          handsLog('text_by_pointer', { chars: q.length });
+          return { ...res, done: [...before, `clicked "${q}" (found by Engine's pointer; check it's the right one)`, ...(res.done ?? []).slice(1)] };
+        }
+      }
       const b = hits[0]?.bounds;
       if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)) throw err;
       const words = String(hits[0].text ?? q).trim() || q;
