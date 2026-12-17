@@ -25,6 +25,8 @@ fn send(inputs: &[INPUT]) {
     unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
 }
 fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    // Games read the scan code, not the virtual key: send both.
+    let scan = if vk != 0 && scan == 0 { (unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) }) as u16 } else { scan };
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, ..Default::default() } } }
 }
 fn mouse_input(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
@@ -60,19 +62,69 @@ pub fn hold_combo(mods: u8, vk: u16, hold: u64) {
 pub fn press_key(combo: &str) -> bool {
     press_key_for(combo, 0)
 }
-/// The same, held down for `hold` ms (0: a tap).
+/// The same, held down for `hold` ms (0: a tap). Several keys at once ("w+d", "shift+w+space") go down together,
+/// in order, and come up together after the hold.
 pub fn press_key_for(combo: &str, hold: u64) -> bool {
     match parse_combo(combo) {
-        Some((m, k)) if hold > 0 => {
-            hold_combo(m, k, hold);
+        Some((m, k)) if parse_keys(combo).is_some_and(|all| all.len() <= 1 + m.count_ones() as usize) => {
+            if hold > 0 {
+                hold_combo(m, k, hold);
+            } else {
+                press_combo(m, k);
+            }
             true
         }
-        Some((m, k)) => {
-            press_combo(m, k);
-            true
-        }
-        None => false,
+        _ => match parse_keys(combo) {
+            Some(keys) => {
+                keys_down(&keys);
+                ms(hold.max(30));
+                keys_up(&keys);
+                ms(50);
+                true
+            }
+            None => false,
+        },
     }
+}
+
+/// Keys held down by a key_down step, let go by key_up, or all at once when the command ends (give_back), so a
+/// stopped or failed plan never leaves a key stuck down.
+static HELD: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+fn key_flags(vk: u16) -> KEYBD_EVENT_FLAGS {
+    if is_extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) }
+}
+fn keys_down(keys: &[u16]) {
+    send(&keys.iter().map(|&k| key_input(k, 0, key_flags(k))).collect::<Vec<_>>());
+}
+fn keys_up(keys: &[u16]) {
+    send(&keys.iter().rev().map(|&k| key_input(k, 0, key_flags(k) | KEYEVENTF_KEYUP)).collect::<Vec<_>>());
+}
+/// key_down: these keys go down and stay down (with any already held) until key_up or the end of the command.
+pub fn hold_keys(combo: &str) -> bool {
+    let Some(keys) = parse_keys(combo) else { return false };
+    let mut held = HELD.lock().unwrap();
+    let new: Vec<u16> = keys.into_iter().filter(|k| !held.contains(k)).collect();
+    keys_down(&new);
+    held.extend(new);
+    true
+}
+/// key_up: let these go ("" or "all": every held key).
+pub fn release_keys(combo: &str) -> bool {
+    let mut held = HELD.lock().unwrap();
+    let keys: Vec<u16> = if combo.trim().is_empty() || combo.trim().eq_ignore_ascii_case("all") {
+        held.clone()
+    } else {
+        match parse_keys(combo) {
+            Some(k) => k.into_iter().filter(|k| held.contains(k)).collect(),
+            None => return false,
+        }
+    };
+    keys_up(&keys);
+    held.retain(|k| !keys.contains(k));
+    true
+}
+pub fn release_all_keys() {
+    let _ = release_keys("all");
 }
 
 /// Types text as characters (any language), one per input call; new lines and tabs as their keys.
@@ -201,11 +253,13 @@ fn take_real() -> bool {
 
 /// A new command in `serve`: nothing borrowed, nothing noted from the last one.
 pub fn reset() {
+    release_all_keys();
     *B.lock().unwrap() = Borrow { bg: true, win: None, fg_active: false, saved: None, used_real: false, user_busy: false };
 }
 
 /// Gives the cursor and the front app back, if a step borrowed them.
 pub fn give_back() {
+    release_all_keys();
     let (saved, win) = {
         let mut b = B.lock().unwrap();
         b.fg_active = false;
@@ -974,6 +1028,15 @@ impl Ctx {
                 }
                 self.controls = walk(&self.w);
             }
+            "key_down" | "key_up" => {
+                let key = s_str(s, "key").unwrap_or("");
+                self.emit_step("key", None, None, key, None);
+                let ok = if what == "key_down" { hold_keys(key) } else { release_keys(key) };
+                if !ok {
+                    return Err(format!("Step {n}: unknown key {key}"));
+                }
+                self.done.push(if what == "key_down" { format!("holding {key}") } else if key.trim().is_empty() || key.eq_ignore_ascii_case("all") { "let go of every held key".to_string() } else { format!("let go of {key}") });
+            }
             "key" => {
                 let key = s_str(s, "key").unwrap_or("");
                 self.emit_step("key", None, None, key, None);
@@ -1130,7 +1193,7 @@ pub fn act(arg: &str) -> ! {
             sig_before = Some(c.page_sig());
         }
         // A click at a spot only vouches for the typing that follows it; any step that moves focus elsewhere ends it.
-        if !["click_at", "key", "wait", "type"].contains(&what) {
+        if !["click_at", "key", "key_down", "key_up", "wait", "type"].contains(&what) {
             c.clicked_spot = false;
         }
         // An earlier step may have switched apps (a click, alt+tab); check before every action.
@@ -1151,7 +1214,7 @@ pub fn act(arg: &str) -> ! {
         // Raw keys and typing land in the front app: take the cursor and keyboard, and if another app is in front
         // stop instead of typing into it.
         // (click_at takes them itself, only when the spot can't be pressed in the background.)
-        if ["key", "type"].contains(&what) {
+        if ["key", "key_down", "type"].contains(&what) {
             if !take_real() {
                 let msg = c.busy();
                 c.stop(msg);
@@ -1171,7 +1234,7 @@ pub fn act(arg: &str) -> ! {
         }
     }
     // A click or key may have changed the page: hand back what's there now, so no read_window round trip is needed.
-    let changing = dos.iter().any(|d| ["click", "click_text", "press_button", "key", "click_at", "fill", "choose", "scroll", "set"].contains(d));
+    let changing = dos.iter().any(|d| ["click", "click_text", "press_button", "key", "key_down", "key_up", "click_at", "fill", "choose", "scroll", "set"].contains(d));
     if changing {
         // After a switch to a window the plan opened, show that one while it is still open.
         let w2 = c.switched.then(|| windows().into_iter().find(|x| x.id == c.w.id)).flatten().or_else(|| resolve(&c.target)).unwrap_or_else(|| c.w.clone());
