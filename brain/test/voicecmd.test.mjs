@@ -81,4 +81,16 @@ assert.deepEqual(off, []);
   v.partial('Click the'); v.partial('Click the red button'); t += 100; v.released();
   assert.deepEqual(ran, []);
 }
+// Commands chained with "and" or a comma, said without a pause, each start as soon as the next one begins.
+assert.deepEqual(doneParts('open YouTube and play Beta Squad and make it full'), ['open YouTube', 'play Beta Squad']);
+assert.deepEqual(doneParts('pause it, turn the volume'), ['pause it']);
+assert.deepEqual(doneParts('search for cats and dogs then scroll'), ['search for cats and dogs'], '"and" before a word that is not a command stays');
+{
+  const ran = [];
+  const v = createEarlyVoice({ start: (x) => ran.push(x), timer: () => null, clear: () => {} });
+  v.listening();
+  for (const p of ['open YouTube and play', 'open YouTube and play Beta', 'open YouTube and play Beta Squad and make it', 'open YouTube and play Beta Squad and make it full screen']) v.partial(p);
+  assert.deepEqual(ran, ['open YouTube', 'play Beta Squad']);
+  assert.deepEqual(v.final('Open YouTube and play Beta Squad and make it full screen.'), { rest: 'make it full screen.', started: ['open YouTube', 'play Beta Squad'] });
+}
 console.log('voicecmd tests: passed');

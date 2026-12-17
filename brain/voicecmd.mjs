@@ -7,13 +7,16 @@
 // changing for a moment (they paused) or when they let go of the keys after a pause, without waiting for the closing read. The final words then carry only what's left. Questions
 // are never started early: they wait for the end, so a half-heard question is never answered.
 
-// Where one thing said ends and the next begins: a sentence end, or a spoken "then".
-const SPLIT = /(?<=[.!?])\s+|\s*[,;]?\s+\b(?:and then|then|after that|and after that|afterwards|next)\b[,]?\s+/i;
 const QUESTION_START = /^(?:what|what's|whats|why|how|when|where|who|whose|which|is|are|am|was|were|do|does|did|should|shall|have|has|had|will|won't|isn't|aren't|doesn't|don't|didn't|tell me|explain|any idea)\b/i;
 // "Can you open…", "could you click…": asks that are commands.
 const ASKING_TO = /^(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:open|close|click|press|play|pause|stop|search|go|scroll|type|like|subscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|write|send|make|create|save|download|upload|delete|remove|reply|post|share|follow|join|call|message|text|email|book|order|buy|check|look|read|draft|schedule|remind|zoom|enter|log)\b/i;
 const POLITE = /^(?:(?:please|hey engine|engine|okay|ok|so|now|and|also|just|alright|right)[,\s]+)+/i;
-const COMMAND_START = /^(?:open|close|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|close)\b/i;
+const COMMAND_VERBS = String.raw`open|close|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|close`;
+const COMMAND_START = new RegExp(`^(?:${COMMAND_VERBS})\\b`, 'i');
+// Where one thing said ends and the next begins: a sentence end, a spoken "then", or "and" / a comma right before
+// another command ("open YouTube and play Beta Squad", "pause it, turn it up"): people chain commands without pausing.
+const NEXT_VERB = '(?:'+COMMAND_VERBS+')\\b';
+const SPLIT = new RegExp(String.raw`(?<=[.!?])\s+|\s*[,;]?\s+\b(?:and then|then|after that|and after that|afterwards|next)\b[,]?\s+|\s*,?\s+and\s+(?=${NEXT_VERB})|\s*,\s+(?=${NEXT_VERB})`, 'i');
 
 const bare = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().replace(POLITE, '').trim();
 const words = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
@@ -114,6 +117,9 @@ export function createEarlyVoice({ start, enabled = () => true, now = () => Date
       reset();
       const all = String(text ?? '').trim();
       if (!started.length) return { rest: all, started };
+      // The final words usually split into the same parts, starting with the ones already started.
+      const parts = all.split(SPLIT).map((p) => p?.trim()).filter(Boolean);
+      if (started.every((x, i) => parts[i] && same(x, parts[i]))) { const left = parts.slice(started.length).join(' ').trim(); return { rest: left || null, started }; }
       const rest = after(all, started);
       if (rest !== undefined) return { rest: rest || null, started };
       return { rest: all, started, mismatch: true };
