@@ -141,7 +141,10 @@ jobs:
             if (Get-ChildItem $logs -Filter *.log -ErrorAction SilentlyContinue | Select-String -Pattern ' start ' -Quiet) { $started = $true; break }
           }
           $alive = -not $run.HasExited
-          if ($alive) { taskkill /PID $run.Id /T /F | Out-Null }
+          if ($alive) { taskkill /PID $run.Id /T /F 2>&1 | Out-Null }
+          # Cleanup only: taskkill can fail on a child that's already ending ("operation not supported"), and its
+          # exit code would otherwise become the step's and fail a release whose app started fine (0.2.38).
+          $global:LASTEXITCODE = 0
           if (-not ($started -and $alive)) {
             Get-Content (Join-Path $env:USERPROFILE 'Engine Data/Data/logs/sidekick.log') -ErrorAction SilentlyContinue | Select-Object -Last 40
             throw "The installed Engine didn't start its sidecar (started: $started, still running: $alive)"

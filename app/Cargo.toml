@@ -1,6 +1,6 @@
 [package]
 name = "engine"
-version = "0.2.39"
+version = "0.2.40"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Engine: an AI desktop companion (based on Roamies)"
