@@ -16,14 +16,20 @@ const wins = [{ id: 7, app: 'Opera', title: 'YouTube - Opera', bounds: [0, 0, 80
   { id: 11, app: 'Opera', title: 'Gmail - Opera', bounds: [0, 0, 800, 600] }, { id: 13, app: 'NoSuchAppEngineTest', title: 'Zzyzx', bounds: [0, 0, 800, 600] }];
 const byId = (t) => wins.find((w) => 'window:' + w.id === t);
 let o = { ok: true };
-if (a[0] === 'windows') o = { ok: true, windows: wins };
-if (a[0] === 'raise') o = a[1] === 'window:11' ? { ok: false, error: "Couldn't bring Opera to the front." } : { ok: true, window: byId(a[1]) };
+// "windows all" (Windows): a window minimised to the taskbar comes after the ones on screen, marked min.
+const down = { id: 15, app: 'Spotify', title: 'Spotify Premium', bounds: [-32000, -32000, 160, 28], min: true };
+if (a[0] === 'windows') o = { ok: true, windows: a[1] === 'all' ? [...wins, down] : wins };
+if (a[0] === 'tabs') o = { ok: true, tabs: [{ window: 7, app: 'Opera', tab: 'YouTube', selected: true }, { window: 7, app: 'Opera', tab: 'Hacker News' }, { window: 11, app: 'Opera', tab: 'Roblox Creator Hub' }, { window: 7, app: 'Opera', tab: 'Zzyzx Field Notes' }] };
+if (a[0] === 'apps') o = { ok: true, apps: ['Blender', 'Paint'] };
+if (a[0] === 'raise') o = a[1] === 'window:11' ? { ok: false, error: "Couldn't bring Opera to the front." } : { ok: true, window: byId(a[1]) ?? down };
 if (a[0] === 'act') {
   const p = JSON.parse(a[1]), w = wins.find((x) => x.id === p.window) ?? wins[0];
   o = p.steps.some((s) => s.text === 'Missing') ? { ok: false, error: 'Step 1: no visible text "Missing".' }
+    : p.steps.some((s) => s.text === 'Arav') ? { ok: false, error: 'Step 1: no visible text "Arav".' }
     : { ok: true, done: p.steps.map((s) => s.do), window: w, ...(p.done ? {} : { controls: [], texts: [] }) };
 }
-if (a[0] === 'ui') o = { ok: true, window: byId(a[1]) ?? wins[0], controls: [], texts: [], note: 'Nothing to list.' };
+if (a[0] === 'ui') o = { ok: true, window: byId(a[1]) ?? wins[0], controls: a[1] === 'window:9' ? [{ id: 1, role: 'list item', label: 'Aarav Patel', bounds: [10, 10, 200, 40] }] : [], texts: [], note: 'Nothing to list.' };
+if (a[0] === 'ocr-find') o = { ok: true, matches: [] };
 if (a[0] === 'front') o = { ok: true, app: 'Opera', title: 'YouTube - Opera' };
 if (a[0] === 'capture') { fs.writeFileSync(a[1], 'x'); o = { ok: true, file: a[1], window: byId(a[2]) ?? wins[0], pixels: [800, 600] }; }
 console.log(JSON.stringify(o));
@@ -63,8 +69,8 @@ await refused([{ do: 'switch', text: 'Opera' }, { do: 'drag', x: 1, y: 1, to_x: 
 assert.deepEqual(calls(), [], 'the helper was never called for any of those');
 
 // No window by those words: nothing raised, and the answer names what is open and what to use for an app that isn't.
-await refused([{ do: 'switch', text: 'Spotify' }, { do: 'key', key: 'space' }], /no open window matches "Spotify", so nothing ran\. Open now: Opera — YouTube - Opera \| Discord — #general \| .*started with the open tool/);
-assert.deepEqual(calls().map((c) => c[0]), ['windows']);
+await refused([{ do: 'switch', text: 'Paint Shop' }, { do: 'key', key: 'space' }], /no open window or browser tab matches "Paint Shop", so nothing ran\. Open now: Opera — YouTube - Opera \| Discord — #general \| .*started with the open tool/);
+assert.deepEqual(calls().map((c) => c[0]), WINDOWS ? ['windows', 'tabs'] : ['windows']);
 
 // Actions off, or a show-me request: no switch either.
 fresh();
@@ -80,7 +86,7 @@ if (!WINDOWS) { console.log('switch step ok (the switch itself is checked on Win
 // A switch on its own that finishes the request: one raise, no model call after it.
 fresh();
 assert.deepEqual(await act.execute({ steps: [{ do: 'switch', text: 'discord' }], done: true }, ctx), { content: 'Brought Discord — #general to the front.', endRun: true });
-assert.deepEqual(calls(), [['windows'], ['raise', 'window:9']]);
+assert.deepEqual(calls(), [['windows', 'all'], ['raise', 'window:9']]);
 // With trailing waits and looks only, it's still only a switch.
 fresh();
 assert.deepEqual(await act.execute({ steps: [{ do: 'switch', what: 'the Discord window' }, { do: 'read_window' }], done: true }, ctx), { content: 'Brought Discord — #general to the front.', endRun: true }, 'words under what are taken too');
@@ -111,6 +117,34 @@ assert.equal(plan.window, 9);
 assert.deepEqual(plan.steps.map((s) => s.do), ['click_text', 'type']);
 assert.equal(plan.done, true);
 assert.deepEqual(calls().map((c) => c[0]), ['windows', 'raise', 'act'], 'the raise comes before the steps');
+
+// A window minimised to the taskbar is open too: it comes back up instead of "no open window".
+fresh();
+assert.deepEqual(await act.execute({ steps: [{ do: 'switch', text: 'Spotify' }], done: true }, ctx), { content: 'Brought Spotify — Spotify Premium to the front.', endRun: true });
+assert.deepEqual(calls(), [['windows', 'all'], ['raise', 'window:15']]);
+// A browser tab behind another one: its window comes forward on that tab, and the steps run in that window.
+fresh();
+assert.deepEqual(await act.execute({ steps: [{ do: 'switch', text: 'hacker news' }, { do: 'key', key: 'j' }], done: true }, ctx), { content: 'Brought Opera — Hacker News to the front. In Opera: key.', endRun: true });
+assert.deepEqual(calls().slice(0, 3), [['windows', 'all'], ['tabs'], ['raise', 'window:7', 'tab', 'Hacker News']]);
+assert.equal(JSON.parse(calls().find((c) => c[0] === 'act')[1]).window, 7);
+// A window on screen with every word wins over a tab: the tabs aren't even read.
+fresh();
+await act.execute({ steps: [{ do: 'switch', text: 'YouTube' }], done: true }, ctx);
+assert.deepEqual(calls(), [['windows', 'all'], ['raise', 'window:7']]);
+// A name heard wrong ("Discard"): the one open window it sounds like, and the result says what was assumed.
+fresh();
+assert.deepEqual(await act.execute({ steps: [{ do: 'switch', text: 'Discard' }], done: true }, ctx), { content: 'Brought Discord — #general to the front. (Heard "Discard"; took it as Discord.)', endRun: true });
+assert.deepEqual(calls().map((c) => c.join(' ')), ['windows all', 'tabs', 'raise window:9']);
+// The same for a tab ("road blocks" is the Roblox tab), whose window here won't come forward: said, not hidden.
+fresh();
+await assert.rejects(act.execute({ steps: [{ do: 'switch', text: 'roadblocks' }], done: true }, ctx), /Couldn't bring Opera to the front/);
+assert.deepEqual(calls().at(-1), ['raise', 'window:11', 'tab', 'Roblox Creator Hub']);
+
+// Words to click that are nowhere as written, but one thing on screen sounds like them: that one is clicked.
+fresh();
+const alike = await act.execute({ steps: [{ do: 'switch', text: 'Discord' }, { do: 'click_text', text: 'Arav' }], done: true }, ctx);
+assert.match(alike.content, /^Brought Discord — #general to the front\. In Discord: clicked "Aarav" \(heard "Arav"; the nearest thing on screen by sound\)\.$/);
+assert.deepEqual(calls().filter((c) => c[0] === 'act').map((c) => JSON.parse(c[1]).steps[0].text), ['Arav', 'Aarav']);
 // A window read earlier in the request doesn't pull the steps back to it.
 chat.nextTurn();
 await chat.tools.find((t) => t.name === 'read_window').execute({ target: 'front' }, ctx);
@@ -135,6 +169,17 @@ fresh();
 const raised = await open.execute({ target: 'Zzyzx NoSuchAppEngineTest', done: true }, ctx);
 assert.deepEqual(raised, { content: 'There\'s no app called "Zzyzx NoSuchAppEngineTest", but a window by that name was open: brought NoSuchAppEngineTest — Zzyzx to the front.', endRun: true });
 assert.deepEqual(calls().filter((c) => c[0] === 'raise'), [['raise', 'window:13']]);
+// The same for a browser tab, and for a window's name heard wrong.
+fresh();
+assert.deepEqual(await open.execute({ target: 'Zzyzx Field Notes', done: true }, ctx), { content: 'There\'s no app called "Zzyzx Field Notes", but a browser tab by that name was open: brought Opera — Zzyzx Field Notes to the front.', endRun: true });
+assert.deepEqual(calls().filter((c) => c[0] === 'raise'), [['raise', 'window:7', 'tab', 'Zzyzx Field Notes']]);
+fresh();
+assert.deepEqual(await open.execute({ target: 'NoSuchAppEnginTest', done: true }, ctx), { content: 'There\'s no app called "NoSuchAppEnginTest", but NoSuchAppEngineTest was open: brought NoSuchAppEngineTest — Zzyzx to the front.', endRun: true });
+// Not open, and not an app as said: the installed names are asked for, to match it by sound (here that one isn't
+// installed either, so the answer is about the name as it was said).
+fresh();
+await assert.rejects(open.execute({ target: 'Blunder' }, ctx), /no app called "Blunder"/);
+assert.ok(calls().some((c) => c[0] === 'apps'), 'the installed apps were looked through');
 // Only some of the words: no guess. The error points at the switch step.
 fresh();
 await assert.rejects(open.execute({ target: 'NoSuchAppEngineTest Other' }, ctx), /no app called "NoSuchAppEngineTest Other".*use act_in_app with \{do:'switch', text\}/);

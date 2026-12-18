@@ -609,8 +609,12 @@
     }
     if (m.kind === 'greet') { getAgent().act('wave'); return; }
     if (m.kind === 'intro') { if (capR()) N().say(m.text); else getAgent().intro(m.x, m.text); return; }
+    // Numbers on everything clickable ("show numbers"): drawn by numbers.js. Esc takes them away first.
+    if (m.kind === 'numbers') { if (m.items?.length) Engine.numbers?.show(m.items); else Engine.numbers?.hide(); return; }
+    if (m.kind === 'esc' && Engine.numbers?.shown) { Engine.numbers.hide(); send({ type: 'numbers', on: false, via: 'esc' }); return; }
     if (m.kind === 'esc') { onEsc(); return; }
     // A listening session (tap the talk keys twice) or continuous mode: the pill bar stays docked meanwhile.
+    if (m.kind === 'dictation') { bar?.dictating?.(m.on); return; }
     if (m.kind === 'session') { Engine.cursor?.listening?.(m.on); bar?.continuous?.(m.on); return; }
     if (m.kind === 'continuous') { Engine.cursor?.listening?.(m.on); bar?.continuous?.(m.on); return; }
     if (m.kind === 'caption') { if (!getAgent().visible) Engine.cursor?.caption?.(m.text); return; } // the Sidekick out shows it in its own bubble

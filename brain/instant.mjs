@@ -21,6 +21,8 @@
 //   again · a little more · one more                       the last scroll again, within 15 s of it
 //   GPU mode on|off · turn on|off GPU mode · GPU status       the on-device pointer (gpupoint.mjs), and what uses VRAM
 //   click|tap <thing> · press the <thing> button            act_in_app click_on, found by the on-device pointer
+//   show numbers · number everything · hide numbers          a number on each thing to click in the front window
+//   click 7 · number 12 · seven                              that one, while the numbers show (Windows)
 //   like|subscribe to|share|save this video (post, song…)   the same, for that button (only while GPU mode is on)
 //
 // Anything else, including a phrase that only starts like one of these ("open the settings and turn on dark mode",
@@ -108,13 +110,37 @@ export function parseKeys(words) {
   return [...new Set(mods.map((m) => MODS[m])), k].join('+');
 }
 
+// Numbers said while they show on screen. The recogniser also writes 2, 4 and 8 as the words they sound like.
+const UNITS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
+  fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const SOUNDS_LIKE = { to: 2, too: 2, for: 4, fore: 4, ate: 8, won: 1, tree: 3, sex: 6, nein: 9 };
+export const MAX_NUMBER = 199;
+/** "7", "seven", "twenty one", "one hundred and five", "for" → the number (1 to MAX_NUMBER), or null. */
+export function spokenNumber(words) {
+  const t = String(words ?? '').toLowerCase().replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^\d{1,3}$/.test(t)) { const n = Number(t); return n >= 1 && n <= MAX_NUMBER ? n : null; }
+  if (Object.hasOwn(SOUNDS_LIKE, t)) return SOUNDS_LIKE[t];
+  let rest = t, n = 0;
+  const hundred = /^(?:a|one)\s+hundred(?:\s+and)?(?:\s+|$)/.exec(rest);
+  if (hundred) { n = 100; rest = rest.slice(hundred[0].length).trim(); if (!rest) return n; }
+  const parts = rest.split(' ');
+  if (parts.length === 1 && Object.hasOwn(UNITS, parts[0])) n += UNITS[parts[0]];
+  else if (parts.length === 1 && Object.hasOwn(TENS, parts[0])) n += TENS[parts[0]];
+  else if (parts.length === 2 && Object.hasOwn(TENS, parts[0]) && UNITS[parts[1]] < 10) n += TENS[parts[0]] + UNITS[parts[1]];
+  else return null;
+  return n >= 1 && n <= MAX_NUMBER ? n : null;
+}
+
 /**
  * The instant command for what they said, or null (the model answers). → { steps } (act_in_app on the front window),
  * { open } (the open tool), { window } (min/max/restore), { switchTo } (an open window, by words) or { media }, with
  * label (past tense, for the note the model gets next time), browserOnly, scroll (to repeat) and aside ('screen': it
  * may run beside a question being answered, see asideOk). `last` is the previous instant command and when it ran.
+ * { numbers: 'show' | 'hide' } puts a number on everything clickable, and while they show (numbers: true) a number
+ * said is { pick: n }: a click on that one.
  */
-export function instantCommand(text, { platform = process.platform, last = null, now = Date.now() } = {}) {
+export function instantCommand(text, { platform = process.platform, last = null, now = Date.now(), numbers = false } = {}) {
   const t = cleanPhrase(text);
   if (!t || t.length > 80) return null;
   const mac = platform === 'darwin';
@@ -133,6 +159,19 @@ export function instantCommand(text, { platform = process.platform, last = null,
   // front). It may go at once while a question is being answered, instead of waiting for the answer to end.
   const scroll = (direction, amount, label) => ({ steps: [{ do: 'scroll', direction, amount }], label, scroll: { direction, amount }, aside: 'screen' });
   let m;
+
+  // Numbers on everything clickable (the words Windows' own Voice Access uses). While they show, a number is a click
+  // on that one: "click 7", "number 7", "press seven" or just "7", ahead of the key and click rules below.
+  if (!mac) {
+    if (/^(?:show|display|put\s+up|bring\s+up|give\s+me)\s+(?:me\s+)?(?:the\s+)?numbers$|^number\s+(?:everything|it\s+all|the\s+(?:screen|window|page|buttons|links))$|^numbers(?:\s+on)?$/i.test(t)) {
+      return { numbers: 'show', label: 'put numbers on what can be clicked', browserOnly: false };
+    }
+    if (/^(?:hide|clear|remove|close|cancel|dismiss)\s+(?:the\s+)?numbers$|^numbers\s+off$|^no\s+numbers$/i.test(t)) return { numbers: 'hide', label: 'hid the numbers', browserOnly: false };
+    if (numbers && (m = /^(?:(click|tap|press|hit|select|choose|pick|open)\s+(?:on\s+)?)?(?:(number)\s+)?(.+)$/i.exec(t))) {
+      const n = spokenNumber(m[3]);
+      if (n) return { pick: n, label: `clicked number ${n}`, browserOnly: false };
+    }
+  }
 
   // Again: the last scroll, within a moment of it.
   if (/^(?:again|(?:a\s+)?(?:little|bit)\s+more|a\s+bit\s+more|(?:one|some)\s+more|more|keep\s+going)$/i.test(t)) {

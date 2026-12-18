@@ -13,6 +13,7 @@
 //      .close() .value .isOpen .listen({ placeholder }) -> { set, level, processing, close, open } .continuous(on)
 //      .onStop(reason) where reason is 'listen' | 'working' | 'continuous'
 //      .model(name): which model is on the request ("Opus 5.5", "Sonnet 5.5", "Instant"), as a tag; null clears it
+//      .dictating(on): dictation mode; the tag reads "Dictating" while you talk
 (() => {
   const R = window.Engine;
   // Docked: centred, a little above the bottom of the room it may use { l, t, r, b }, for a size [w, h].
@@ -102,7 +103,7 @@
 
   let el = null, ta = null, said = null, bars = [], btn = null;
   let on = false, draft = '', pick = false, at = [0, 0], size = [WIDTH, H], openedAt = 0, cb = {};
-  let voice = null, cont = false, shown = false, modelTag = null, modelName = '';
+  let voice = null, cont = false, dict = false, shown = false, modelTag = null, modelName = '';
   const bounds = () => { const S = R.safe ?? { top: 0, right: 0, bottom: 0, left: 0 }; return { l: S.left + 16, t: S.top + 16, r: innerWidth - S.right - 16, b: innerHeight - S.bottom - 8 }; };
   const put = (p) => { at = p; el.style.transform = `translate(${p[0]}px, ${p[1]}px)`; };
   const over = (x, y) => x >= at[0] && x <= at[0] + size[0] && y >= at[1] && y <= at[1] + size[1];
@@ -126,10 +127,11 @@
     el.classList.toggle('voice', listening || (!on && cont));
     el.classList.toggle('busy', listening && voice.busy);
     el.classList.toggle('cont', cont);
-    el.classList.toggle('has-model', !!modelName);
-    modelTag.textContent = modelName;
+    // Dictation mode: the tag says so while you talk, since these words are typed, not taken as a request.
+    el.classList.toggle('has-model', !!(modelName || dict));
+    modelTag.textContent = modelName || (dict ? 'Dictating' : '');
     if (!on) {
-      said.setAttribute('data-ph', voice ? voice.placeholder : 'Continuous mode · just say what to do');
+      said.setAttribute('data-ph', voice ? (dict ? 'Dictating…' : voice.placeholder) : 'Continuous mode · just say what to do');
       said.textContent = voice ? voice.text : '';
     }
     btn.setAttribute('aria-label', typing ? 'Send' : voice ? 'Stop' : 'Turn off continuous mode');
@@ -221,6 +223,8 @@
     // Continuous mode on or off: it stays docked between requests.
     continuous(v) { cont = !!v; if (!el && cont) build(); paint(); },
     get isContinuous() { return cont; },
+    // Dictation mode on or off ("start dictating"): only changes what the pill says while it's up.
+    dictating(v) { dict = !!v; if (el) paint(); },
     model(name) { modelName = name ? String(name) : ''; if (el) paint(); },
   };
   if (typeof addEventListener === 'function') addEventListener('resize', () => { if (shown) place(); });

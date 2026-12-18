@@ -42,9 +42,12 @@ import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voice
 import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancelHands, feedFrames, handsActing, oneYesNoAtATime, screenFeed, setHandsEvents, setHandsLog, warmHands, winOpen, windowsLine } from './tools.mjs';
 import { timingTable } from './timings.mjs';
 import { forMe, forMePrompt, redirect, saidYes } from './session.mjs';
+import { dictationCommand, dictationTake } from './dictation.mjs';
+import { mayTry, quietLongEnough, triedNow, triesSpent, updateMoment } from './autoupdate.mjs';
 import { SHOW_ME_NOTE, captionOf, isShowMe } from './showme.mjs';
 import { createLineRunner } from './streamact.mjs';
-import { createAhead, opContent, operatorSystem, pickWindow, runOperator } from './operator.mjs';
+import { createAhead, opContent, operatorSystem, runOperator } from './operator.mjs';
+import { bringForward, findOpen, forwardNote } from './switcher.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { stripNote, showcaseBeats } from './showcase.mjs';
@@ -685,7 +688,7 @@ const gpuPointer = createGpuPointer({ log: (k, d) => logLine(k, d), onChange: ()
   try { menu(); } catch {}
 } });
 process.on('exit', () => gpuPointer.shutdown());
-const { tools, hands, whereNow, frontData, frontBounds, ink, nextTurn, adoptLook, look } = createTools({
+const { tools, hands, whereNow, frontData, frontBounds, ink, nextTurn, adoptLook, look, numbers } = createTools({
   gpu: { ready: () => gpuPointer.ready(), on: () => gpuPointer.state().on, point: (b64, what) => gpuPointer.point(b64, what) },
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, countdown: () => config.countdown !== false, showOnly: () => showOnly, pace: () => config.pace ?? 'normal', ask, openUrl, userName,
@@ -1189,6 +1192,7 @@ let showOnly = false; // this request is a show-me one: act_in_app refuses
 let nowRunning = null;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
   const askedAt = Date.now(), opts = { interrupt, image, note, byVoice, listenAfter, news, askedAt };
+  if (!news && !String(text).startsWith('(')) usedNow(); // theirs, not a system turn: Engine is in use (auto-update waits)
   // An instant command that can't get in the way of the one request that's running goes now instead of waiting
   // behind it ("pause" used to sit behind a long answer; instant.mjs asideOk says which may). Anything else, or
   // when it turns out it can't, takes its turn as before. ENGINE_INSTANT_ASIDE=0 turns this off.
@@ -1444,6 +1448,8 @@ warmHands();
 setHandsEvents((e) => {
   if (e?.ev !== 'esc2') return;
   if (busy || liveCall.open) onMenu('stop', 'esc2');
+  else if (hideNumbers('esc2')) { /* the numbers on screen go first */ }
+  else if (dictation) stopDictation('esc2');
   else if (sessionOn) { logLine('continuous_off', { why: 'esc2' }); send({ type: 'session', on: false }); } // nothing running: Esc twice ends listening
 });
 
@@ -1630,7 +1636,18 @@ const takeInstantNote = () => { const d = instantDone; instantDone = []; return 
 let asideNo = 0;
 async function runInstant(text, { aside = false } = {}) {
   if (process.env.ENGINE_INSTANT === '0' || config.lite) return false;
-  let cmd = instantCommand(text, { last: lastInstant });
+  // "Start dictating" / "stop dictating" (dictation.mjs): a mode of Engine's own, not a screen action.
+  const dictate = aside ? null : dictationCommand(text);
+  // Starting needs the mic, the hands helper and the Allow switch; without them the model says what's missing.
+  if (dictate && (dictate === 'stop' || (HANDS_OK && VOICE_OK && config.voice && !liveCall.open && config.allowActions && tools.some((t) => t.name === 'act_in_app')))) {
+    activity.asked(text);
+    if (dictate === 'start') startDictation(); else if (!stopDictation('said')) say("I wasn't dictating.");
+    logLine('instant', { turn: null, did: dictate === 'start' ? 'started dictating' : 'stopped dictating' });
+    return true;
+  }
+  let cmd = instantCommand(text, { last: lastInstant, numbers: numbersUp() });
+  // Anything but a pick from the numbers on screen: they'd be out of date after it, so they go.
+  if (!cmd?.numbers && !cmd?.pick) hideNumbers('other');
   if (!cmd) return false;
   const show = (said, model) => {
     if (aside) return;
@@ -1647,6 +1664,43 @@ async function runInstant(text, { aside = false } = {}) {
     const said = cmd.gpuStatus ? await gpuStatusText() : setGpuMode(cmd.gpu);
     logLine('instant', { turn: null, did: cmd.label });
     show(said);
+    menu();
+    return true;
+  }
+  // Numbers on everything clickable (ui/overlay/numbers.js): "show numbers" reads the front window's controls and
+  // draws a number on each; "click 7" (or just "7") while they show clicks that one, through the same act_in_app
+  // click as any other (so its checks hold). Nothing here calls a model.
+  if (cmd.numbers || cmd.pick) {
+    if (aside || !HANDS_OK || !WIN || !config.allowActions || !tools.some((t) => t.name === 'act_in_app')) return false;
+    activity.asked(text);
+    if (cmd.numbers === 'hide') { hideNumbers('said'); logLine('instant', { turn: null, did: cmd.label }); return true; }
+    const t0n = Date.now();
+    if (cmd.numbers === 'show') {
+      let r = null;
+      try { r = await within(numbers.show(), 3000); }
+      catch (e) { logLine('instant_failed', { did: cmd.label, error: String(e?.message ?? e).slice(0, 200) }); }
+      if (!r) { hideNumbers('failed'); show("I couldn't read this window's buttons to number them."); return true; }
+      if (!r.items.length) { hideNumbers('none'); show(`${r.app || 'This window'} doesn't share its buttons, so there's nothing I can number. Say what to click instead.`); logLine('instant', { turn: null, did: cmd.label, ms: Date.now() - t0n, n: 0 }); return true; }
+      showNumbers(r.items);
+      lastInstant = { cmd, at: Date.now() }; instantDone.push(cmd.label); noteCommand(text, cmd.label);
+      logLine('instant', { turn: null, did: cmd.label, ms: Date.now() - t0n, n: r.items.length });
+      menu();
+      return true;
+    }
+    const turn = startRequest(), ctx = { toolCallId: `instant-${turn}`, signal: AbortSignal.timeout(30_000) };
+    hideNumbers('picked', { keep: true });
+    try {
+      const r = await numbers.click(cmd.pick, ctx);
+      const did = `clicked number ${cmd.pick}${r.label ? ` ("${r.label}")` : ''}`;
+      lastInstant = { cmd, at: Date.now() }; instantDone.push(did); noteCommand(text, did);
+      logLine('instant', { turn, did: cmd.label, ms: Date.now() - t0n });
+      show(sentence(cmd.label), 'Instant');
+    } catch (e) {
+      // No such number, the screen changed under them, or the click was refused: said, not sent to a model as "7".
+      const msg = String(e?.message ?? e);
+      logLine('instant_failed', { turn, did: cmd.label, ms: Date.now() - t0n, error: msg.slice(0, 300) });
+      show(/page changed since read_window|Call read_window/.test(msg) ? 'The screen changed since the numbers went up. Say "show numbers" again.' : msg.split('\n')[0].slice(0, 240));
+    } finally { numbers.clear(); }
     menu();
     return true;
   }
@@ -1793,14 +1847,16 @@ const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r
 // "switch to the YouTube window": the open window whose app and title have the most of those words (front to back on
 // a tie), brought to the front. No window matches: the words are taken as an app to open. sure: only a window that
 // has every word, and null (nothing done) when there's none: an instant command must not guess.
+// Also a window minimised to the taskbar, a browser tab behind another one, and the one of them a misheard name
+// sounds like ("Discard"): switcher.mjs findOpen.
 async function switchWindow(target, { sure = false } = {}) {
-  const list = (await hands('windows').catch(() => null))?.windows ?? [];
-  const w = pickWindow(list, target, { all: sure });
-  if (!w) return sure ? null : tools.find((t) => t.name === 'open').execute({ target });
+  const found = await findOpen(hands, target, { all: sure }).catch(() => null);
+  if (!found?.w) return sure ? null : tools.find((t) => t.name === 'open').execute({ target });
   // The helper waits until Windows reports that very window in front (win.rs raise_window) and fails if it didn't
   // come: that is the check, with no model call to look at the result.
-  await hands('raise', `window:${w.id}`);
-  return `Brought ${w.app}${w.title ? ` — ${w.title}` : ''} to the front.`;
+  await bringForward(hands, found);
+  if (found.heard) logLine('name_fixed', { where: 'switch', heard: String(target).slice(0, 60), as: found.heard });
+  return forwardNote(found, target);
 }
 // One look for the operator: the controls (accessibility, ~40 ms) and the picture (the live screen feed's newest
 // frame, else a capture), together. front: the front window as "App — Title", to tell the next look what changed.
@@ -2455,7 +2511,35 @@ function setLogin(on) { login.asked = true; send({ type: 'login_item', on }); }
 // The app checks the signed feed and installs (Rust: update()); this side decides what to say and offers the menu item.
 // page: this copy can't replace itself (Linux, installed from a .deb or .rpm), so "install" opens the download page.
 const updatesEnabled = process.env.ENGINE_UPDATES_ENABLED !== '0';
-const update = { available: null, told: null, manual: false, installing: false, checking: false, result: updatesEnabled ? null : { ok: true, off: true }, page: false, done: null };
+const update = { available: null, told: null, manual: false, installing: false, checking: false, result: updatesEnabled ? null : { ok: true, off: true }, page: false, done: null, auto: false };
+// Updates install by themselves (Neel never wants to click through one): once a new version is known, it goes in
+// when that interrupts nothing: right after Engine starts and before anything was asked of it, or once Engine has
+// been left alone for a few minutes and nobody is at the keyboard or mouse (the hands helper's idle clock). Then
+// Engine restarts and says which version it is now. config.autoUpdate = false (General page) or ENGINE_AUTO_UPDATE=0
+// goes back to the tray's Install and Restart.
+const autoUpdate = () => updatesEnabled && config.autoUpdate !== false && process.env.ENGINE_AUTO_UPDATE !== '0';
+// When exactly: autoupdate.mjs. usedAt: when Engine was last asked something (0: not since it started).
+const STARTED_AT = Date.now();
+let usedAt = 0;
+const usedNow = () => { usedAt = Date.now(); };
+async function maybeAutoInstall() {
+  const ready = () => autoUpdate() && update.available && !update.page && !update.installing && !onboarding
+    && !busy && !queued && !voiceBusy && !liveCall.open && !dictation && !pending.size && agents.running() === 0
+    && mayTry(config.autoTried, update.available, Date.now());
+  if (!ready()) return;
+  let why = updateMoment({ now: Date.now(), startedAt: STARTED_AT, usedAt });
+  if (!why && HANDS_OK && WIN && quietLongEnough({ now: Date.now(), startedAt: STARTED_AT, usedAt })) {
+    const idle = await within(hands('idle').catch(() => null), 1500);
+    why = updateMoment({ now: Date.now(), startedAt: STARTED_AT, usedAt, awayMs: Number.isFinite(idle?.ms) ? idle.ms : null });
+  }
+  if (!why || !ready()) return;
+  // Counted in the settings before it starts (autoupdate.mjs: a few tries per version, also across restarts).
+  config.autoTried = triedNow(config.autoTried, update.available, Date.now());
+  logLine('auto_update', { version: String(update.available), why, n: config.autoTried.n });
+  update.auto = true;
+  installUpdate();
+}
+if (updatesEnabled) setInterval(() => maybeAutoInstall().catch((e) => console.error('auto update', e)), 30_000).unref?.();
 function checkUpdates(manual = false) {
   if (!updatesEnabled) return;
   update.manual = manual;
@@ -2465,6 +2549,8 @@ function checkUpdates(manual = false) {
 function installUpdate() {
   if (!updatesEnabled || update.installing) return;
   update.installing = true; menu();
+  // Remembered across the restart, so the new version can say it took (below, at start).
+  if (!update.page) { config.updatedFrom = VERSION; saveConfig(); }
   send({ type: 'update', install: true });
 }
 function onUpdateStatus(m) {
@@ -2476,7 +2562,7 @@ function onUpdateStatus(m) {
   const p = m.state !== 'error' ? null : shown ? problem('update', m.error) : explain('update', m.error);
   update.result = m.state === 'off' ? { ok: true, off: true } : m.state === 'unpublished' ? { ok: true, unpublished: true } : m.state === 'none' ? { ok: true, at: Date.now() } : p ? { ok: false, error: p.text, ...(shown ? linked(p) : {}) } : null;
   if (['off', 'unpublished', 'none'].includes(m.state)) {
-    update.available = null; update.manual = false; update.installing = false; menu();
+    update.available = null; update.manual = false; update.installing = false; update.auto = false; menu();
     const message = m.state === 'off' ? 'Updates are off in this build.'
       : m.state === 'unpublished' ? 'There is no published desktop update yet.' : `You're up to date (${VERSION}).`;
     if (manual) say(message, 'happy');
@@ -2486,19 +2572,25 @@ function onUpdateStatus(m) {
     if (manual || update.told !== m.version) {
       update.told = m.version;
       if (update.page) say(`Engine ${m.version} is out. Pick Get Engine ${m.version} in my ${TRAY} icon's menu for the download page.`, 'happy');
-      else say(`Engine ${m.version} is ready. ${LINUX ? `Open my ${TRAY} icon's menu` : `Click my ${TRAY} icon`} and pick Install and Restart. I'll be right back.`, 'happy');
+      // Installing by itself: nothing to click, so nothing is said until it's in (the tray item is there to do it now).
+      else if (!autoUpdate() || manual) say(`Engine ${m.version} is ready. ${LINUX ? `Open my ${TRAY} icon's menu` : `Click my ${TRAY} icon`} and pick Install and Restart. I'll be right back.`, 'happy');
     }
+    if (!manual) maybeAutoInstall().catch(() => {});
   } else if (m.state === 'page') {
     update.installing = false; menu();
     say(`I opened the download page for Engine ${m.version}. Install it the way you installed me.`, 'happy');
   } else if (m.state === 'downloading') {
-    say(`Downloading Engine ${m.version}…`, 'determined');
+    if (!update.auto) say(`Downloading Engine ${m.version}…`, 'determined'); // by itself, nobody is there to read it
   } else if (m.state === 'installed') {
     update.done = m.version; update.installing = false; panel();
     say(`Installed ${m.version}. Restarting!`, 'happy');
   } else if (m.state === 'error') {
-    update.installing = false; update.manual = false; menu();
-    if (shown) say(`${p.text} You can always grab it from github.com/${UPDATE_REPO}/releases.`, 'concerned');
+    // An install that started by itself and failed: tried again later (a few times per version), without a word
+    // until the last one.
+    const byItself = update.auto && update.installing;
+    if (byItself && config.updatedFrom) { delete config.updatedFrom; saveConfig(); }
+    update.installing = false; update.manual = false; update.auto = false; menu();
+    if (shown && !(byItself && !triesSpent(config.autoTried, update.available))) say(`${p.text} You can always grab it from github.com/${UPDATE_REPO}/releases.`, 'concerned');
     else console.error('update check', String(m.error ?? 'unknown error').slice(0, 300));
   }
   panel();
@@ -2796,8 +2888,8 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, speed: { pace: ['quick', 'normal', 'easy'].includes(config.pace) ? config.pace : 'normal', countdown: config.countdown !== false, captions: config.captions !== false, continuous: VOICE_OK ? continuous() : null, gpu: gpuPanel() }, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },  sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
-    login: login.supported ? { on: login.on } : null,
+    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, speed: { pace: ['quick', 'normal', 'easy'].includes(config.pace) ? config.pace : 'normal', countdown: config.countdown !== false, captions: config.captions !== false, continuous: VOICE_OK ? continuous() : null, callGuard: VOICE_OK && WIN && HANDS_OK ? callGuardOn() : null, gpu: gpuPanel() }, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },  sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    login: login.supported ? { on: login.on } : null, autoUpdate: updatesEnabled && !update.page ? autoUpdate() : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     // The latest error anyone saw, for Copy last error.
     problem: lastProblem ? { code: lastProblem.code, at: lastProblem.at } : null,
@@ -2869,19 +2961,22 @@ let wordsAt = 0; // when the last spoken words arrived, to time how long they wa
 function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
   // Talking over it stops it; a listening session's takes don't (they're often more to do, or chat that isn't for it).
-  if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'session') { early.listening(); warmUp(); }
+  if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'session') { sessionTake = true; early.listening(); warmUp(); micUsers().catch(() => {}); }
   // Talking again while it works no longer cuts the work off (Neel: things should go through as he speaks): only its
   // voice stops. What's said then runs after it, unless it's a stop or a change of mind (onTalked).
-  else if (m.type === 'voice_state' && m.state === 'listening') { early.listening(); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
+  else if (m.type === 'voice_state' && m.state === 'listening') { sessionTake = false; early.listening(); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
   else if (m.type === 'voice_session') onSession(m.on === true);
-  else if (m.type === 'voice_partial' && typeof m.text === 'string') early.partial(fixName(m.text));
+  else if (m.type === 'voice_partial' && typeof m.text === 'string') { if (!dictation) early.partial(fixName(m.text)); } // dictated words are typed, never started as commands
   else if (m.type === 'voice_state' && m.state === 'processing') { frontSoon = { at: Date.now(), p: whereNow() }; early.released(); }
   else if (m.type === 'voice' && m.text?.trim()) {
     m = { ...m, text: fixName(m.text) }; // "Enjin", "Anjin", "Hi Anton": the recogniser's ways of hearing "Engine"
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
     wordsAt = Date.now();
-    if (m.session) onSessionSpoken(m.text.trim(), m.area); else { onTalked(m.text.trim(), m.area); continueListening('take'); }
+    usedNow();
+    // Dictation mode: what's said is typed where the cursor is (onDictated), not taken as a request.
+    if (dictation) { early.final(''); onDictated(m.text.trim()); if (!m.session) continueListening('take'); }
+    else if (m.session) onSessionSpoken(m.text.trim(), m.area); else { onTalked(m.text.trim(), m.area); continueListening('take'); }
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
   else if (m.type === 'voice_ready') { micPick(); liveCall.hangUp('helper'); voiceConfig(); } // a restarted helper has no call mic and none of the settings (the live mode among them)
@@ -3150,6 +3245,8 @@ async function onMenu(id, via) {
   else if (id === 'gpupointer' && gpuPointer.supported) say(setGpuMode(!config.gpuPointer), 'happy');
   else if (id === 'captions') { config.captions = config.captions === false; saveConfig(); menu(); }
   else if (id === 'continuous') { config.continuous = !continuous(); saveConfig(); if (!config.continuous && sessionOn) send({ type: 'session', on: false }); menu(); }
+  else if (id === 'autoupdate') { config.autoUpdate = !autoUpdate(); saveConfig(); menu(); if (config.autoUpdate) maybeAutoInstall().catch(() => {}); }
+  else if (id === 'callguard') { config.callGuard = config.callGuard === false; saveConfig(); micSeen = { at: 0, apps: [] }; callTold = false; menu(); }
   else if (id === 'update') checkUpdates(true);
   else if (id === 'install_update') installUpdate();
   else if (id === 'login') setLogin(!login.on);
@@ -3234,8 +3331,12 @@ async function onHighlight(area) {
 const early = createEarlyVoice({
   start: (t) => { logLine('voice_early', { chars: t.length }); enqueue(t, { byVoice: true }); },
   preview: (t) => speculate(t),
-  enabled: () => config.actWhileTalking !== false && !liveCall.busy(),
+  // Not for a listening session's take while another app has the mic (a call): the words may be for the people
+  // there, so nothing starts until the whole take is in and was said to Engine by name (onSessionSpoken). Holding
+  // the talk keys is a deliberate press: that acts as it's said, call or not.
+  enabled: () => config.actWhileTalking !== false && !liveCall.busy() && !(sessionTake && inCallNow()),
 });
+let sessionTake = false; // the take being heard now came from the listening session, not from held talk keys
 // The listening session (two quick taps of the talk keys; the voice helper's, so Windows and Linux): the mic stays open
 // and each thing said is its own take. While it's on, the screen feed runs (a fresh look is always at hand) and Engine
 // stops listening only while it speaks (session_hold), so they can add to or change what they asked while it works.
@@ -3274,9 +3375,105 @@ function onSession(on) {
   if (sessionOn && sessionChecked()) sideRoute().then((r) => warmStream({ ...r, model: sideModelFor(r.provider, r.model), system: forMePrompt(userName, lookName()) })).catch(() => {});
   feedFrames(feedWanted()).catch(() => {});
   if (!sessionOn) clearTimeout(sessionHoldTimer);
+  if (!sessionOn && dictation?.heard) stopDictation('session'); // the mic closed: nothing more to type
   ui({ kind: 'session', on: sessionOn });
   menu();
 }
+// ---------- call guard ----------
+// Which other apps are recording from a microphone right now (the hands helper's `mic`, Windows). Asked as a take
+// starts and when it ends, kept for a few seconds; when the helper can't say for a while, nobody is (the guard never
+// holds back on a guess). config.callGuard = false or ENGINE_CALL_GUARD=0 turns it off; config.callGuardIgnore lists
+// app or program names that never count (a recorder that's always on).
+const MIC_FRESH_MS = 3000, MIC_STALE_MS = 30_000;
+const callGuardOn = () => WIN && HANDS_OK && config.callGuard !== false && process.env.ENGINE_CALL_GUARD !== '0';
+let micSeen = { at: 0, apps: [] }, micAsking = null, callTold = false;
+const inCallNow = () => callGuardOn() && micSeen.apps.length > 0 && Date.now() - micSeen.at < MIC_STALE_MS;
+function micUsers() {
+  if (!callGuardOn()) return Promise.resolve([]);
+  if (Date.now() - micSeen.at < MIC_FRESH_MS) return Promise.resolve(micSeen.apps);
+  micAsking ??= within(hands('mic').catch(() => null), 600).then((r) => {
+    if (Array.isArray(r?.apps)) {
+      const skip = new Set((Array.isArray(config.callGuardIgnore) ? config.callGuardIgnore : []).map((x) => String(x).toLowerCase()));
+      const apps = r.apps.filter((a) => !skip.has(String(a?.exe ?? '').toLowerCase()) && !skip.has(String(a?.app ?? '').toLowerCase())).map((a) => String(a?.app || a?.exe || 'Another app'));
+      if ((apps.length > 0) !== (micSeen.apps.length > 0)) logLine('call_guard', { on: apps.length > 0, apps: apps.slice(0, 4) });
+      if (!apps.length) callTold = false; // the call ended: the next one gets its own note
+      micSeen = { at: Date.now(), apps };
+    } else if (Date.now() - micSeen.at > MIC_STALE_MS) micSeen = { at: micSeen.at, apps: [] };
+    return micSeen.apps;
+  }).finally(() => { micAsking = null; });
+  return micAsking;
+}
+
+// ---------- dictation mode (dictation.mjs) ----------
+// "Start dictating": from then on every take is typed where the cursor is (act_in_app's type step, so the helper's
+// rules hold: only into a text field, never into a terminal or a password manager) until "stop dictating", Esc twice
+// or the listening session ending. It opens the listening session if none is on, and closes it again afterwards
+// when continuous mode is off. Takes are typed in the order they were said. heard: the session came on since.
+let dictation = null, dictating = Promise.resolve(), dictationNo = 0;
+function startDictation() {
+  if (dictation) return;
+  dictation = { last: 0, takes: 0, chars: 0, told: false, ownSession: false, heard: sessionOn };
+  if (!sessionOn && VOICE_OK && config.voice && !liveCall.open) { dictation.ownSession = !continuous(); send({ type: 'session', on: true }); }
+  setTimeout(() => { if (dictation) dictation.heard = true; }, 3000).unref?.();
+  ui({ kind: 'dictation', on: true });
+  logLine('dictation', { on: true });
+  say('Dictating: I type what you say where your cursor is. "New line", "scratch that" and "stop dictating" work as you\'d expect.');
+}
+function stopDictation(why) {
+  if (!dictation) return false;
+  const d = dictation; dictation = null;
+  ui({ kind: 'dictation', on: false });
+  logLine('dictation', { on: false, why, takes: d.takes, chars: d.chars });
+  if (d.ownSession && sessionOn && why !== 'session') send({ type: 'session', on: false });
+  if (why !== 'off') say('Stopped dictating.');
+  return true;
+}
+function onDictated(text) {
+  const d = dictation;
+  // "Stop listening" ends the dictation and the listening with it.
+  if (/^(?:(?:ok(?:ay)?|engine|hey engine)[,.!\s]+)*stop listening[.!]*$/i.test(text)) { stopDictation('said'); if (sessionOn) { logLine('continuous_off', { why: 'said' }); send({ type: 'session', on: false }); } return; }
+  dictating = dictating.then(async () => {
+    if (dictation !== d) return;
+    const take = dictationTake(text, { last: d.last });
+    if (!take) return;
+    if (take.stop) { stopDictation('said'); return; }
+    const tool = tools.find((t) => t.name === 'act_in_app');
+    if (!tool || !config.allowActions) { stopDictation('off'); say('Dictation stopped: acting in apps is switched off.', 'concerned'); return; }
+    try {
+      await tool.execute({ target: 'front', steps: take.steps, quick: true, unpinned: true }, { toolCallId: `dictation-${++dictationNo}`, signal: AbortSignal.timeout(20_000) });
+      d.takes++; d.told = false;
+      if (take.typed) { d.last = take.typed; d.chars += take.typed; } else if (take.edit === 'scratch') d.last = 0;
+    } catch (e) {
+      const msg = String(e?.message ?? e);
+      logLine('dictation_failed', { error: msg.slice(0, 200) });
+      if (d.told) return;
+      d.told = true; // once, until something is typed again
+      say(/isn't in a text field/.test(msg) ? "Click into a text box first, then keep talking. I'm still dictating." : `I couldn't type that. ${msg.split('\n')[0].replace(/^Step \d+: /, '').slice(0, 160)}`, 'concerned');
+    }
+  }).catch((e) => console.error('dictation', e));
+}
+
+// ---------- numbers on everything clickable ----------
+// Up until one is picked, "hide numbers", Esc, anything else being asked, or a minute passes (the screen moves on).
+const NUMBERS_MS = 60_000;
+let numbersTimer = null;
+const numbersUp = () => numbersTimer != null;
+function showNumbers(items) {
+  clearTimeout(numbersTimer);
+  numbersTimer = setTimeout(() => hideNumbers('timeout'), NUMBERS_MS);
+  numbersTimer.unref?.();
+  ui({ kind: 'numbers', items });
+}
+// keep: the click that picked one is about to use them (tools.mjs numbers.click clears them itself).
+function hideNumbers(why, { keep = false } = {}) {
+  if (numbersTimer == null) return false;
+  clearTimeout(numbersTimer); numbersTimer = null;
+  if (!keep) numbers.clear();
+  ui({ kind: 'numbers', items: [] });
+  logLine('numbers', { on: false, why });
+  return true;
+}
+
 // Something said in a session: Engine's only if it was meant for Engine (session.mjs). A new thing to do waits for
 // what's running instead of cutting it off.
 async function onSessionSpoken(text, area) {
@@ -3287,6 +3484,26 @@ async function onSessionSpoken(text, area) {
     if (turn === 'stop') { early.final(''); return onMenu('stop', 'voice'); }
     cancelHands(); interruptQuietly('redirect');
     return onSpoken(text, area, { interrupt: true });
+  }
+  // Call guard: another app is recording from the mic (a Discord or game voice chat, a meeting in the browser), so
+  // this was most likely said to the people there. Only what's said to Engine by name goes through until that app
+  // lets go of the mic; the talk keys work as always. Told once per call, at the first thing held back (a note
+  // beside the cursor, never spoken), so continuous mode never just seems to have stopped working.
+  const inCall = await micUsers();
+  // Numbers are on the screen and this is one of them ("7", "click seven") or "hide numbers": that is the answer
+  // to them, so it needs no name in a call and no "meant for me?" check.
+  const numbered = numbersUp() ? instantCommand(text, { numbers: true }) : null;
+  if (numbered?.pick || numbered?.numbers === 'hide') return onSpoken(text, area, { interrupt: false });
+  // "Stop listening" itself always counts; "that's all" or "I'm done" in a call is said to the people there.
+  const plainStop = STOP_LISTENING.test(text.trim()) && /listening|continuous|go to sleep/i.test(text);
+  if (inCall.length && !plainStop && forMe(text, { name: lookName(), wake: wakeName(config), inCall: true }) !== 'yes') {
+    early.final('');
+    logLine('session_ignored', { chars: text.length, why: 'call' });
+    if (!callTold && text.trim().split(/\s+/).length > 1) {
+      callTold = true;
+      say(`${inCall[0]} is using the microphone, so I'm waiting for my name. Say "${lookName()}, …" first, or hold ${HOTKEYS_OK ? talkWords() : 'the talk keys'}.`);
+    }
+    return;
   }
   if (STOP_LISTENING.test(text.trim())) { early.final(''); logLine('continuous_off', { why: 'said' }); send({ type: 'session', on: false }); return; }
   // Continuous mode sends everything but filler (session.mjs); config.sessionCheck = true asks the side model first.
@@ -3438,6 +3655,8 @@ async function onGuide(m) {
   else if (m.type === 'ob_brain') obBrain(m);
   else if (m.type === 'ob_lite') { config.lite = !!m.on; saveConfig(); agentStale = true; menu(); obState(); }
   else if (m.type === 'ob_autolisten') { config.autoListen = !!m.on; saveConfig(); menu(); obState(); }
+  // Esc with the numbers showing (host.js took them off the screen already).
+  else if (m.type === 'numbers' && m.on === false) hideNumbers(String(m.via ?? 'overlay'));
   // The pill's round button in continuous mode: stop listening (the mode stays on for the next press).
   else if (m.type === 'continuous' && m.on === false) { if (sessionOn) { logLine('continuous_off', { why: String(m.via ?? 'overlay') }); send({ type: 'session', on: false }); } }
   else if (m.type === 'ob_wake' && WAKE_OK) { config.wakeWord = !!m.on; saveConfig(); agentStale = true; voiceConfig(); menu(); obState(); }
@@ -3684,9 +3903,28 @@ if (process.platform === 'win32' && process.env.ENGINE_EXE && !config.trayShown)
 pruneLogs(); pruneUsage();
 midnightClean();
 // Look for updates shortly after launch, then every 6 hours.
+// Installing by itself: every hour, so a release reaches this computer the same day without anyone asking.
 if (updatesEnabled) {
   setTimeout(() => checkUpdates(), 20_000);
-  setInterval(() => checkUpdates(), 6 * 3600_000);
+  let checks = 0;
+  setInterval(() => { if (++checks % 6 === 0 || (autoUpdate() && !update.available)) checkUpdates(); }, 3600_000);
+}
+// The first start after an update went in: say which version this is now, once.
+if (config.updatedFrom) {
+  const from = String(config.updatedFrom);
+  delete config.updatedFrom;
+  if (from !== VERSION && VERSION !== '0.0.0') {
+    delete config.autoTried; // it took: the next version starts counting afresh
+    logLine('updated', { from, to: VERSION });
+    setTimeout(() => { if (!onboarding) say(`Updated to Engine ${VERSION}.`, 'happy'); }, 6000).unref?.();
+  } else if (from === VERSION && config.autoTried) {
+    // Engine restarted for an update and is still the old version: the installer didn't take. Tried again a few
+    // times (autoupdate.mjs), then said once so it doesn't stay behind without a word.
+    const { version, n } = config.autoTried;
+    logLine('update_not_taken', { version: String(version ?? ''), n: Number(n) || 0 });
+    if (triesSpent(config.autoTried, version)) setTimeout(() => { if (!onboarding) say(`Engine ${String(version).slice(0, 20)} wouldn't install by itself. You can grab it from github.com/${UPDATE_REPO}/releases.`, 'concerned'); }, 6000).unref?.();
+  }
+  saveConfig();
 }
 voiceConfig();
 refreshCodex(); // the crew's Codex slots count only once the CLI is checked, so check now, not just when the panel opens

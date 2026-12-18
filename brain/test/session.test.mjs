@@ -1,6 +1,6 @@
 // The listening session's "was that for me?" (session.mjs) and the screen feed's newest frame (feed.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { forMe, forMePrompt, redirect, saidYes } from '../session.mjs';
+import { calledByName, forMe, forMePrompt, redirect, saidYes } from '../session.mjs';
 import { FRESH_MS, createFeed } from '../feed.mjs';
 
 for (const t of ['open youtube', 'click the blue button', 'scroll down', 'can you play the next video', 'Engine, what time is it', 'hey engine help me with this', "what's on my screen", 'read this email to me'])
@@ -13,6 +13,12 @@ for (const t of ['I told him we would be there by five', 'what do you think abou
 for (const t of ['I told him we would be there by five', 'make the flower stem a bit thinner and curve it to the left', 'go back']) assert.equal(forMe(t, { trust: true }), 'yes', t);
 for (const t of ['um', 'okay', 'thanks', '']) assert.equal(forMe(t, { trust: true }), 'no', t);
 assert.equal(forMe('Jarvis, open mail', { name: 'Jarvis' }), 'yes', 'the look\'s own name');
+// Another app is using the mic (a Discord or game voice chat): only what's said to Engine by name is for it, even
+// in continuous mode, which otherwise takes everything.
+for (const t of ['Engine, open Spotify', 'hey Engine scroll down', 'Okay Engine, what time is it?', 'pause the music, Engine']) assert.equal(forMe(t, { trust: true, inCall: true }), 'yes', t);
+for (const t of ['push B site now', 'open Spotify', 'what time is it', 'the engine in that car is loud', 'Engine', 'um']) assert.equal(forMe(t, { trust: true, inCall: true }), 'no', t);
+assert.equal(forMe('Nova, next tab', { wake: 'Nova', inCall: true }), 'yes', 'its wake name counts');
+assert.ok(calledByName('yo Engine do it') && !calledByName('start the engine up'));
 assert.ok(saidYes('Yes') && saidYes(' yes.') && !saidYes('no') && !saidYes('yesterday') && !saidYes(''));
 assert.match(forMePrompt('Neel', 'Engine'), /one word: yes or no/);
 

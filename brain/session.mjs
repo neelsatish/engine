@@ -13,12 +13,22 @@ const words = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}\s']/gu,
 // Things said to a computer assistant about what's on screen, even without a command word.
 const ABOUT_SCREEN = /\b(?:on (?:my|the|this) screen|this (?:page|window|tab|button|email|message|video|file)|in (?:this|the) (?:app|window|tab)|right here|over here)\b/i;
 
+/** Said to Engine by name: "Engine, …", "hey Engine …", "okay Engine …", or "… , Engine" at the end. */
+export function calledByName(text, { name = 'Engine', wake = '' } = {}) {
+  const w = words(text);
+  const names = [name, wake, 'engine'].filter(Boolean).map((n) => n.toLowerCase());
+  return names.some((n) => w[0] === n || (['hey', 'ok', 'okay', 'yo', 'hi'].includes(w[0]) && w[1] === n) || (w.length > 1 && w.at(-1) === n));
+}
+
 /** 'yes' (for Engine), 'no' (not for it), or 'ask' (the side model decides). name: the look's name; wake: its wake name;
- * trust: everything but filler is for Engine (continuous mode). */
-export function forMe(text, { name = 'Engine', wake = '', trust = false } = {}) {
+ * trust: everything but filler is for Engine (continuous mode). inCall: another app is recording from the mic (a
+ * Discord or game voice chat, a meeting), so what's said is most likely for the people there: only what's said to
+ * Engine by name is for it, whatever trust says. */
+export function forMe(text, { name = 'Engine', wake = '', trust = false, inCall = false } = {}) {
   const t = String(text ?? '').trim();
   const w = words(t);
   if (!w.length || FILLER.test(t)) return 'no';
+  if (inCall) return w.length > 1 && calledByName(t, { name, wake }) ? 'yes' : 'no';
   if (trust) return 'yes';
   const names = [name, wake, 'engine'].filter(Boolean).map((n) => n.toLowerCase());
   // Addressed by name ("Engine, …", "hey Engine …"): for it.

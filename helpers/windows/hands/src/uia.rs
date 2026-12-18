@@ -505,6 +505,52 @@ pub fn editable_now(el: &IUIAutomationElement, ct: i32) -> bool {
     unsafe { el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).and_then(|p| p.CurrentIsReadOnly()) }.is_ok_and(|ro| !ro.as_bool())
 }
 
+pub fn is_selected(el: &IUIAutomationElement) -> bool {
+    unsafe { el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).and_then(|p| p.CurrentIsSelected()) }.is_ok_and(|b| b.as_bool())
+}
+/// What the control does by default, the way older screen readers ask for it (Firefox's tabs answer only to this).
+pub fn default_action(el: &IUIAutomationElement) -> bool {
+    unsafe { el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId).and_then(|p| p.DoDefaultAction()) }.is_ok()
+}
+
+/// A browser window's own tabs, left to right: (title, selected, the tab). Tabs drawn inside a web page aren't these.
+pub fn browser_tabs(w: &Win) -> Vec<(String, bool, IUIAutomationElement)> {
+    Tree::of_window(w)
+        .nodes
+        .iter()
+        .filter(|n| n.ct == CT_TABITEM && !n.web && !n.name.trim().is_empty())
+        .map(|n| (tab_title(&n.name), is_selected(&n.el), n.el.clone()))
+        .collect()
+}
+
+/// Shows the tab with this title in a browser window (`raise window:<id> tab <title>`), without the cursor. True once
+/// the browser reports it selected; when a browser can't say which tab is selected, true if it took the request.
+pub fn select_tab(w: &Win, title: &str) -> bool {
+    let want = tab_title(title);
+    let Some((_, on, el)) = browser_tabs(w).into_iter().find(|(t, _, _)| *t == want) else { return false };
+    if on {
+        return true;
+    }
+    let readable = unsafe { el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) }.is_ok();
+    let mut took = false;
+    for act in [select as fn(&IUIAutomationElement) -> bool, invoke, default_action] {
+        if !act(&el) {
+            continue;
+        }
+        took = true;
+        if !readable {
+            break;
+        }
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if is_selected(&el) {
+                return true;
+            }
+        }
+    }
+    took && !readable
+}
+
 /// A browser's address: the first text box in its window is the address bar (Chromium browsers and Firefox).
 pub fn browser_address(w: &Win) -> Option<String> {
     unsafe {

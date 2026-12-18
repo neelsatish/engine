@@ -109,6 +109,27 @@ fn find(name: &str) -> Option<PathBuf> {
     hit
 }
 
+/// `apps`: the names `open` knows (Start menu and desktop shortcuts, install folders), without uninstallers, so the
+/// sidecar can match a misheard name ("Discard") to one that's really installed.
+pub fn names() -> Vec<String> {
+    let mut g = INDEX.lock().unwrap();
+    if g.as_ref().map_or(true, |(t, _)| t.elapsed() >= FRESH) {
+        *g = Some((Instant::now(), build()));
+    }
+    let mut out: Vec<String> = vec![];
+    for (n, _) in g.as_ref().map(|(_, idx)| idx.as_slice()).unwrap_or(&[]) {
+        let low = n.to_lowercase();
+        if low.contains("uninstall") || out.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            continue;
+        }
+        out.push(n.clone());
+        if out.len() >= 1500 {
+            break;
+        }
+    }
+    out
+}
+
 /// ShellExecuteEx on a thread of its own with a single-threaded apartment, as the shell wants (this helper's own
 /// thread is multi-threaded for UI Automation). Err carries Windows' message.
 fn shell_open(file: &str) -> Result<(), String> {

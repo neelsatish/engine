@@ -1,7 +1,7 @@
 // Instant commands (instant.mjs): the phrases that run without a model, and the ones that must still go to it.
 // Run: npm test
 import assert from 'node:assert/strict';
-import { REPEAT_MS, asideOk, cleanPhrase, instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps, parseKeys } from '../instant.mjs';
+import { MAX_NUMBER, REPEAT_MS, asideOk, cleanPhrase, instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps, parseKeys, spokenNumber } from '../instant.mjs';
 
 const win = (text, o = {}) => instantCommand(text, { platform: 'win32', ...o });
 const mac = (text, o = {}) => instantCommand(text, { platform: 'darwin', ...o });
@@ -188,6 +188,32 @@ for (const p of ['close this tab', 'open Spotify', 'press enter', 'undo', 'go ba
   for (const p of ['close this tab', 'open Spotify', 'press enter', 'undo', 'go back', 'new tab', 'click Save', 'zoom in', 'alt tab', 'GPU mode on']) assert.equal(asideOk(win(p), question), false, p);
   assert.equal(asideOk(win('scroll down'), null), false, 'nothing running: nothing to run beside');
   assert.equal(asideOk(null, question), false);
+}
+
+// Numbers on everything clickable: showing and hiding them, and a number said while they show.
+{
+  for (const p of ['show numbers', 'Show the numbers.', 'number everything', 'numbers on', 'Engine, show numbers']) assert.equal(win(p)?.numbers, 'show', p);
+  for (const p of ['hide numbers', 'Hide the numbers.', 'numbers off', 'cancel numbers']) assert.equal(win(p)?.numbers, 'hide', p);
+  assert.equal(mac('show numbers'), null, 'only where the helper can read every control');
+  const on = (t) => win(t, { numbers: true });
+  for (const [said, n] of [['7', 7], ['Seven.', 7], ['click 7', 7], ['press seven', 7], ['number twenty one', 21], ['twenty-one', 21], ['select number 12', 12],
+    ['to', 2], ['click for', 4], ['ate', 8], ['one hundred and five', 105], ['tap on 3', 3]]) assert.equal(on(said)?.pick, n, said);
+  // Not a number on screen: the usual rules still hold while they show.
+  assert.equal(on('click Save')?.words, 'Save');
+  assert.deepEqual(on('scroll down').steps, [{ do: 'scroll', direction: 'down', amount: 5 }]);
+  assert.equal(on('click the 7 button')?.pick, undefined);
+  for (const t of ['0', '250', 'twenty eleven', 'seven of them are wrong']) assert.equal(on(t)?.pick, undefined, t);
+  // While none show, a number is what it was before: a key, a thing to click, or nothing.
+  assert.equal(win('7'), null);
+  assert.equal(win('seven'), null);
+  assert.deepEqual(win('press 7').steps, [{ do: 'key', key: '7' }]);
+  assert.equal(win('click 7')?.words, '7');
+  assert.equal(spokenNumber('ninety nine'), 99);
+  assert.equal(spokenNumber(String(MAX_NUMBER + 1)), null);
+  assert.equal(spokenNumber('a hundred'), 100);
+  // Never beside a running request: a click waits its turn.
+  assert.equal(asideOk(on('7'), { command: false, acting: false }), false);
+  assert.equal(asideOk(win('show numbers'), { command: false, acting: false }), false);
 }
 
 console.log('instant: ok');
