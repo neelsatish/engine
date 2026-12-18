@@ -898,6 +898,94 @@ pub fn exact_app<'a>(names: impl IntoIterator<Item = &'a str>, want: &str) -> Op
         .map(|(i, _)| i)
 }
 
+/// What `media <kind>` asks of the playing apps.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MediaKind {
+    Play,
+    Pause,
+    Next,
+    Previous,
+}
+
+/// Which media sessions a command goes to, by index. states: (playing, the one Windows calls current) per session.
+///  - pause: every session that is playing (nothing playing: nothing is sent, so "pause" can never start playback);
+///  - play: nothing while something already plays; else the current session (the first, when none is marked);
+///  - next / previous: the session that is playing, else the current one.
+pub fn media_targets(kind: MediaKind, states: &[(bool, bool)]) -> Vec<usize> {
+    let playing: Vec<usize> = states.iter().enumerate().filter(|(_, s)| s.0).map(|(i, _)| i).collect();
+    let current = || states.iter().position(|s| s.1).or(if states.is_empty() { None } else { Some(0) }).into_iter().collect::<Vec<_>>();
+    match kind {
+        MediaKind::Pause => playing,
+        MediaKind::Play => if playing.is_empty() { current() } else { vec![] },
+        MediaKind::Next | MediaKind::Previous => if let Some(&p) = playing.first() { vec![p] } else { current() },
+    }
+}
+
+/// A media session's app, from the id Windows gives for it: a program file name ("Spotify.exe", "chrome.exe"), a
+/// packaged app's id ("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify") or a bare name. Never empty.
+pub fn media_app_name(id: &str) -> String {
+    let id = id.trim();
+    let tail = id.rsplit('!').next().unwrap_or(id);
+    let tail = tail.rsplit(['\\', '/']).next().unwrap_or(tail);
+    let stem = tail.strip_suffix(".exe").or_else(|| tail.strip_suffix(".EXE")).unwrap_or(tail);
+    let last = stem.rsplit('.').next().unwrap_or(stem);
+    let known = match last.to_lowercase().as_str() {
+        "chrome" => "Chrome",
+        "msedge" | "microsoftedge" => "Edge",
+        "firefox" | "308046b0af4a39cb" => "Firefox",
+        "opera" | "operagx" | "launcher" => "Opera",
+        "brave" => "Brave",
+        "vivaldi" => "Vivaldi",
+        "arc" => "Arc",
+        "spotify" | "spotifymusic" => "Spotify",
+        "vlc" => "VLC",
+        "zunemusic" => "Media Player",
+        "zunevideo" => "Movies & TV",
+        "itunes" => "iTunes",
+        "applemusic" | "applemusicwin11" => "Apple Music",
+        "discord" => "Discord",
+        _ => "",
+    };
+    if !known.is_empty() {
+        return known.to_string();
+    }
+    if last.is_empty() {
+        return "an app".to_string();
+    }
+    let mut c = last.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// "This" and "here" (the `under` command): which element, from the one under the mouse up through its ancestors,
+/// is the thing meant. chain: (control type, has a name, area) from the deepest one up. The first with a name that
+/// is a thing of its own: not the window, a pane or the page itself, and not most of the window (win_area; 0 when
+/// it isn't known). None when the mouse is over nothing that can be named.
+pub fn under_pick(chain: &[(i32, bool, f64)], win_area: f64) -> Option<usize> {
+    for (i, &(ct, named, area)) in chain.iter().enumerate() {
+        if [CT_WINDOW, CT_PANE, CT_DOCUMENT].contains(&ct) {
+            return None;
+        }
+        if named && area > 0.0 && (win_area <= 0.0 || area <= win_area * 0.4) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Selected text as it's handed on: line ends as "\n", no blank edges, at most `max` characters ("…" marks a cut).
+/// None when nothing but space is selected.
+pub fn selection_clip(raw: &str, max: usize) -> Option<String> {
+    let t = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let t = t.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if t.chars().count() <= max {
+        return Some(t.to_string());
+    }
+    Some(t.chars().take(max).collect::<String>().trim_end().to_string() + "…")
+}
+
 /// How many times a key step presses its key: `times`, 1 to 400, and once when the key is held instead.
 pub fn key_times(times: Option<f64>, hold: u64) -> u32 {
     if hold > 0 {
@@ -1057,6 +1145,12 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("links and paths are not app names", bare_name("Discord") && !bare_name("https://x.com") && !bare_name("C:\\x") && !bare_name("a/b") && !bare_name(" ")),
         ("a key is pressed once unless times says more, and never repeats while held", key_times(None, 0) == 1 && key_times(Some(12.0), 0) == 12 && key_times(Some(9000.0), 0) == 400 && key_times(Some(-3.0), 0) == 1 && key_times(Some(5.0), 800) == 1 && key_times(Some(f64::NAN), 0) == 1),
         ("a tab's title drops the state browsers add to it", tab_title("Inbox (3) - Gmail - Memory usage - 212 MB") == "Inbox (3) - Gmail" && tab_title("Lo-fi beats - YouTube - Audio playing - Memory usage - 90 MB") == "Lo-fi beats - YouTube" && tab_title("Docs - Part of group Work") == "Docs" && tab_title(" New Tab ") == "New Tab" && tab_title(" - Audio playing") == "- Audio playing"),
+        ("pause goes only to what is playing, and to nothing when nothing is", media_targets(MediaKind::Pause, &[(false, true), (true, false), (true, false)]) == vec![1, 2] && media_targets(MediaKind::Pause, &[(false, true), (false, false)]).is_empty() && media_targets(MediaKind::Pause, &[]).is_empty()),
+        ("play leaves what is playing alone, else starts the current session", media_targets(MediaKind::Play, &[(false, true), (true, false)]).is_empty() && media_targets(MediaKind::Play, &[(false, false), (false, true)]) == vec![1] && media_targets(MediaKind::Play, &[(false, false), (false, false)]) == vec![0] && media_targets(MediaKind::Play, &[]).is_empty()),
+        ("next and previous go to the playing session, else the current one", media_targets(MediaKind::Next, &[(false, true), (true, false)]) == vec![1] && media_targets(MediaKind::Previous, &[(false, false), (false, true)]) == vec![1] && media_targets(MediaKind::Next, &[]).is_empty()),
+        ("a media session's app is named from its id", media_app_name("Spotify.exe") == "Spotify" && media_app_name("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify") == "Spotify" && media_app_name("chrome.exe") == "Chrome" && media_app_name("MSEdge") == "Edge" && media_app_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic") == "Media Player" && media_app_name("C:\\Apps\\foobar2000.exe") == "Foobar2000" && media_app_name("") == "an app"),
+        ("\"this\" is the named thing under the mouse, not the page or the window", under_pick(&[(CT_TEXT, false, 200.0), (CT_BUTTON, true, 900.0), (CT_PANE, true, 90000.0)], 100000.0) == Some(1) && under_pick(&[(CT_TEXT, true, 300.0)], 0.0) == Some(0) && under_pick(&[(CT_DOCUMENT, true, 5000.0), (CT_BUTTON, true, 10.0)], 100000.0).is_none() && under_pick(&[(CT_GROUP, true, 60000.0), (CT_WINDOW, true, 100000.0)], 100000.0).is_none() && under_pick(&[], 100.0).is_none()),
+        ("selected text is trimmed, its line ends evened and a long one cut", selection_clip("  hi\r\nthere \r", 100).as_deref() == Some("hi\nthere") && selection_clip(" \r\n ", 100).is_none() && selection_clip("abcdef", 3).as_deref() == Some("abc…")),
         ("sound boxes that hold the mic all day are not a call", mic_passthrough("NVIDIA Broadcast") && mic_passthrough("voicemeeter8x64") && !mic_passthrough("Discord") && !mic_passthrough("chrome") && mic_passthrough("engine-voice-x86_64-pc-windows-msvc") && !mic_passthrough("EngineeringCalc")),
         ("long scrolled-off text keeps its start and end", offscreen_text((0..50).map(|i| (i as f64, format!("line number {i}"))).collect(), 100).last().map(String::as_str) == Some("line number 49")),
     ]

@@ -7,6 +7,15 @@
 // isn't for the screen (a question, an email, a file) is handed to the assistant with `handoff`.
 
 export const OP_TURNS = 4; // looks per command before the assistant takes over
+// A command still moving forward at its last look (each look ran something new, nothing failed) gets a few more
+// before the assistant has to start it over from nothing (2026-12-18 logs: handoffs took 14 s median).
+export const OP_TURNS_MAX = 6;
+// A look whose model call has written nothing for this long is cut and the assistant takes over: one sat silent
+// for 20 s, until the call's own limit, before anything else was tried.
+export const OP_FIRST_MS = 5000;
+// From this look on, a look that follows a failed command is given to the stronger model (the chat's) with the
+// same prompt, when there is one: cheaper than a handoff, which throws away what the operator saw and did.
+export const OP_STRONG_FROM = 3;
 export const OP_LINES = 8; // lines per look
 const MAX_CONTROLS_CHARS = 6000;
 
@@ -115,6 +124,7 @@ How to work:
 - Write done as soon as the last command needed is written, in the same reply: a finished task always ends with done. Never leave done for the next look when nothing more is needed; another look costs ${user} seconds.
 - A command listed under "Done so far" already ran: don't write it again unless the task needs it a second time (scrolling further, the next step of a form). If what's done finishes the task, write done.
 - "Recent commands" lists what ${user} asked just before and what was done for each. Use it for "again", "do that again", "one more", "the other one", "close it", "go back", "undo that" and the like.
+- "Under ${user}'s mouse" and "Selected text", when they are listed, are what ${user} means by "this", "here" or "these" with nothing else named ("click this", "delete this", "type it here", "copy this"). The thing under the mouse: click "its words". Selected text is already selected where it is: act on it with keys (key delete, key ctrl+c, key ctrl+b) or type over it. When ${user} names something else, go by what they named.
 - To search in a browser or app: fill the search field, then key return.
 - Videos and music: use keys, never hunt for a play button (the icons in a browser's toolbar are the browser's, not the video's). On YouTube: play or pause key k, mute key m, full screen key f, next video key shift+n, back or ahead 10 seconds key j / key l. Anywhere else (Spotify, other sites, music in another window): key playpause, key nexttrack, key prevtrack. The controls list shows a "Pause (k)" button while a YouTube video is playing and "Play (k)" while it's paused: "play" when it's already playing is done with no command.
 - Tabs: next or previous tab key ctrl+tab / key ctrl+shift+tab; tab N key ctrl+N; a tab by its title: click "words from it"; close the tab key ctrl+w; reopen it key ctrl+shift+t.
@@ -146,13 +156,14 @@ open "Discord"
 (That last reply stops without done: the channel list is only there on the next look.)`;
 
 /** What the operator sees for one look. */
-export function opContent({ user, words, controls, windows = null, caption, images, did = [], error = null, look = 1, recent = [], change = null }) {
+export function opContent({ user, words, controls, windows = null, caption, images, did = [], error = null, look = 1, recent = [], change = null, pointed = null }) {
   const parts = [];
   if (recent.length) parts.push(`Recent commands, oldest first: ${recent.map((r) => `"${String(r.words).slice(0, 80)}" → ${String(r.did).slice(0, 120)}`).join(' | ')}`);
   parts.push(`${user} said: "${words}"`);
   if (did.length) parts.push(`Done so far: ${did.join('; ')}.${change ? ` ${change}` : ''}`);
   if (error) parts.push(`The last command failed: ${error}. Try another way, or handoff.`);
-  if (look > 1) parts.push(`This is look ${look} of ${OP_TURNS}.`);
+  if (look > 1) parts.push(`This is look ${look} of ${Math.max(look, OP_TURNS)}.`);
+  if (pointed) parts.push(pointed);
   if (windows) parts.push(`Open windows, front first: ${windows}`);
   if (controls) parts.push(`Front window's controls:\n${controls.length > MAX_CONTROLS_CHARS ? `${controls.slice(0, MAX_CONTROLS_CHARS)}\n…` : controls}`);
   if (caption) parts.push(`(${caption})`);
@@ -209,8 +220,10 @@ export function wholeCommand(words, step) {
  * Runs one command through the operator. deps:
  *  look({ settle }) → { controls, windows, front, caption, images } (a fresh look at the front window; null parts are
  *    fine). settle: its own commands ran since the last look, so wait until the screen has stopped changing.
- *  stream({ content, onText, signal, onProcess }) → the model's whole text (onText with each piece; onProcess({ warm,
- *    ms }) once, if the route can say whether a ready process took the call and how long it took to answer first)
+ *  stream({ content, onText, signal, onProcess, strong }) → the model's whole text (onText with each piece; onProcess({
+ *    warm, ms }) once, if the route can say whether a ready process took the call and how long it took to answer
+ *    first). strong: this look follows a failed command late in the run, so the stronger model takes it if there is one.
+ *  firstWithin (optional): ms a look's model call may stay silent before it is cut (OP_FIRST_MS; 0 = never).
  *  run(step, signal) → the step's result text; throws when it fails
  *  createLineRunner (streamact.mjs's), signal, user, words, log(name, data)
  *  ahead (optional): the first look worked out while they were still talking (createAhead): its lines are replayed,
@@ -218,12 +231,14 @@ export function wholeCommand(words, step) {
  *  recent (optional): the last few commands and what was done, [{ words, did }], oldest first.
  * Resolves { outcome: 'done' | 'handoff' | 'stopped', did: [labels], error, looks, first, ahead }.
  */
-export async function runOperator({ look, stream, run, createLineRunner, signal, user, words, log = () => {}, ahead = null, recent = [] }) {
+export async function runOperator({ look, stream, run, createLineRunner, signal, user, words, log = () => {}, ahead = null, recent = [], firstWithin = OP_FIRST_MS }) {
   const t0 = Date.now(), did = [];
   let error = null, first = null;
   let before = null, lastRan = []; // what the look before this one showed, and the lines it ran
-  for (let n = 1; n <= OP_TURNS; n++) {
+  let moving = false; // the last look ran something new and nothing failed
+  for (let n = 1; n <= OP_TURNS_MAX; n++) {
     if (signal?.aborted) return { outcome: 'stopped', did, error, looks: n - 1, first };
+    if (n > OP_TURNS && !moving) return { outcome: 'handoff', did, error, looks: n - 1, first };
     const early = n === 1 ? ahead : null;
     const tSeen = Date.now();
     const seen = early ? null : await look({ settle: did.length > 0 || !!error });
@@ -248,13 +263,23 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
       },
     });
     const tLook = Date.now();
-    const onText = (d) => { firstText ??= Date.now() - tLook; runner.push(d); };
+    // Silent too long: this look's call is cut (only it, not the run) and the assistant takes over.
+    const quiet = new AbortController();
+    let silent = false;
+    const quietTimer = !early && firstWithin > 0 ? setTimeout(() => { silent = true; quiet.abort(); }, firstWithin) : null;
+    const onText = (d) => { firstText ??= Date.now() - tLook; clearTimeout(quietTimer); runner.push(d); };
+    const strong = !early && n >= OP_STRONG_FROM && !!error;
     let failed = null;
     try {
       if (early) await early.attach(onText, signal);
-      else await stream({ content: opContent({ user, words, did, error, look: n, recent, change: changeNote(before, seen), ...(seen ?? {}) }), onText, signal, onProcess: (p) => { proc = p; } });
+      else {
+        const call = stream({ content: opContent({ user, words, did, error, look: n, recent, change: changeNote(before, seen), ...(seen ?? {}) }), onText, signal: signal ? AbortSignal.any([signal, quiet.signal]) : quiet.signal, onProcess: (p) => { proc = p; }, strong });
+        // A stream that doesn't end on its signal must not hold the run either.
+        await Promise.race([call, new Promise((_, no) => quiet.signal.addEventListener('abort', () => no(new Error('silent')), { once: true }))]);
+      }
     }
-    catch (e) { failed = e; }
+    catch (e) { failed = silent ? new Error(`no answer from the model in ${Math.round(firstWithin / 100) / 10} s`) : e; }
+    finally { clearTimeout(quietTimer); }
     const modelMs = Date.now() - tLook;
     if (failed || signal?.aborted) runner.cancel();
     const st = await runner.end({ complete: !failed && !signal?.aborted });
@@ -267,7 +292,7 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     // took the call, and how long until it answered at all.
     log('operator_look', {
       look: n, ms: Date.now() - tLook, ...(early ? { ahead: Date.now() - early.at } : { seen: seenMs }), firstText, model: modelMs, act: actMs,
-      ...(proc ? { warm: !!proc.warm, start: proc.ms } : {}),
+      ...(proc ? { warm: !!proc.warm, start: proc.ms } : {}), ...(strong ? { strong: true } : {}), ...(silent ? { silent: true } : {}),
       ran: st.ran.length, lines: st.ran.slice(0, OP_LINES), done: !!st.done || whole, ...(repeated ? { repeated } : {}), ...(whole ? { whole: true } : {}),
       handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 160) : failed ? String(failed?.message ?? failed).slice(0, 160) : null,
     });
@@ -277,13 +302,14 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     if (failed) return { outcome: 'handoff', did, error: String(failed?.message ?? failed), looks: n, first };
     if (st.handoff) return { outcome: 'handoff', did, error, looks: n, first };
     before = early ? (early.seen ?? null) : seen;
+    moving = !st.error && st.ran.length > 0 && st.ran.join('\n') !== lastRan.join('\n');
     lastRan = st.ran;
     if (st.error) { error = `${opLabel(st.error.step)}: ${st.error.message}`; continue; }
     error = null;
     if (st.done || whole) return { outcome: 'done', did, error: null, looks: n, first };
     if (!st.ran.length) return { outcome: 'handoff', did, error, looks: n, first }; // wrote nothing it could run
   }
-  return { outcome: 'handoff', did, error, looks: OP_TURNS, first };
+  return { outcome: 'handoff', did, error, looks: OP_TURNS_MAX, first };
 }
 
 /**
@@ -315,12 +341,21 @@ export function createAhead({ words, start, now = () => Date.now() }) {
   };
 }
 
+const splitWords = (t) => String(t ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const wantedWords = (words) => splitWords(words).filter((w) => w.length > 1 && !['the', 'window', 'tab', 'my', 'one', 'app'].includes(w));
+/** Every window in the list whose app and title have every one of those words as whole words, in the list's order
+ *  (pickWindow's `all` rule, for each of them): what "the other one" goes through after a switch. */
+export function windowsWith(list, words) {
+  const want = wantedWords(words);
+  if (!want.length) return [];
+  return (list ?? []).filter((w) => { const tokens = new Set(splitWords(`${w.app ?? ''} ${w.title ?? ''}`)); return want.every((x) => tokens.has(x)); });
+}
 /** The open window whose app and title have the most of those words (front to back on a tie), or null. all: only a
  *  window that has every one of them as a whole word ("sol" is not in "console"): an instant "switch to X" must be
  *  sure, and anything less goes to the operator. */
 export function pickWindow(list, words, { all = false } = {}) {
-  const split = (t) => String(t ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const want = split(words).filter((w) => w.length > 1 && !['the', 'window', 'tab', 'my', 'one', 'app'].includes(w));
+  const split = splitWords;
+  const want = wantedWords(words);
   let best = null, score = 0;
   for (const w of list ?? []) {
     const hay = `${w.app ?? ''} ${w.title ?? ''}`.toLowerCase(), tokens = all ? new Set(split(hay)) : null;

@@ -450,6 +450,64 @@ pub fn press_at(x: f64, y: f64, pid: u32, win_area: f64) -> Option<(String, bool
     }
     None
 }
+/// "This" and "here": the thing under a screen spot (points) as (role or kind, label, bounds, its process). The
+/// element there, or its nearest ancestor with a name that is a thing of its own (logic's under_pick). A password
+/// field is named, never read. None when nothing nameable is there.
+pub fn under_point(x: f64, y: f64, win_area: f64) -> Option<(String, String, Rect, u32)> {
+    let (px, py) = crate::win::pt_to_px(x, y);
+    let a = &uia().a;
+    let mut el = unsafe { a.ElementFromPoint(windows::Win32::Foundation::POINT { x: px, y: py }) }.ok()?;
+    let pid = unsafe { el.CurrentProcessId() }.ok()? as u32;
+    let walker = unsafe { a.ControlViewWalker() }.ok()?;
+    let mut chain: Vec<(i32, bool, f64)> = vec![];
+    let mut found: Vec<(String, String, Rect)> = vec![];
+    for _ in 0..5 {
+        let ct = unsafe { el.CurrentControlType() }.map(|c| c.0).unwrap_or(0);
+        let name = unsafe { el.CurrentName() }.map(|n| n.to_string()).unwrap_or_default();
+        let help = unsafe { el.CurrentHelpText() }.map(|n| n.to_string()).unwrap_or_default();
+        let password = unsafe { el.CurrentIsPassword() }.is_ok_and(|b| b.as_bool());
+        let label = if !name.trim().is_empty() { name } else { help };
+        let label: String = label.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+        let r = live_rect(&el).unwrap_or_default();
+        let role = role_word(ct, editable_now(&el, ct), password).unwrap_or(kind_word(ct)).to_string();
+        chain.push((ct, !label.is_empty(), r.area()));
+        found.push((role, label, r));
+        match unsafe { walker.GetParentElement(&el) } {
+            Ok(p) => el = p,
+            Err(_) => break,
+        }
+    }
+    let i = under_pick(&chain, win_area)?;
+    let (role, label, r) = found.swap_remove(i);
+    Some((role, label, r, pid))
+}
+/// The text selected where the keyboard is (the focused element, or the nearest thing round it that has text), and
+/// that element's process. Never a password field's. None when nothing is selected or the app doesn't say.
+pub fn selected_text(max: usize) -> Option<(String, u32)> {
+    let (mut el, pid, _) = focused()?;
+    let walker = unsafe { uia().a.ControlViewWalker() }.ok()?;
+    for _ in 0..6 {
+        if unsafe { el.CurrentIsPassword() }.is_ok_and(|b| b.as_bool()) {
+            return None;
+        }
+        if let Ok(p) = unsafe { el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) } {
+            let ranges = unsafe { p.GetSelection() }.ok()?;
+            let n = unsafe { ranges.Length() }.unwrap_or(0);
+            let mut text = String::new();
+            for k in 0..n.min(4) {
+                if let Ok(t) = unsafe { ranges.GetElement(k) }.and_then(|r| unsafe { r.GetText(max as i32 + 1) }) {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&t.to_string());
+                }
+            }
+            return selection_clip(&text, max).map(|t| (t, pid));
+        }
+        el = unsafe { walker.GetParentElement(&el) }.ok()?;
+    }
+    None
+}
 pub fn focus(el: &IUIAutomationElement) -> bool {
     unsafe { el.SetFocus() }.is_ok()
 }

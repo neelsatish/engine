@@ -1,7 +1,7 @@
 // Instant commands (instant.mjs): the phrases that run without a model, and the ones that must still go to it.
 // Run: npm test
 import assert from 'node:assert/strict';
-import { MAX_NUMBER, REPEAT_MS, asideOk, cleanPhrase, instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps, parseKeys, spokenNumber } from '../instant.mjs';
+import { MAX_NUMBER, REPEAT_MS, SESSION_MEDIA, asideOk, cleanPhrase, instantCommand, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText, parseKeys, spokenNumber } from '../instant.mjs';
 
 const win = (text, o = {}) => instantCommand(text, { platform: 'win32', ...o });
 const mac = (text, o = {}) => instantCommand(text, { platform: 'darwin', ...o });
@@ -214,6 +214,48 @@ for (const p of ['close this tab', 'open Spotify', 'press enter', 'undo', 'go ba
   // Never beside a running request: a click waits its turn.
   assert.equal(asideOk(on('7'), { command: false, acting: false }), false);
   assert.equal(asideOk(win('show numbers'), { command: false, acting: false }), false);
+}
+
+// Play and pause by name through Windows' media sessions (the helper's `media`), not the blind play-pause key.
+{
+  const spotify = { app: 'Spotify', status: 'playing', title: 'Nights', artist: 'Frank Ocean' }, tab = { app: 'Chrome', status: 'paused', title: 'A video', current: true };
+  assert.deepEqual([...SESSION_MEDIA].sort(), ['next', 'pause', 'play', 'previous']);
+  // Pause: says what it paused; with nothing playing it presses nothing (the key would start playback).
+  assert.equal(mediaSaid('pause', { ok: true, was: 'playing', did: 1, to: [spotify], sessions: [tab, spotify] }), 'paused "Nights" by Frank Ocean in Spotify');
+  assert.equal(mediaSaid('pause', { ok: true, was: 'paused', did: 0, to: [], sessions: [tab] }), 'left it paused (nothing was playing)');
+  assert.equal(mediaSaid('pause', { ok: true, was: 'playing', did: 0, to: [], sessions: [spotify] }), null, "the app didn't take it: the key, as before");
+  // Play: leaves what's playing alone; starts what was paused.
+  assert.equal(mediaSaid('play', { ok: true, was: 'playing', did: 0, to: [], sessions: [tab, spotify] }), 'left "Nights" by Frank Ocean in Spotify playing (it already was)');
+  assert.equal(mediaSaid('play', { ok: true, was: 'paused', did: 1, to: [tab], sessions: [tab] }), 'played "A video" in Chrome');
+  assert.equal(mediaSaid('play', { ok: true, was: 'paused', did: 0, to: [], sessions: [tab] }), null);
+  assert.equal(mediaSaid('play', { ok: true, was: 'paused', did: 1, to: [{ app: 'Spotify', status: 'paused' }], sessions: [{ app: 'Spotify', status: 'paused' }] }), 'played Spotify', 'no title: the app');
+  assert.equal(mediaSaid('next', { ok: true, was: 'playing', did: 1, to: [spotify], sessions: [spotify] }), 'skipped to the next track');
+  assert.equal(mediaSaid('previous', { ok: true, was: 'playing', did: 0, to: [], sessions: [spotify] }), null);
+  // Nothing has a media session, or the helper couldn't say: the key, as before (an old player still takes it).
+  for (const r of [null, undefined, { ok: false }, { ok: true, was: 'none', did: 0, to: [], sessions: [] }, { ok: true }]) for (const k of SESSION_MEDIA) assert.equal(mediaSaid(k, r), null);
+  assert.equal(mediaSaid('mute', { ok: true, was: 'playing', did: 1, sessions: [spotify] }), null);
+  // "What song is this?"
+  for (const p of ['what song is this', "What's this song?", 'what is playing', "what's playing right now", 'What song is playing?', 'what am I listening to', 'who sings this', 'name this song', "what's the name of this song"]) assert.equal(win(p)?.nowPlaying, true, p);
+  for (const p of ['what song should I play', 'what is this', 'play this song', "what's on my calendar", 'what song is this from the movie']) assert.equal(win(p)?.nowPlaying, undefined, p);
+  assert.equal(mac('what song is this'), null, 'only where the helper can ask');
+  assert.equal(nowPlayingText({ ok: true, sessions: [tab, spotify] }), 'That\'s "Nights" by Frank Ocean in Spotify.');
+  assert.equal(nowPlayingText({ ok: true, sessions: [tab] }), 'Nothing is playing. The last thing was "A video" in Chrome, paused.');
+  assert.equal(nowPlayingText({ ok: true, sessions: [] }), 'Nothing is playing right now.');
+  assert.equal(nowPlayingText({ ok: true, sessions: [{ app: 'Game', status: 'playing' }] }), "Something is playing, but its app doesn't say what.");
+  assert.equal(nowPlayingText({ ok: true, sessions: [tab, { app: 'Game', status: 'playing' }] }), "Something is playing, but its app doesn't say what.", 'never names the paused one as what is playing');
+  assert.equal(nowPlayingText(null), null);
+  assert.equal(asideOk(win('what song is this'), { command: false, acting: false }), false);
+}
+
+// "Undo that file change": the file Engine last overwrote, not the app's Ctrl+Z.
+{
+  for (const p of ['undo that file change', 'Undo the last file change.', 'revert that file edit', 'put that file back', 'restore that file', 'put the file back as it was', 'bring back my old file']) {
+    assert.equal(win(p)?.undoFile, true, p);
+    assert.equal(mac(p)?.undoFile, true, p);
+  }
+  assert.deepEqual(win('undo that').steps, [{ do: 'key', key: 'cmd+z' }], 'plain undo is still the app\'s own');
+  for (const p of ['undo', 'restore the window', 'put that back', 'restore that file from the recycle bin', 'undo that file change and close the tab']) assert.equal(win(p)?.undoFile, undefined, p);
+  assert.equal(asideOk(win('undo that file change'), { command: false, acting: false }), false);
 }
 
 console.log('instant: ok');

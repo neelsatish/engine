@@ -12,7 +12,10 @@
 //   maximize · minimize · restore this window              hands winstate on the front window (Windows)
 //   switch to YouTube · bring up Spotify · focus on Claude  the open window with those words, raised (Windows)
 //   reset the zoom · zoom to 100%                           cmd+0
-//   play · pause the video · resume the music · next song   media: k/m/f/shift+n/j/l on YouTube, else the media keys
+//   play · pause the video · resume the music · next song   media: k/m/f/shift+n/j/l on YouTube; else sent by name to
+//                                                          the app that's playing (Windows), else the media keys
+//   what song is this · what's playing                     the title and artist Windows reports (Windows)
+//   undo that file change · put that file back             the file Engine last overwrote, as it was before
 //   mute the video · full screen · skip ahead · rewind     (YouTube only; anything else goes to the model)
 //   zoom in · zoom out · undo                              cmd+= · cmd+- · cmd+z (ctrl off macOS)
 //   go back · go forward · reload · new tab · find         browser only (the front app must be a browser)
@@ -24,6 +27,9 @@
 //   show numbers · number everything · hide numbers          a number on each thing to click in the front window
 //   click 7 · number 12 · seven                              that one, while the numbers show (Windows)
 //   like|subscribe to|share|save this video (post, song…)   the same, for that button (only while GPU mode is on)
+//   the other one · not that one · no, the other one        the next window, tab or place that fits the last "switch
+//                                                          to X" or "click X" (within 45 s of it)
+//   what can I say · show commands                          the list of these, in the panel (saythis.mjs)
 //
 // Anything else, including a phrase that only starts like one of these ("open the settings and turn on dark mode",
 // "scroll down to the pricing"), returns null and goes to the model as before. The commands run through the same
@@ -76,6 +82,42 @@ export function mediaSteps(kind, front) {
     case 'back': return yt ? k('j', 'went back 10 seconds') : null;
     default: return null;
   }
+}
+/** The media commands Windows can send to the playing app by name (the hands helper's `media`), not as a toggle. */
+export const SESSION_MEDIA = new Set(['play', 'pause', 'next', 'previous']);
+const playingWhat = (s) => {
+  const title = String(s?.title ?? '').trim().slice(0, 80), artist = String(s?.artist ?? '').trim().slice(0, 60), app = String(s?.app ?? '').trim().slice(0, 40);
+  if (title) return `"${title.replace(/"/g, "'")}"${artist ? ` by ${artist}` : ''}${app ? ` in ${app}` : ''}`;
+  return app || 'it';
+};
+/**
+ * What the helper's `media <kind>` did ({ was, did, to, sessions }), as the instant command's label; null when it
+ * reached nothing it could tell about (no app has a media session, or the app didn't take the command): then the
+ * media key is pressed, as before. "Pause" with nothing playing presses nothing: the key would start playback.
+ */
+export function mediaSaid(kind, r) {
+  if (!r?.ok || !Array.isArray(r.sessions) || !r.sessions.length) return null;
+  const to = Array.isArray(r.to) ? r.to[0] : null;
+  if (kind === 'pause') {
+    if (r.did > 0) return `paused ${playingWhat(to)}`;
+    return r.was === 'playing' ? null : 'left it paused (nothing was playing)';
+  }
+  if (kind === 'play') {
+    if (r.did > 0) return `played ${playingWhat(to)}`;
+    return r.was === 'playing' ? `left ${playingWhat(r.sessions.find((x) => x?.status === 'playing'))} playing (it already was)` : null;
+  }
+  if (kind === 'next') return r.did > 0 ? 'skipped to the next track' : null;
+  if (kind === 'previous') return r.did > 0 ? 'went to the previous track' : null;
+  return null;
+}
+/** "What song is this?": the helper's `media` as a sentence, or null when it couldn't be asked. */
+export function nowPlayingText(r) {
+  if (!r?.ok || !Array.isArray(r.sessions)) return null;
+  const named = r.sessions.filter((x) => String(x?.title ?? '').trim());
+  const s = named.find((x) => x.status === 'playing') ?? (r.sessions.some((x) => x?.status === 'playing') ? null : named.find((x) => x.current) ?? named[0]);
+  if (!s) return r.sessions.some((x) => x?.status === 'playing') ? "Something is playing, but its app doesn't say what." : 'Nothing is playing right now.';
+  const what = playingWhat(s);
+  return s.status === 'playing' ? `That's ${what}.` : `Nothing is playing. The last thing was ${what}, paused.`;
 }
 /** From the front window's controls: 'playing' (a "Pause (k)" button shows), 'paused' ("Play (k)"), or null. */
 export function mediaState(controls) {
@@ -173,6 +215,16 @@ export function instantCommand(text, { platform = process.platform, last = null,
     }
   }
 
+  // "What can I say?": the list of these commands, in the panel (saythis.mjs). A question about Engine in general
+  // ("what can you do") is the model's.
+  if (/^(?:what\s+can\s+i\s+say(?:\s+(?:here|now|to\s+you))?|what\s+(?:are\s+)?(?:the|your|my)\s+(?:voice\s+|instant\s+|quick\s+)?commands|what\s+(?:voice\s+|instant\s+|quick\s+)?commands\s+(?:are\s+there|do\s+you\s+(?:have|know|take|understand)|can\s+i\s+(?:use|say))|(?:show|list)\s+(?:me\s+)?(?:the\s+|your\s+|all\s+the\s+|all\s+your\s+)?(?:voice\s+|instant\s+|quick\s+)?commands?(?:\s+list)?|(?:voice\s+)?commands?\s+list)$/i.test(t)) {
+    return { help: true, label: 'opened the list of things to say', browserOnly: false };
+  }
+  // "The other one": the last "switch to X" or "click X" took the wrong one of several. Which is next is worked out
+  // when it runs (switcher.mjs otherOpen, tools.mjs otherPlace); nothing to go on: the model takes it as before.
+  if (/^(?:(?:no+|nope|nah|wait|sorry|oops)[,\s]+)*(?:not\s+(?:that|this)\s+one|(?:i\s+(?:meant|mean|want|wanted)\s+)?the\s+other\s+one|(?:try\s+)?the\s+other\s+one|(?:that(?:'s|\s+is)\s+)?the\s+wrong\s+one|wrong\s+one)$/i.test(t)) {
+    return { other: true, label: 'went to the other one', browserOnly: false };
+  }
   // Again: the last scroll, within a moment of it.
   if (/^(?:again|(?:a\s+)?(?:little|bit)\s+more|a\s+bit\s+more|(?:one|some)\s+more|more|keep\s+going)$/i.test(t)) {
     if (!last?.cmd?.scroll || now - last.at > REPEAT_MS) return null;
@@ -251,6 +303,10 @@ export function instantCommand(text, { platform = process.platform, last = null,
     return /pause|stop/.test(v) ? media('pause', 'paused') : media('play', 'played');
   }
   if (/^play\s*\/\s*pause$/i.test(t)) return media('play', 'played');
+  // "What song is this?": asked of Windows' media sessions (the helper's `media`), no model and no listening in.
+  if (!mac && /^(?:what(?:'s| is)?\s+(?:song|track|music)\s+(?:is\s+)?(?:this|that|playing|on)(?:\s+(?:right\s+)?now)?|what(?:'s| is)\s+(?:this|that)\s+(?:song|track|music)(?:\s+called)?|what(?:'s| is)\s+(?:playing|on)(?:\s+(?:right\s+)?now)?|what\s+am\s+i\s+listening\s+to(?:\s+(?:right\s+)?now)?|what(?:'s| is)\s+the\s+name\s+of\s+(?:this|that)\s+(?:song|track)|who\s+(?:sings|made|is\s+singing)\s+(?:this|that)(?:\s+song)?|name\s+(?:this|that)\s+(?:song|track))$/i.test(t)) {
+    return { nowPlaying: true, label: 'said what is playing', browserOnly: false };
+  }
   if (new RegExp(`^(?:play\\s+)?(?:the\\s+)?next\\s+(?:video|song|track|one|episode)$|^skip\\s+(?:this\\s+|the\\s+)?(?:song|track|video|episode)$`, 'i').test(t)) return media('next', 'next');
   if (/^(?:play\s+)?(?:the\s+)?(?:previous|last)\s+(?:song|track|video|episode)$/i.test(t)) return media('previous', 'previous');
   if (new RegExp(`^(?:mute|unmute)\\s+(?:the\\s+|this\\s+)?(?:video|youtube|sound|audio)$`, 'i').test(t)) return media('mute', 'mute');
@@ -260,6 +316,10 @@ export function instantCommand(text, { platform = process.platform, last = null,
   if ((m = /^zoom\s+(in|out)$/i.exec(t))) return key(m[1].toLowerCase() === 'in' ? 'cmd+=' : 'cmd+-', `zoomed ${m[1].toLowerCase()}`);
   if (/^(?:reset\s+(?:the\s+)?zoom|zoom\s+(?:reset|back(?:\s+to\s+normal)?|to\s+(?:100|a\s+hundred|one\s+hundred)(?:\s*%|\s+percent)?)|(?:normal|actual)\s+(?:zoom|size))$/i.test(t)) return key('cmd+0', 'reset the zoom');
   if (/^undo(?:\s+(?:that|it|this))?$/i.test(t)) return key('cmd+z', 'undid the last change');
+  // A file Engine overwrote, put back as it was before (filebackup.mjs): not a key press, so it isn't the app's undo.
+  if (/^(?:undo|revert|reverse|roll\s+back)\s+(?:that|the|the\s+last|my\s+last|your\s+last|that\s+last)\s+file\s+(?:change|edit|write|overwrite)$|^(?:restore|bring\s+back|put\s+back)\s+(?:that|the|my)\s+(?:old\s+|previous\s+|last\s+)?file(?:\s+(?:as\s+it\s+was|back|from\s+before))?$|^put\s+(?:that|the|my)\s+file\s+back(?:\s+(?:as|how)\s+it\s+was)?$/i.test(t)) {
+    return { undoFile: true, label: 'put the file back as it was', browserOnly: false };
+  }
   // Browser shortcuts: these keys mean other things in other apps (ctrl+r is Reply in Outlook), so browsers only.
   if (/^(?:go\s+)?back(?:\s+a\s+page)?$/i.test(t)) return key(mac ? 'cmd+[' : 'alt+left', 'went back a page', true);
   if (/^go\s+forward(?:\s+a\s+page)?$/i.test(t)) return key(mac ? 'cmd+]' : 'alt+right', 'went forward a page', true);

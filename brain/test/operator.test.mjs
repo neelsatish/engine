@@ -1,7 +1,7 @@
 // The operator lane (operator.mjs): one short line per action, run as written; a fresh look after lines that don't
 // finish the task; done ends it; handoff (or nothing runnable) goes to the full agent. Run: npm test
 import assert from 'node:assert/strict';
-import { OP_TURNS, changeNote, onceOnly, opContent, opLabel, operatorSystem, parseOpLine, pickWindow, runOperator, screenChanged, wholeCommand } from '../operator.mjs';
+import { OP_TURNS, OP_TURNS_MAX, changeNote, onceOnly, opContent, opLabel, operatorSystem, parseOpLine, pickWindow, runOperator, screenChanged, wholeCommand } from '../operator.mjs';
 import { createLineRunner } from '../streamact.mjs';
 
 const step = (l) => parseOpLine(l)?.step;
@@ -104,6 +104,70 @@ const look = async () => ({ controls: '#1 button "Play"', caption: 'front window
   const r = await runOperator({ look, stream: async () => { throw new Error('rate limited'); }, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'x' });
   assert.equal(r.outcome, 'handoff');
   assert.match(r.error, /rate limited/);
+}
+
+// ---- Batch 2 (2026-12-18 audit, F7 and S9): a silent look is cut, a stuck run gets the stronger model, a run that
+// keeps moving gets more looks ----
+{ // A model call that writes nothing is cut after firstWithin, and the assistant takes over with why.
+  const logs = [], t0 = Date.now();
+  let cut = false;
+  const r = await runOperator({ look, firstWithin: 60, stream: ({ signal }) => new Promise((_, no) => signal.addEventListener('abort', () => { cut = true; no(new Error('aborted')); })), run: async () => assert.fail('nothing runs'), createLineRunner, user: 'Neel', words: 'click play', log: (k, d) => logs.push(d) });
+  assert.equal(r.outcome, 'handoff');
+  assert.match(r.error, /no answer from the model/);
+  assert.ok(cut, "the look's own call was cancelled");
+  assert.ok(Date.now() - t0 < 1500, 'well before the 20 s limit');
+  assert.equal(logs[0].silent, true);
+}
+{ // A stream that ignores its signal can't hold the run either.
+  const r = await runOperator({ look, firstWithin: 40, stream: () => new Promise(() => {}), run: async () => 'ok', createLineRunner, user: 'Neel', words: 'click play' });
+  assert.equal(r.outcome, 'handoff');
+}
+{ // Words in time: never cut, however long the rest takes; 0 turns the limit off.
+  const slow = async ({ onText }) => { onText('click "Play"\n'); await new Promise((r) => setTimeout(r, 120)); onText('done\n'); };
+  const r = await runOperator({ look, firstWithin: 60, stream: slow, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'click play' });
+  assert.equal(r.outcome, 'done');
+  const late = async ({ onText }) => { await new Promise((r) => setTimeout(r, 90)); onText('click "Play"\ndone\n'); };
+  assert.equal((await runOperator({ look, firstWithin: 0, stream: late, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'click play' })).outcome, 'done');
+}
+{ // The user's stop during a silent call is a stop, not a handoff.
+  const ctl = new AbortController();
+  setTimeout(() => ctl.abort(), 20);
+  const r = await runOperator({ look, firstWithin: 500, signal: ctl.signal, stream: ({ signal }) => new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('aborted')))), run: async () => 'ok', createLineRunner, user: 'Neel', words: 'x' });
+  assert.equal(r.outcome, 'stopped');
+}
+{ // From look 3, a look after a failed command goes to the stronger model; clean looks and early ones never do.
+  const strongAt = [], logs = [];
+  const replies = ['click "A"\n', 'click "Nope"\n', 'click "B"\ndone\n'];
+  let i = 0;
+  const stream = async ({ onText, strong }) => { strongAt.push(!!strong); onText(replies[i++]); };
+  const r = await runOperator({ look, stream, run: async (s) => { if (s.text === 'Nope') throw new Error('no visible text'); return 'ok'; }, createLineRunner, user: 'Neel', words: 'do the thing', log: (k, d) => logs.push(d) });
+  assert.equal(r.outcome, 'done');
+  assert.deepEqual(strongAt, [false, false, true]);
+  assert.equal(logs[2].strong, true);
+  assert.equal(logs[0].strong, undefined);
+}
+{ // A failure on look 1: look 2 is still the fast model (most are fixed by one more look).
+  const strongAt = [], replies = ['click "Nope"\n', 'click "B"\ndone\n'];
+  let i = 0;
+  await runOperator({ look, stream: async ({ onText, strong }) => { strongAt.push(!!strong); onText(replies[i++]); }, run: async (s) => { if (s.text === 'Nope') throw new Error('no'); return 'ok'; }, createLineRunner, user: 'Neel', words: 'x' });
+  assert.deepEqual(strongAt, [false, false]);
+}
+{ // Still moving at the last look (each ran something new, nothing failed): a few more looks, up to OP_TURNS_MAX.
+  const m = scripted(['click "1"\n', 'click "2"\n', 'click "3"\n', 'click "4"\n', 'click "5"\ndone\n']);
+  const r = await runOperator({ look, stream: m.stream, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'go through the setup' });
+  assert.equal(r.outcome, 'done');
+  assert.equal(r.looks, 5);
+  assert.ok(m.seen[4].includes('This is look 5 of 5.'));
+  const long = scripted(Array.from({ length: 12 }, (_, k) => `click "${k}"\n`));
+  const r2 = await runOperator({ look, stream: long.stream, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'keep going' });
+  assert.equal(r2.outcome, 'handoff');
+  assert.equal(r2.looks, OP_TURNS_MAX);
+}
+{ // Not moving at look 4 (its command failed): the assistant takes over there, as before.
+  const m = scripted(['click "1"\n', 'click "2"\n', 'click "3"\n', 'click "Nope"\n', 'done\n']);
+  const r = await runOperator({ look, stream: m.stream, run: async (s) => { if (s.text === 'Nope') throw new Error('no'); return 'ok'; }, createLineRunner, user: 'Neel', words: 'x' });
+  assert.equal(r.outcome, 'handoff');
+  assert.equal(r.looks, OP_TURNS);
 }
 
 // ---- Batch 1 (2026-12-18 audit): finishing on the first look, no repeats, short-term memory, timings ----

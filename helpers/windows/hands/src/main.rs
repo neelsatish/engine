@@ -18,6 +18,8 @@
 //   engine-hands tabs                         every open browser window's tabs
 //   engine-hands mic                          the other apps recording from a microphone right now
 //   engine-hands idle                         ms since the keyboard or mouse was last used
+//   engine-hands media [play|pause|next|previous]  what is playing; or that command, sent to the right app
+//   engine-hands under                        what "this" is: the thing under the mouse, and any selected text
 //   engine-hands apps                         the app names `open` can start
 //   engine-hands act <json>                   {"app":"Notepad","steps":[{"do":"fill","field":"Text editor","text":"hi"}]}
 //   engine-hands serve                        stays running: one JSON array of arguments per stdin line, each
@@ -44,6 +46,8 @@ mod escwatch;
 mod feed;
 #[cfg(windows)]
 mod launch;
+#[cfg(windows)]
+mod media;
 #[cfg(windows)]
 mod mic;
 #[cfg(windows)]
@@ -242,6 +246,36 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             Err(e) => fail(&format!("Couldn't read who is using the microphone: {e}")),
         },
         "idle" => out(json!({ "ok": true, "ms": act::idle_ms() })),
+        // What is playing, and play / pause / next / previous sent to it by name (media.rs): never the blind toggle.
+        "media" => match media::run(arg(1)) {
+            Ok(v) => out(v),
+            Err(e) => fail(&format!("Couldn't reach the media controls: {e}")),
+        },
+        // "This" and "here": the thing under the mouse and the text that's selected, for a request that points
+        // instead of naming. Nothing from Engine's own windows, and nothing from the apps the helper never works in.
+        "under" => {
+            let (x, y) = act::pointer();
+            let mut o = json!({ "ok": true, "pointer": [x as i64, y as i64] });
+            let quiet = |pid: u32| {
+                let (_, exe) = win::proc_names(pid);
+                win::is_engine(pid, &exe) || logic::hands_off(&exe).is_some()
+            };
+            let at = win::window_at(x, y);
+            if let Some((role, label, r, pid)) = uia::under_point(x, y, at.as_ref().map_or(0.0, |w| w.r.area())) {
+                if !quiet(pid) {
+                    o["control"] = json!({ "role": role, "label": label, "bounds": r.ints() });
+                    if let Some(w) = at.filter(|w| w.pid == pid) {
+                        o["app"] = w.app.into();
+                    }
+                }
+            }
+            if let Some((text, pid)) = uia::selected_text(1500) {
+                if !quiet(pid) {
+                    o["selected"] = text.into();
+                }
+            }
+            out(o)
+        }
         "apps" => out(json!({ "ok": true, "apps": launch::names() })),
         // Where the user is right now: the app in front (never Engine), its window's title, and a browser's address.
         "front" => {

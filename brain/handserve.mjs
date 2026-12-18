@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process';
 
 // Quick reads and about how many ms each takes until it has been measured here (2026-12-18 logs).
-const QUICK = { front: 5, locate: 5, windows: 5, ui: 30, capture: 90, mic: 10, idle: 5 };
+const QUICK = { front: 5, locate: 5, windows: 5, ui: 30, capture: 90, mic: 10, idle: 5, media: 40, under: 40 };
 const MAX_WAITING = 6;
 const WAIT_UNDER_MS = 60; // a helper of its own costs about this much
 const MIN_EST_MS = 5;
