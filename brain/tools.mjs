@@ -22,6 +22,7 @@ import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 import { WIN_OPEN_ENCODED, appFirst, siteFor } from './winapps.mjs';
 import { POINT_PX as GPU_POINT_PX } from './gpupoint.mjs';
+import { pickWindow } from './operator.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free (livebrain.mjs). */
@@ -172,6 +173,10 @@ export async function feedFrames(on) {
   return HANDS_SERVE.frames(on ? FEED_DIR : null);
 }
 let handsLog = () => {}, handsEvent = () => {};
+// How many hands actions (act: clicks, keys, typing) are in flight right now, from any set of tools.
+let actingNow = 0;
+/** Whether a hands action is running at this moment (an instant command must not scroll or switch under it). */
+export const handsActing = () => actingNow > 0;
 /** The helper's own events (Esc pressed twice: { ev: 'esc2' }). */
 export const setHandsEvents = (fn) => { handsEvent = fn; };
 /** Stop: the act run in progress ends before its next step. */
@@ -180,11 +185,17 @@ export const cancelHands = () => HANDS_SERVE?.cancel() ?? false;
 export const setHandsLog = (fn) => { handsLog = fn; };
 /** Starts the hands helper now, so the first command doesn't wait for it. */
 export const warmHands = () => HANDS_SERVE?.warm();
-const runHands = async (args, opts) => {
+// quiet: a routine poll (the front window's place, every few seconds): logged only when it was slow, failed, or
+// needed a helper of its own. Those polls were 60 % of a day's log lines.
+const QUIET_UNDER_MS = 250;
+const runHands = async (args, { quiet = false, ...opts } = {}) => {
   const t = Date.now();
-  const served = HANDS_SERVE?.run(args, opts);
-  const r = served ? await served : await (HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], opts) : run(HANDS, args, opts));
-  handsLog('hands', { cmd: String(args[0]), ms: Date.now() - t, served: !!served, ...(r.err ? { failed: true } : {}) });
+  // The running helper's answer, or null when it can't take this one (busy with an action, or gone while this
+  // waited its turn): then a helper of its own, as before.
+  const mine = await (HANDS_SERVE?.run(args, opts) ?? null);
+  const r = mine ?? await (HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], opts) : run(HANDS, args, opts));
+  const ms = Date.now() - t;
+  if (!(quiet && mine && !r.err && ms < QUIET_UNDER_MS)) handsLog('hands', { cmd: String(args[0]), ms, served: !!mine, ...(r.err ? { failed: true } : {}) });
   return r;
 };
 const STALE_ID = 'The page changed since read_window, so that id is out of date. Call read_window again and use the new ids.';
@@ -269,6 +280,18 @@ export function frontLine(f, who = 'The user') {
   return `- Right now ${who} is in ${f.app}${title}${url ? ` (${url})` : ''}. This was just checked and overrides any app or page from earlier messages; they can still ask about something elsewhere.`;
 }
 
+/** One line for the live state: the open windows, front first, as act_in_app's switch step and list_windows name
+ *  them. With it the model switches windows without listing them first (that was a call every time). Titles are
+ *  cut and at most `max` windows are named; '' when there is nothing to list. */
+export function windowsLine(list, max = 10) {
+  const cut = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+  const clean = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+  const all = (Array.isArray(list) ? list : []).filter((w) => clean(w?.app));
+  if (!all.length) return '';
+  const named = all.slice(0, max).map((w) => { const title = clean(w.title); return `${clean(w.app)}${title ? ` — "${cut(title, 60)}"` : ''}`; });
+  return `- Open windows, front first: ${named.join('; ')}${all.length > max ? `; and ${all.length - max} more` : ''}. To bring one forward, start act_in_app's steps with {do:'switch', text: words from its name}; no list_windows needed.`;
+}
+
 // Git settings a downloaded repo's own config could use to run a program from a "read-only" git status or log:
 // switched off for every command the agent runs (git reads GIT_CONFIG_COUNT/KEY/VALUE over every config file).
 const GIT_SAFE = {
@@ -317,7 +340,7 @@ export function oneYesNoAtATime(ask) {
 }
 
 /** What the model is told about done (act_in_app and open). */
-export const DONE_NOTE = "Set done:true when this call finishes what the user asked and nothing needs saying afterwards (a command like \"click Timeout\", \"open Roblox\", \"pause the video\"): the request ends the moment it works, with no reply. Leave it off for a question, when there are more steps, or when you want to check the result first.";
+export const DONE_NOTE = "done is needed on every call. done:true when this call finishes what the user asked and nothing needs saying afterwards (a command like \"click Timeout\", \"open Roblox\", \"pause the video\"): the request ends the moment it works, with no reply. done:false for a question, when more steps or calls follow, or when you want to check the result first.";
 
 /** A tool result that ends the request when `end` is set: no model call after it (gg-agent's endRun; the Claude Code
  *  route stops its run the same way, claudecode.mjs). */
@@ -331,6 +354,25 @@ export function dropTrailingWaits(steps, ending) {
   let n = steps.length;
   while (n > 1 && steps[n - 1]?.do === 'wait') n--;
   return steps.slice(0, n);
+}
+
+/** Steps a wait right after them is cut short for: they act on a control found by its words or id, so the helper
+ *  can tell when the window has reacted (it ends such a wait once the controls have changed and held still). */
+const REACTS = new Set(['click', 'click_text', 'fill', 'choose', 'set', 'scroll']);
+/** The longest a wait written right after one of those may run, in seconds. */
+export const MAX_REACT_WAIT = 1.5;
+/** Waits the model writes "just in case" after a click, fill, choice or scroll: at most MAX_REACT_WAIT each (they
+ *  asked for 121 s in one day's plans). Left as written: a wait that opens the plan, one after a key, a typed text
+ *  or a click on pixels (games and canvases, where nothing but the clock says when to go on), and any wait while
+ *  keys are held down (key_down … key_up: the wait is how long they're held). */
+export function capWaits(steps) {
+  const held = new Set(), keys = (k) => String(k ?? '').toLowerCase().split('+').map((x) => x.trim()).filter(Boolean);
+  return steps.map((s, i) => {
+    if (s?.do === 'key_down') for (const k of keys(s.key)) held.add(k);
+    else if (s?.do === 'key_up') { const up = keys(s.key); if (!up.length || up.includes('all')) held.clear(); else for (const k of up) held.delete(k); }
+    if (s?.do !== 'wait' || held.size > 0 || i === 0 || !REACTS.has(steps[i - 1]?.do)) return s;
+    return (s.seconds ?? 0.5) > MAX_REACT_WAIT ? { ...s, seconds: MAX_REACT_WAIT } : s;
+  });
 }
 
 export function createTools({ allowActions, ui, ask, openUrl, onCommitments, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Engine isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, countdown = () => true, showOnly = () => false, pace = () => 'normal', rememberAllow = true, jobs = null, skills = null, canFinish = false, gpu = null }) {
@@ -354,6 +396,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
   // (loopguard.mjs, a few per request). Not a screenshot that never lines up with its window, nor a stale id: a new
   // look gives the same again.
   const beforeRunning = (msg) => Object.assign(new Error(msg), { ranNothing: true });
+  // done on act_in_app and open. For the chat the schema lists it as required, so the model decides on every call
+  // (while it was optional only 31 of 117 plans set it, and each of the others paid a closing model call of about
+  // 3 s). A call that leaves it out anyway is read as false, not refused: a refusal would cost a round trip.
+  const doneArg = canFinish ? z.boolean().prefault(false) : z.boolean().optional();
   async function shotPoint(x, y) {
     const problem = shotProblem(lastShot, turn);
     if (problem) throw lastShot?.unmapped ? new Error(problem) : beforeRunning(problem);
@@ -395,7 +441,14 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       return c;
     };
   }
-  async function hands(...args) {
+  // The window list asked for twice at the same moment (a look reads the controls, which lists the windows, and
+  // lists them itself) is one call: the askers share its answer. Nothing is kept once it has answered.
+  let windowsNow = null;
+  function hands(...args) {
+    if (args.length === 1 && args[0] === 'windows') return (windowsNow ??= handsCall('windows').finally(() => { windowsNow = null; }));
+    return handsCall(...args);
+  }
+  async function handsCall(...args) {
     if (!HANDS) throw new Error('This needs the Engine app.');
     // Acting in an app may take the real cursor: meanwhile clicks go through the overlay, even where the Sidekick or
     // its bubble sits on the spot being clicked.
@@ -418,7 +471,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds, do: stepKind(ev.do) } });
     } : undefined;
     let r;
-    try { r = await runHands(args, { timeout: 120_000, onLine }); } finally { if (acting) ui({ kind: 'hands', on: false }); }
+    if (acting) actingNow++;
+    try { r = await runHands(args, { timeout: 120_000, onLine }); } finally { if (acting) { actingNow--; ui({ kind: 'hands', on: false }); } }
     let res;
     try { res = JSON.parse(r.stdout.trim().split('\n').pop() || '{}'); } catch { throw new Error(`hands helper failed: ${r.stderr.trim().slice(0, 200) || 'no output'}`); }
     if (res.ok === false && !res.cancelled) {
@@ -432,11 +486,20 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     }
     return res;
   }
+  // A look at a window once steps have run, sent back with their result (act_in_app's take_screenshot step).
+  async function shotAfter(text, target, ctx) {
+    const shot = await screenshot({ target }, ctx).catch(() => null);
+    if (!shot) return text;
+    if (typeof shot === 'string') return `${text}\n${shot}`;
+    return { content: [{ type: 'text', text: `${text}\nThe window now (as the take_screenshot step asked):` }, ...shot.content] };
+  }
   async function readWindow(target = 'front') {
     const t = String(target || 'front');
     // A window by id (window:<id>, from list_windows) is read as it is; anything else names an app.
     const byId = t === 'front' || /^window:\d+$/.test(t);
-    const read = () => Promise.all([hands('ui', byId ? t : `app:${t}`), hands('windows').catch(() => null)]);
+    // The window list first: it takes a couple of ms, so the controls can wait their turn behind it in the running
+    // helper (handserve.mjs) and never the other way round.
+    const read = () => { const all = hands('windows').catch(() => null); return Promise.all([hands('ui', byId ? t : `app:${t}`), all]); };
     const [res, all] = await read().catch(async (err) => {
       if (byId || !/No matching window/.test(String(err?.message ?? err)) || !(await launchApp(t, hands))) throw err;
       return read();
@@ -997,46 +1060,92 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       },
       {
         name: 'act_in_app',
-        description: "Do things in another app for the user: click, fill in forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order; put a whole task in one call. {do:'click_text', text} clicks a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text} fills one text field: field is its label or placeholder as shown (or id), it replaces the text and checks it took; use one fill per field, never click a label and type. {do:'choose', field, option} picks an option in a dropdown, select menu, type-to-search box or picker: it opens it, types or scrolls through the list (hundreds of options, even lists that only load rows as they scroll) and picks; field is its label or id. Never scroll a dropdown list yourself. To go to a web address, use the open tool (instant), not the address bar. To search a site that has a search page (YouTube, Google, Amazon, Wikipedia…), open its search URL (e.g. https://www.youtube.com/results?search_query=…) instead of typing into its search box, unless the user asks you to use the box: then fill it (fill replaces any old search) and press return. Many identical buttons or fields (a Reply under every post): add near, words from that item (author or first words of the post), to click_text or fill and it uses the one belonging to that item, scrolling to it. {do:'scroll', direction:'down'|'up'|'left'|'right', amount, text or id} scrolls the page, or the list or panel under that text or control; needed only for content that loads as you scroll: {do:'scroll', direction:'down', to_end:true} keeps going until the feed stops loading more, in one step; then read_window lists everything that loaded. Things already on the page don't need scrolling: click_text, fill and draw find them anywhere on it and scroll there themselves. {do:'click', id}; {do:'key', key} e.g. 'return', 'tab', 'escape'; {do:'type', text} only when the cursor is already in a text field; {do:'click_at', x, y} pixels in your latest screenshot: for icons, thumbnails, logos and anything without words, and in a browser whenever click_text misses (a step that found nothing leaves the screenshot usable, so click_at from it at once); {do:'click_on', what} clicks the thing described in what ('the like button under the video', 'the gear icon at the top right', 'the second thumbnail'), found on screen by Engine's own pointer model with no screenshot needed: only while GPU mode is on (the status says so), for icons and things without words, instead of take_screenshot then click_at; {do:'wait', seconds} only for something slow to load: a click, key, fill or scroll already waits until the page reacts, so don't add a wait after one just in case (a wait right after one ends as soon as the page has changed). Right-click (a context menu) or press and hold: add button:'right' and/or hold (seconds, up to 10) to click_text or click_at, e.g. {do:'click_at', x, y, button:'right'} then click_text the menu item; {do:'key', key, hold} holds a key down; several keys at once are one combo, e.g. {do:'key', key:'w+d', hold:2} or 'shift+w'. To keep keys held while other steps run, {do:'key_down', key:'w'} … {do:'key_up', key:'w'} (key_up with key 'all' lets go of everything; every held key is let go when the call ends anyway). Drag (sliders, moving a file or window, dragging to select text or a range, reordering): {do:'drag', x, y, to_x, to_y} presses at x,y, glides there and lets go, pixels in your latest screenshot; add button:'right' or hold (seconds before moving) if needed. End the steps with {do:'take_screenshot'} to see the window after them: the picture comes back with the result, so seeing, clicking and checking take one call. Clicks happen in the background where the app allows, without moving the user's own mouse. Dates: fill the date field with the date as the page shows dates (e.g. 10/30/2026); if a calendar opens instead, choose the month and year, then click_text the day (its label often reads like 'Choose Friday, October 30th, 2026'). After the steps the result lists the window's controls and text as they are now (after scrolls too), with fresh ids and field values, so check them there instead of calling read_window again. Every item on a long page ('reply to each post'): scroll with to_end if it loads more, one read_window, then one act_in_app call doing every item with near. Never survey a page by scrolling and screenshotting, and never stop at the first screenful." + (canFinish ? ` ${DONE_NOTE}` : '') + " Never submit payments, send messages or delete things unless the user clearly asked for exactly that; showing or pointing at a button is not a request to click it. Clicks on delete, pay, send or sign-out buttons always ask the user first, so when they asked you to click one, call act_in_app right away instead of asking in your reply; the app asks them. After a click that sends (Reply, Send, Post, Comment, Submit), take_screenshot to check it went through before saying so.",
+        description: "Do things in another app for the user: click, fill in forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order; put a whole task in one call. {do:'click_text', text} clicks a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text} fills one text field: field is its label or placeholder as shown (or id), it replaces the text and checks it took; use one fill per field, never click a label and type. {do:'choose', field, option} picks an option in a dropdown, select menu, type-to-search box or picker: it opens it, types or scrolls through the list (hundreds of options, even lists that only load rows as they scroll) and picks; field is its label or id. Never scroll a dropdown list yourself. To go to a web address, use the open tool (instant), not the address bar. To search a site that has a search page (YouTube, Google, Amazon, Wikipedia…), open its search URL (e.g. https://www.youtube.com/results?search_query=…) instead of typing into its search box, unless the user asks you to use the box: then fill it (fill replaces any old search) and press return. Many identical buttons or fields (a Reply under every post): add near, words from that item (author or first words of the post), to click_text or fill and it uses the one belonging to that item, scrolling to it. {do:'scroll', direction:'down'|'up'|'left'|'right', amount, text or id} scrolls the page, or the list or panel under that text or control; needed only for content that loads as you scroll: {do:'scroll', direction:'down', to_end:true} keeps going until the feed stops loading more, in one step; then read_window lists everything that loaded. Things already on the page don't need scrolling: click_text, fill and draw find them anywhere on it and scroll there themselves. {do:'click', id}; {do:'key', key} e.g. 'return', 'tab', 'escape'; {do:'type', text} only when the cursor is already in a text field; {do:'click_at', x, y} pixels in your latest screenshot: for icons, thumbnails, logos and anything without words, and in a browser whenever click_text misses (a step that found nothing leaves the screenshot usable, so click_at from it at once); {do:'click_on', what} clicks the thing described in what ('the like button under the video', 'the gear icon at the top right', 'the second thumbnail'), found on screen by Engine's own pointer model with no screenshot needed: only while GPU mode is on (the status says so), for icons and things without words, instead of take_screenshot then click_at; {do:'wait', seconds} only for something slow to load: a click, key, fill or scroll already waits until the page reacts, so don't add a wait after one just in case (a wait right after one ends as soon as the page has changed, and after a click by words or id, a fill, a choice or a scroll it runs 1.5 seconds at most). Another window that's already open: start the steps with {do:'switch', text} (words from its app name or title: 'Opera', 'Discord', 'YouTube'); it comes to the front and the rest of the steps run in it, and on its own it just switches. Use it instead of alt+tab, list_windows or open for a window that's open; after it use click_text, fill, choose, key or type, not ids or pixels from before the switch. Right-click (a context menu) or press and hold: add button:'right' and/or hold (seconds, up to 10) to click_text or click_at, e.g. {do:'click_at', x, y, button:'right'} then click_text the menu item; {do:'key', key, hold} holds a key down; several keys at once are one combo, e.g. {do:'key', key:'w+d', hold:2} or 'shift+w'. To keep keys held while other steps run, {do:'key_down', key:'w'} … {do:'key_up', key:'w'} (key_up with key 'all' lets go of everything; every held key is let go when the call ends anyway). Drag (sliders, moving a file or window, dragging to select text or a range, reordering): {do:'drag', x, y, to_x, to_y} presses at x,y, glides there and lets go, pixels in your latest screenshot; add button:'right' or hold (seconds before moving) if needed. End the steps with {do:'take_screenshot'} to see the window after them: the picture comes back with the result, so seeing, clicking and checking take one call. Clicks happen in the background where the app allows, without moving the user's own mouse. Dates: fill the date field with the date as the page shows dates (e.g. 10/30/2026); if a calendar opens instead, choose the month and year, then click_text the day (its label often reads like 'Choose Friday, October 30th, 2026'). After the steps the result lists the window's controls and text as they are now (after scrolls too), with fresh ids and field values, so check them there instead of calling read_window again. Every item on a long page ('reply to each post'): scroll with to_end if it loads more, one read_window, then one act_in_app call doing every item with near. Never survey a page by scrolling and screenshotting, and never stop at the first screenful." + (canFinish ? ` ${DONE_NOTE}` : '') + " Never submit payments, send messages or delete things unless the user clearly asked for exactly that; showing or pointing at a button is not a request to click it. Clicks on delete, pay, send or sign-out buttons always ask the user first, so when they asked you to click one, call act_in_app right away instead of asking in your reply; the app asks them. After a click that sends (Reply, Send, Post, Comment, Submit), take_screenshot to check it went through before saying so.",
         parameters: z.object({
           target: z.string().optional(),
           steps: z.array(z.object({
             // read_window isn't a step (the result already shows the window), but models put it in anyway; it's dropped
             // instead of failing the whole call. take_screenshot sends a picture of the window back after the steps.
-            do: z.enum(['click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'key_down', 'key_up', 'click_at', 'click_on', 'drag', 'wait', 'read_window', 'take_screenshot', 'screenshot']),
+            do: z.enum(['switch', 'click_text', 'fill', 'choose', 'scroll', 'set', 'focus', 'click', 'type', 'key', 'key_down', 'key_up', 'click_at', 'click_on', 'drag', 'wait', 'read_window', 'take_screenshot', 'screenshot']),
             what: z.string().optional(),
             id: z.number().int().optional(), field: z.string().optional(), text: z.string().optional(), option: z.string().optional(), near: z.string().optional(),
             key: z.string().optional(), direction: z.enum(['down', 'up', 'left', 'right']).optional(), amount: z.number().int().optional(), to_end: z.boolean().optional(),
             x: z.number().optional(), y: z.number().optional(), to_x: z.number().optional(), to_y: z.number().optional(), seconds: z.number().optional(),
             button: z.enum(['left', 'right']).optional(), hold: z.number().min(0).max(10).optional(),
           })).min(1).max(40),
-          done: z.boolean().optional(),
+          done: doneArg,
         }),
         executionMode: 'sequential',
-        execute: async ({ target = 'front', steps: given, done: last = false }, ctx) => {
+        // quick (not in the schema, so never from a model: the instant commands and the operator set it): the helper
+        // returns as soon as the steps have run, without re-reading the window after them (0.3 to 1 s a call), and
+        // the result has no controls. The request doesn't end by it. unpinned (the same): act on whatever is in front
+        // now, not the window read earlier in this turn (an instant command run beside a request is about the
+        // user's screen, not that request's window).
+        // pin (the same, set below): the window a switch step just brought forward, { id, app, note }.
+        execute: async function actInApp({ target = 'front', steps: given, done: last = false, quick = false, unpinned = false, pin = null }, ctx) {
           const asked = String(target || 'front');
+          const LOOKS = ['read_window', 'take_screenshot', 'screenshot'];
+          // {do:'switch', text}: bring another open window forward first, then run the rest of the plan in it. The
+          // model had no way to do that: "switch to Opera" took list_windows, alt+tab, a wait, list_windows and open.
+          if (given[0]?.do === 'switch' && !pin) {
+            const rest = given.slice(1), doing = rest.filter((s) => !LOOKS.includes(s.do));
+            const words = [given[0].text, given[0].what, given[0].field, given[0].option].find((v) => typeof v === 'string' && v.trim())?.trim();
+            if (!words) throw beforeRunning("Step 1: switch needs text: words from the window's app name or title (\"Opera\", \"Discord\", \"YouTube\").");
+            if (rest.some((s) => s.do === 'switch')) throw beforeRunning('Only one switch in a plan, as its first step. Nothing ran.');
+            // Ids and pixels come from a look at the window in front before the switch, not the one it brings forward.
+            if (doing.some((s) => s.do === 'click_at' || s.do === 'drag' || s.id != null)) throw beforeRunning("After switch, the steps can't use ids or pixels from before it (they belong to the other window): use click_text, fill, choose, key or type, or switch on its own and look first. Nothing ran.");
+            if (showOnly()) throw new Error(SHOW_ME_REFUSAL);
+            if (!allowActions()) throw new Error(actionsOff);
+            const list = (await hands('windows')).windows ?? [];
+            const w = pickWindow(list, words);
+            if (!w) throw beforeRunning(`Step 1: no open window matches "${words}", so nothing ran. Open now: ${list.slice(0, 12).map((x) => `${x.app}${x.title ? ` — ${String(x.title).slice(0, 60)}` : ''}`).join(' | ') || 'no windows'}. An app that isn't open yet is started with the open tool.`);
+            agentChangesScreen();
+            // Windows: the helper waits until that very window is in front and fails if it didn't come (win.rs
+            // raise_window). A Mac has no raise command: opening the app by name brings it forward.
+            if (process.platform === 'win32') await hands('raise', `window:${w.id}`);
+            else await tools.find((x) => x.name === 'open').execute({ target: w.app });
+            lastRead = null; // "front" is this window now, not the one read before
+            if (lastShot) lastShot.used = true;
+            const note = `Brought ${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''} to the front.`;
+            if (!doing.length) {
+              // Only a switch. With a look asked for, the picture; when more is to come, what the window shows.
+              const look = rest.some((s) => ['take_screenshot', 'screenshot'].includes(s.do));
+              if (look) return shotAfter(note, `window:${w.id}`, ctx);
+              if (last && canFinish) return endWith(note, true);
+              const shows = quick ? null : await readWindow(process.platform === 'win32' ? `window:${w.id}` : 'front').catch(() => null);
+              return shows ? `${note}\nNow showing: ${shows}` : note;
+            }
+            try { return await actInApp({ target, steps: rest, done: last, quick, unpinned, pin: { id: w.id, app: w.app, note } }, ctx); }
+            catch (err) {
+              // The switch did happen: say so, and the steps the helper counts are the ones after it.
+              if (err instanceof Error && !err.message.startsWith(note)) { err.message = `${note} Then, counting the steps after the switch: ${err.message}`; delete err.ranNothing; }
+              throw err;
+            }
+          }
           // See, click, check in one round trip: a take_screenshot step (models end plans with one to see the result)
           // is a look at the window once the steps have run, sent back with the result.
           const look = given.some((s) => ['take_screenshot', 'screenshot'].includes(s.do));
           // done (DeskDive's finish_on_success): these steps finish the request, so the request ends once they work,
           // with no model call after them. A plan that asks to look afterwards isn't finished: the model checks first.
           const ending = !!last && canFinish && !look;
-          const steps = dropTrailingWaits(given.filter((s) => !['read_window', 'take_screenshot', 'screenshot'].includes(s.do)), ending);
+          const steps = capWaits(dropTrailingWaits(given.filter((s) => !LOOKS.includes(s.do)), ending));
           // Only reading steps (models sometimes send read_window here): read the window instead of failing the call.
           if (!steps.length) return readWindow(asked);
+          if (steps.some((s) => s.do === 'switch')) throw beforeRunning('switch can only be the first step of a plan. Nothing ran.');
           if (showOnly()) throw new Error(SHOW_ME_REFUSAL);
           if (!allowActions()) throw new Error(actionsOff);
           if (steps.some((s) => CHANGING.has(s.do))) agentChangesScreen();
           // "Type a web address into the browser's bar and press Return" is just opening a link: do that directly
           // (instant, and nothing can land in the wrong field) instead of clicking the bar and typing.
-          const url = typedAddress(asked, steps);
+          const url = pin ? null : typedAddress(asked, steps);
           if (url) {
             const r = await tools.find((x) => x.name === 'open').execute({ target: url, app: /^(front|browser)$/i.test(asked) ? undefined : asked });
             return endWith(`${r} (went straight to the address instead of typing it)`, ending);
           }
           // Stay on the exact window read for this request: an app can have several, and keystrokes must land in this one.
-          const sameApp = lastRead?.turn === turn && (asked === 'front' || (lastRead.app ?? '').toLowerCase().includes(asked.toLowerCase()) || (asked.toLowerCase() === 'browser'));
-          const t = sameApp ? `window:${lastRead.win}` : asked;
+          const sameApp = !pin && unpinned !== true && lastRead?.turn === turn && (asked === 'front' || (lastRead.app ?? '').toLowerCase().includes(asked.toLowerCase()) || (asked.toLowerCase() === 'browser'));
+          // A switch step's window comes first; on a Mac it's the front window by now (there are no window ids there).
+          const t = pin ? (process.platform === 'win32' ? `window:${pin.id}` : 'front') : sameApp ? `window:${lastRead.win}` : asked;
           // Ids up to the first click come from read_window; after a click the helper re-reads the page itself.
           const firstClick = steps.findIndex((s) => s.do === 'click' || s.do === 'click_text');
           const upTo = firstClick < 0 ? steps.length : firstClick + 1;
@@ -1066,7 +1175,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           }
           // Delete, pay, send, sign out: ask first, whatever the request was. The helper refuses these clicks without it.
           if (allowedClicks.turn !== turn) allowedClicks = { turn, keys: new Set() };
-          const appName = sameApp && lastRead.app ? lastRead.app : asked;
+          const appName = pin ? pin.app : sameApp && lastRead.app ? lastRead.app : asked;
           const inThisPlan = new Set(); // one plan acts in one window, so its own steps share an Allow even when the app isn't known yet
           for (const s of mapped) {
             const label = s.do === 'click_text' ? s.text : s.do === 'click' || s.do === 'click_at' ? s.label : s.do === 'choose' ? s.option : null;
@@ -1088,7 +1197,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
             delete s.label;
           }
           // done: the helper skips re-reading the window afterwards (nobody reads it).
-          const plan = { steps: mapped, ...(ending ? { done: true } : {}), ...(t === 'front' ? {} : t.startsWith('window:') ? { window: +t.slice(7) } : { app: t }) };
+          const plan = { steps: mapped, ...(ending || quick === true ? { done: true } : {}), ...(t === 'front' ? {} : t.startsWith('window:') ? { window: +t.slice(7) } : { app: t }) };
           const act = () => runAct(plan, ctx);
           let res, ran = false;
           try {
@@ -1115,14 +1224,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           return finish(res);
           async function seen(text) {
             if (!look) return text;
-            const shot = await screenshot({ target: res?.window?.id != null ? `window:${res.window.id}` : asked }, ctx).catch(() => null);
-            if (!shot) return text;
-            if (typeof shot === 'string') return `${text}\n${shot}`;
-            return { content: [{ type: 'text', text: `${text}\nThe window now (as the take_screenshot step asked):` }, ...shot.content] };
+            return shotAfter(text, res?.window?.id != null ? `window:${res.window.id}` : pin && process.platform === 'win32' ? `window:${pin.id}` : asked, ctx);
           }
           // Ends the request here only when everything took: typing that couldn't be read back gets the model's look.
           async function finish(res) { const text = await seen(done(res)); return typeof text === 'string' && !/\nNot confirmed:/.test(text) ? endWith(text, ending) : text; }
-          function done(res) {
+          function done(res) { const text = did(res); return pin ? `${pin.note} ${text}` : text; }
+          function did(res) {
             // Typing the helper couldn't read back (a field with no value to check, hands/main.swift TYPED_UNCONFIRMED):
             // it may not have landed, so the model looks before saying anything was sent.
             const note = (res.done ?? []).some((d) => /couldn't confirm the field took it/.test(d))
@@ -1230,7 +1337,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
     createWebFetchTool(undefined, { guardUrl: guardFetch }),
     {
       name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").' + (canFinish ? ` ${DONE_NOTE}` : ''),
-      parameters: z.object({ target: z.string(), app: z.string().optional(), done: z.boolean().optional() }),
+      parameters: z.object({ target: z.string(), app: z.string().optional(), done: doneArg }),
       execute: async ({ target, app, done: last = false }) => {
         let t = String(target).trim(), site = null;
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
@@ -1256,7 +1363,20 @@ A drawing stays until the user clears it or the window changes; your next drawin
         else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
         else r = await openLinuxApp(t);
         // Not installed: say so plainly, so the model doesn't go hunting for it with scripts (which need a yes each).
-        if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
+        if (r.err && /Unable to find application/i.test(r.stderr)) {
+          // The name of a window that's open, not of an app ("the Roblox Studio window", a page's title): bring that
+          // window forward instead of failing. Three calls failed this way in one day, each costing a round trip.
+          // Every word must be in the window's app name or title, so a wrong guess never raises something else.
+          if (process.platform === 'win32' && HANDS && !isUrl && !isPath && !inApp.length) {
+            const w = pickWindow((await hands('windows').catch(() => null))?.windows ?? [], t, { all: true });
+            const raised = w ? await hands('raise', `window:${w.id}`).then(() => true, () => false) : false;
+            if (raised) {
+              if (lastShot) lastShot.used = true;
+              return endWith(`There's no app called "${t}", but a window by that name was open: brought ${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''} to the front.`, !!last && canFinish);
+            }
+          }
+          throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name).${process.platform === 'darwin' || HANDS ? " For a window that's already open, use act_in_app with {do:'switch', text} instead." : ''} Don't look for it another way; tell ${userName} and carry on with the rest.`);
+        }
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);
         if (lastShot) lastShot.used = true;
         return endWith(`Opened ${t}${inApp.length ? ` in ${app}` : ''}.`, !!last && canFinish);
@@ -1436,7 +1556,11 @@ A drawing stays until the user clears it or the window changes; your next drawin
   // The front window's bounds ([x, y, w, h], screen points) for game mode, or null (no helper, no permission, too slow).
   async function frontBounds() {
     if (!HANDS) return null;
-    const r = await Promise.race([hands('locate', 'front').catch(() => null), new Promise((res) => setTimeout(() => res(null), 1500))]);
+    // Polled every few seconds: straight to the helper and quiet in the log (runHands), unless slow or failed.
+    const r = await Promise.race([
+      runHands(['locate', 'front'], { timeout: 120_000, quiet: true }).then((x) => JSON.parse(x.stdout.trim().split('\n').pop() || 'null')).catch(() => null),
+      new Promise((res) => setTimeout(() => res(null), 1500)),
+    ]);
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }

@@ -1,7 +1,7 @@
 // The operator lane (operator.mjs): one short line per action, run as written; a fresh look after lines that don't
 // finish the task; done ends it; handoff (or nothing runnable) goes to the full agent. Run: npm test
 import assert from 'node:assert/strict';
-import { OP_TURNS, opContent, opLabel, operatorSystem, parseOpLine, runOperator } from '../operator.mjs';
+import { OP_TURNS, changeNote, onceOnly, opContent, opLabel, operatorSystem, parseOpLine, pickWindow, runOperator, screenChanged, wholeCommand } from '../operator.mjs';
 import { createLineRunner } from '../streamact.mjs';
 
 const step = (l) => parseOpLine(l)?.step;
@@ -104,6 +104,134 @@ const look = async () => ({ controls: '#1 button "Play"', caption: 'front window
   const r = await runOperator({ look, stream: async () => { throw new Error('rate limited'); }, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'x' });
   assert.equal(r.outcome, 'handoff');
   assert.match(r.error, /rate limited/);
+}
+
+// ---- Batch 1 (2026-12-18 audit): finishing on the first look, no repeats, short-term memory, timings ----
+
+// The prompt shows whole replies that end with done in the same look, and stays fixed text.
+{
+  const sys = operatorSystem('Neel');
+  assert.match(sys, /"close this tab"\nkey ctrl\+w\ndone\n/);
+  assert.match(sys, /"switch to YouTube"\nswitch "YouTube"\ndone\n/);
+  assert.match(sys, /Recent commands/);
+  assert.ok(!sys.includes('${'), 'no unfilled placeholder');
+}
+// What a look is told: the commands just before this one, and what its own commands changed.
+{
+  const c = opContent({ user: 'Neel', words: 'do that again', recent: [{ words: 'switch to YouTube', did: 'switch "YouTube"' }, { words: 'pause', did: 'paused the video' }] })[0].text;
+  assert.ok(c.startsWith('Recent commands, oldest first: "switch to YouTube" → switch "YouTube" | "pause" → paused the video\n\nNeel said: "do that again"'), c);
+  assert.ok(!opContent({ user: 'Neel', words: 'x' })[0].text.includes('Recent commands'), 'nothing recent: no line');
+  const d = opContent({ user: 'Neel', words: 'x', did: ['key ctrl+w'], change: 'Since then the front window changed from "A" to "B".' })[0].text;
+  assert.ok(d.includes('Done so far: key ctrl+w. Since then the front window changed from "A" to "B".'));
+}
+// What changed between two looks.
+{
+  const a = { front: 'Opera — YouTube', controls: '#1 button "Play"' };
+  assert.equal(screenChanged(a, { ...a }), false);
+  assert.equal(changeNote(a, { ...a }), null, 'nothing visible changed: nothing is said (a media key changes nothing listed)');
+  assert.equal(screenChanged(a, { front: 'Opera — Gmail', controls: 'x' }), true);
+  assert.equal(changeNote(a, { front: 'Opera — Gmail', controls: 'x' }), 'Since then the front window changed from "Opera — YouTube" to "Opera — Gmail".');
+  assert.equal(changeNote(a, { front: 'Opera — YouTube', controls: '#1 button "Pause"' }), 'Since then the front window ("Opera — YouTube") shows something different.');
+  assert.equal(screenChanged(null, a), false);
+  assert.equal(screenChanged(a, { front: null, controls: null }), false, 'a look that read nothing proves no change');
+}
+// Commands never meant twice in a row.
+{
+  for (const l of ['key ctrl+w', 'key alt+tab', 'key playpause', 'key k', 'switch "YouTube"', 'open "Discord"', 'window max']) assert.ok(onceOnly(step(l)), l);
+  for (const l of ['scroll down', 'click "Next"', 'key tab', 'key down', 'key return', 'type "a"', 'key w 2', 'fill "Search" "x"']) assert.ok(!onceOnly(step(l)), l);
+}
+// One command that plainly is the whole request.
+{
+  assert.ok(wholeCommand('switch to YouTube', step('switch "YouTube"')));
+  assert.ok(wholeCommand('Hey Engine, switch back to the Opera window please.', step('switch "Opera"')));
+  assert.ok(wholeCommand('open Discord', step('open "Discord"')));
+  assert.ok(wholeCommand('bring up Spotify', step('switch "Spotify"')));
+  assert.ok(wholeCommand('maximize this window', step('window max')));
+  assert.ok(wholeCommand('minimise it', step('window min')));
+  assert.ok(!wholeCommand('maximize this window', step('window min')), 'not what was asked');
+  assert.ok(!wholeCommand('open the settings in Discord', step('open "Discord"')), 'more was named than the command covers');
+  assert.ok(!wholeCommand('open Discord and go to general', step('open "Discord"')), 'two things');
+  assert.ok(!wholeCommand('open settings', step('switch "Discord"')), 'the verb must fit the command');
+  assert.ok(!wholeCommand('switch to YouTube', step('key alt+tab')));
+  assert.ok(!wholeCommand('click play', step('click "Play"')), 'clicks are never assumed to be the whole of it');
+  assert.ok(!wholeCommand('open my downloads folder', step('open "~/Downloads"')));
+  assert.ok(!wholeCommand('', step('open "x"')));
+}
+{ // The look after its own commands is asked to wait for the screen to settle; the first never is.
+  const asked = [], m = scripted(['click "Next"\n', 'click "Finish"\ndone\n']);
+  const r = await runOperator({ look: async (o) => { asked.push(o); return look(); }, stream: m.stream, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'finish the setup' });
+  assert.equal(r.outcome, 'done');
+  assert.deepEqual(asked, [{ settle: false }, { settle: true }]);
+}
+{ // A failed command also changed things, maybe: the next look settles too.
+  const asked = [], m = scripted(['click "Nope"\n', 'done\n']);
+  await runOperator({ look: async (o) => { asked.push(o.settle); return look(); }, stream: m.stream, run: async () => { throw new Error('no visible text'); }, createLineRunner, user: 'Neel', words: 'click nope' });
+  assert.deepEqual(asked, [false, true]);
+}
+{ // The same once-only command again on the next look: it already ran. The run ends as done; the tab count is 1.
+  const ran = [], logs = [], m = scripted(['key ctrl+w\n', 'key ctrl+w\n', 'key ctrl+w\n']);
+  const r = await runOperator({ look, stream: m.stream, run: async (s) => { ran.push(opLabel(s)); return 'ok'; }, createLineRunner, user: 'Neel', words: 'close the tab I was just on', log: (k, d) => logs.push(d) });
+  assert.equal(r.outcome, 'done');
+  assert.deepEqual(ran, ['key ctrl+w'], 'not pressed again');
+  assert.equal(r.looks, 2);
+  assert.equal(logs[1].repeated, 'key ctrl+w');
+  assert.equal(logs[1].done, true);
+}
+{ // A repeat that can be meant (scrolling on, the next page of a form) still runs.
+  const ran = [], m = scripted(['scroll down\n', 'scroll down\n', 'click "Next"\n', 'click "Next"\ndone\n']);
+  const r = await runOperator({ look, stream: m.stream, run: async (s) => { ran.push(opLabel(s)); return 'ok'; }, createLineRunner, user: 'Neel', words: 'scroll to the form and go through it' });
+  assert.equal(r.outcome, 'done');
+  assert.deepEqual(ran, ['scroll down', 'scroll down', 'click "Next"', 'click "Next"']);
+}
+{ // A once-only command later in a look, or one the look before didn't run, is not a repeat.
+  const ran = [], m = scripted(['key ctrl+t\n', 'fill "Search" "x"\nkey ctrl+t\ndone\n']);
+  const r = await runOperator({ look, stream: m.stream, run: async (s) => { ran.push(opLabel(s)); return 'ok'; }, createLineRunner, user: 'Neel', words: 'open two tabs and search x in the first' });
+  assert.deepEqual(ran, ['key ctrl+t', 'fill "Search" "x"', 'key ctrl+t']);
+  assert.equal(r.outcome, 'done');
+}
+{ // One command that is plainly the whole request ends the run, though the model left done for another look.
+  const logs = [], m = scripted(['switch "YouTube"\n', 'done\n']);
+  const r = await runOperator({ look, stream: m.stream, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'switch to youtube', log: (k, d) => logs.push(d) });
+  assert.equal(r.outcome, 'done');
+  assert.equal(r.looks, 1, 'no second model call');
+  assert.equal(m.seen.length, 1);
+  assert.equal(logs[0].whole, true);
+}
+{ // Not when it failed, and not when more was asked.
+  const m = scripted(['switch "YouTube"\n', 'handoff\n']);
+  const r = await runOperator({ look, stream: m.stream, run: async () => { throw new Error('no such window'); }, createLineRunner, user: 'Neel', words: 'switch to youtube' });
+  assert.equal(r.looks, 2, 'a failed switch gets another look');
+  const m2 = scripted(['open "Discord"\n', 'click "general"\ndone\n']);
+  const r2 = await runOperator({ look, stream: m2.stream, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'open Discord and go to general' });
+  assert.equal(r2.looks, 2);
+  assert.equal(r2.outcome, 'done');
+}
+{ // The second look hears what the first one's commands changed, and gets the recent commands.
+  const shots = [{ front: 'Opera — YouTube', controls: '#1 button "Play"' }, { front: 'Opera — Gmail', controls: '#1 link "Inbox"' }];
+  const m = scripted(['key ctrl+tab\n', 'done\n']);
+  await runOperator({ look: async () => ({ ...shots.shift(), caption: 'c', images: [] }), stream: m.stream, run: async () => 'ok', createLineRunner, user: 'Neel', words: 'go to my email tab', recent: [{ words: 'pause', did: 'paused the video' }] });
+  assert.ok(m.seen[0].includes('Recent commands, oldest first: "pause" → paused the video'));
+  assert.ok(!m.seen[0].includes('Since then'));
+  assert.ok(m.seen[1].includes('Done so far: key ctrl+tab. Since then the front window changed from "Opera — YouTube" to "Opera — Gmail".'), m.seen[1]);
+}
+{ // Each look's timings are split in the log: the look, the model's first piece and its last, the commands.
+  const logs = [], m = scripted(['click "Play"\ndone\n']);
+  const stream = async (o) => { o.onProcess({ warm: true, ms: 12 }); return m.stream(o); };
+  await runOperator({ look, stream, run: async () => { await new Promise((r) => setTimeout(r, 15)); return 'ok'; }, createLineRunner, user: 'Neel', words: 'play', log: (k, d) => logs.push([k, d]) });
+  const [k, d] = logs[0];
+  assert.equal(k, 'operator_look');
+  for (const f of ['ms', 'seen', 'firstText', 'model', 'act']) assert.equal(typeof d[f], 'number', f);
+  assert.ok(d.act >= 10 && d.ms >= d.act, JSON.stringify(d));
+  assert.equal(d.warm, true); assert.equal(d.start, 12);
+  assert.deepEqual(d.lines, ['click "Play"']);
+}
+{ // An instant "switch to X" needs every word to be in the window's app or title.
+  const list = [{ id: 1, app: 'Claude', title: 'Engine — Claude' }, { id: 3, app: 'Opera GX Internet Browser', title: 'building a second brain - YouTube - Opera' }];
+  assert.equal(pickWindow(list, 'YouTube', { all: true }).id, 3);
+  assert.equal(pickWindow(list, 'the Claude app', { all: true }).id, 1);
+  assert.equal(pickWindow(list, 'YouTube music', { all: true }), null, 'one word missing: not sure enough');
+  assert.equal(pickWindow(list, 'YouTube music').id, 3, 'the operator\'s own switch still takes the best match');
+  assert.equal(pickWindow(list, 'the window', { all: true }), null, 'no words to go by');
 }
 console.log('operator ok');
 

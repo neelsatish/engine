@@ -1,7 +1,7 @@
 // Instant commands (instant.mjs): the phrases that run without a model, and the ones that must still go to it.
 // Run: npm test
 import assert from 'node:assert/strict';
-import { REPEAT_MS, cleanPhrase, instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps, parseKeys } from '../instant.mjs';
+import { REPEAT_MS, asideOk, cleanPhrase, instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps, parseKeys } from '../instant.mjs';
 
 const win = (text, o = {}) => instantCommand(text, { platform: 'win32', ...o });
 const mac = (text, o = {}) => instantCommand(text, { platform: 'darwin', ...o });
@@ -140,5 +140,54 @@ assert.equal(win('minimize it').window, 'min');
 assert.equal(win('restore the window').window, 'restore');
 assert.equal(win('move left'), null); // a game key, not a window
 assert.equal(mac('snap this window left'), null);
+
+// ---- Batch 1 (2026-12-18 audit) ----
+// "Switch to X": an open window by its words, with no model. Which window is settled when it runs.
+for (const [p, want] of [['switch to YouTube', 'YouTube'], ['Switch back to Opera.', 'Opera'], ['switch over to the Claude app', 'the Claude app'],
+  ['bring up Spotify', 'Spotify'], ['pull up Discord please', 'Discord'], ['focus on Blender', 'Blender'], ['bring Spotify to the front', 'Spotify'],
+  ['bring Discord up', 'Discord'], ['go to the Opera window', 'the Opera window'], ['hey engine, jump to File Explorer', 'File Explorer']]) {
+  const c = win(p);
+  assert.equal(c?.switchTo, want, p);
+  assert.equal(c.aside, 'screen');
+  assert.ok(c.label.startsWith('switched to '), c.label);
+}
+assert.equal(win('switch to the Claude app').label, 'switched to Claude app');
+// Not a window: tabs and "back" keep their own keys; a setting, a page or a place inside an app goes to the model.
+assert.deepEqual(win('switch to the next tab').steps, [{ do: 'key', key: 'ctrl+tab' }]);
+assert.deepEqual(win('switch back').steps, [{ do: 'key', key: 'alt+tab' }]);
+for (const p of ['switch to dark mode', 'switch to the second tab on the left', 'go back to the inbox', 'go to settings', 'go to YouTube', 'switch to it', 'switch to the other one',
+  'switch to my work account', 'switch to the general channel', 'switch to YouTube and play it', 'bring up the next video', 'change to slide 3', 'focus', 'bring it up',
+  'switch to https://example.com']) {
+  assert.equal(win(p)?.switchTo, undefined, p);
+}
+assert.equal(mac('switch to Safari'), null, 'Windows only (the helper raises windows there)');
+// Zoom back to normal.
+for (const p of ['reset zoom', 'reset the zoom', 'zoom reset', 'zoom to 100%', 'zoom to 100 percent', 'zoom back to normal', 'actual size']) assert.deepEqual(win(p)?.steps, [{ do: 'key', key: 'cmd+0' }], p);
+assert.equal(win('zoom to the chart'), null);
+// What only moves the screen is marked; what types, clicks, opens or closes is not.
+for (const p of ['scroll down', 'scroll up a lot', 'page down', 'scroll down two pages', 'scroll to the bottom', 'snap this window left', 'move it to my other monitor', 'maximize this window']) assert.equal(win(p)?.aside, 'screen', p);
+for (const p of ['close this tab', 'open Spotify', 'press enter', 'undo', 'go back', 'new tab', 'next tab', 'alt tab', 'click Save', 'zoom in', 'reload']) assert.equal(win(p)?.aside, undefined, p);
+// Which instant commands may run beside the request that's running, instead of waiting behind it.
+{
+  const question = { command: false, acting: false }, command = { command: true, acting: false }, clicking = { command: false, acting: true };
+  const media = (kind, front) => ({ ...win(kind), ...mediaSteps(win(kind).media, front) });
+  const yt = { url: 'https://www.youtube.com/watch?v=x', title: 'x - YouTube' }, other = { app: 'Spotify', title: 'Spotify' };
+  // The system media keys can't collide with anything: always.
+  for (const r of [question, command, clicking]) { assert.equal(asideOk(media('pause', other), r), true); assert.equal(asideOk(media('next song', other), r), true); }
+  // A video's own key goes to the front window: only beside a question, with nothing acting.
+  assert.equal(asideOk(media('pause', yt), question), true);
+  assert.equal(asideOk(media('pause', yt), command), false);
+  assert.equal(asideOk(media('pause', yt), clicking), false);
+  // Scrolling, a window's place, switching windows: the same.
+  for (const p of ['scroll down', 'page down', 'maximize this window', 'snap this window left', 'switch to YouTube']) {
+    assert.equal(asideOk(win(p), question), true, p);
+    assert.equal(asideOk(win(p), command), false, `${p} beside a command`);
+    assert.equal(asideOk(win(p), clicking), false, `${p} while a click is in flight`);
+  }
+  // Anything that types, clicks, opens or closes waits its turn, whatever is running.
+  for (const p of ['close this tab', 'open Spotify', 'press enter', 'undo', 'go back', 'new tab', 'click Save', 'zoom in', 'alt tab', 'GPU mode on']) assert.equal(asideOk(win(p), question), false, p);
+  assert.equal(asideOk(win('scroll down'), null), false, 'nothing running: nothing to run beside');
+  assert.equal(asideOk(null, question), false);
+}
 
 console.log('instant: ok');

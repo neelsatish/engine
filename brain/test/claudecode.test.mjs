@@ -179,7 +179,11 @@ assert.equal(stopped.getMessages().at(-1).content[0].isError, true, 'the open to
   const c = new ClaudeCodeAgent({ ...opts, model: 'claude-opus-5-5', query: fakeQuery(toolRun).query });
   for await (const _ of agentEvents(c.prompt('third model'))) {}
   await new Promise((r) => setTimeout(r, 0));
-  assert.ok(closes >= 1, 'a third kind of spare lets the oldest go');
+  assert.equal(closes, 0, 'a third (the "for me?" check in a listening session) fits too');
+  const d = new ClaudeCodeAgent({ ...opts, model: 'claude-fable-5-2', query: fakeQuery(toolRun).query });
+  for await (const _ of agentEvents(d.prompt('fourth model'))) {}
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(closes >= 1, 'a fourth kind of spare lets the oldest go');
   closeSpare();
 }
 // A spare that died while waiting: the prompt falls back to a fresh start.
@@ -242,4 +246,17 @@ console.log('claudecode ok');
 {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.dependencies['@anthropic-ai/claude-agent-sdk'], CLAUDE_CODE_MANIFEST.sdkVersion, `@anthropic-ai/claude-agent-sdk must stay on ${CLAUDE_CODE_MANIFEST.sdkVersion}, the version gg-core's Claude Code is pinned to`);
+}
+
+// The SDK's "allowedTools shadows canUseTool" warning (one per start) is left out; any other warning still shows.
+{
+  const seen = [];
+  const on = (w) => seen.push(w.code ?? w.name);
+  process.on('warning', on);
+  process.emitWarning('canUseTool will not be invoked for: mcp__gg__read_file', { code: 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED' });
+  process.emitWarning('canUseTool will not be invoked', 'Warning', 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED');
+  process.emitWarning('something else (expected in this test)', { code: 'ENGINE_TEST_WARNING' });
+  await new Promise((r) => setTimeout(r, 10));
+  process.off('warning', on);
+  assert.deepEqual(seen, ['ENGINE_TEST_WARNING']);
 }
