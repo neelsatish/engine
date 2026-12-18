@@ -1,11 +1,11 @@
 {
-  "version": "0.2.41",
-  "notes": "Engine 0.2.41",
-  "pub_date": "2026-12-18T08:54:09.361Z",
+  "version": "0.2.42",
+  "notes": "Engine 0.2.42",
+  "pub_date": "2026-12-18T10:00:35.071Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSTG12djViM2hIU2tTT09weUZWVEczK2hKNlYyTCtLOUNrUXhTRUQyUXp3akVZRWVZM2ZNa29RbnZHMU1NQlZwWUt0cUhqWUlDcHl2MU11eEN2a0ZaVm1Nc3k1ODg1a1FVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTg0MDEyCWZpbGU6RW5naW5lXzAuMi40MV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjQxCjVBVUh1TUVxV3lKd25lcEdZRks3Z3o4dnkwMVg2RWpPSi95SW11ZWMvT1FWb1o0bWZ5MFpTM2RuVVIzekQ1ZXU3VXF4aE9KemNmM3R4SDNSK1FKN0JnPT0K",
-      "url": "https://api.github.com/repos/neelsatish/engine/releases/assets/900214306"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSTG12djViM2hIU2lUYTFiSTlFV2xBN3k1aXBYa09pbDZMYmVVQStlLzhhVzFZUW1lUXAyWE1SM3czMUIzWWE0ZDQrTXRqeFFQK2xSSUJnYVh1MUhvaHpYa0hSMHh2NGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NTg3OTgwCWZpbGU6RW5naW5lXzAuMi40Ml94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjQyClhXZ1Z1RzV4QTBDYkhad1I1c05CNGh0N0UwczcwMmFhNFViNk1MUzZ6WGZFa1k5OGMvS3NneER4eWJQZzNIeU9uaVNqY0FOZWNnMXNWL2RhS1hJekJRPT0K",
+      "url": "https://api.github.com/repos/neelsatish/engine/releases/assets/900458961"
     }
   }
 }
