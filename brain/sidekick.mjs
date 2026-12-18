@@ -73,7 +73,7 @@ import { createMcp, createMcpTools } from './mcp.mjs';
 import { createGoogle, createGoogleTools, fromWindowTitle } from './google.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
-import { instantCommand, isBrowserFront } from './instant.mjs';
+import { instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps } from './instant.mjs';
 import { createGpuPointer, firstSize as gpuSize } from './gpupoint.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
@@ -677,7 +677,7 @@ const gpuPointer = createGpuPointer({ log: (k, d) => logLine(k, d), onChange: ()
   try { menu(); } catch {}
 } });
 process.on('exit', () => gpuPointer.shutdown());
-const { tools, hands, whereNow, frontData, frontBounds, ink, nextTurn, look } = createTools({
+const { tools, hands, whereNow, frontData, frontBounds, ink, nextTurn, adoptLook, look } = createTools({
   gpu: { ready: () => gpuPointer.ready(), on: () => gpuPointer.state().on, point: (b64, what) => gpuPointer.point(b64, what) },
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, countdown: () => config.countdown !== false, showOnly: () => showOnly, pace: () => config.pace ?? 'normal', ask, openUrl, userName,
@@ -1558,7 +1558,7 @@ let lastInstant = null, instantDone = [];
 const takeInstantNote = () => { const d = instantDone; instantDone = []; return d.length ? `Done instantly since the last message, without you: ${d.join('; ')}.` : null; };
 async function runInstant(text) {
   if (process.env.ENGINE_INSTANT === '0' || config.lite) return false;
-  const cmd = instantCommand(text, { last: lastInstant });
+  let cmd = instantCommand(text, { last: lastInstant });
   if (!cmd) return false;
   // GPU mode on/off and its status are settings, not screen actions: answered here, on any platform it exists on.
   if (cmd.gpu != null || cmd.gpuStatus) {
@@ -1571,6 +1571,22 @@ async function runInstant(text) {
     ui({ kind: 'agent', e: { type: 'done' } });
     menu();
     return true;
+  }
+  // Play, pause, next song…: YouTube's own keys when it's in front, the media keys otherwise. "Play" on a YouTube
+  // video that's already playing (its "Pause (k)" button shows) does nothing, instead of pausing it.
+  if (cmd.media) {
+    const f = await within(frontData().catch(() => null), 900);
+    const r = mediaSteps(cmd.media, f);
+    if (!r) return false;
+    let { steps, label } = r;
+    if ((cmd.media === 'play' || cmd.media === 'pause') && isYouTubeFront(f)) {
+      const read = await within(hands('ui', 'front').catch(() => null), 400);
+      if (mediaState(read?.controls) === (cmd.media === 'play' ? 'playing' : 'paused')) {
+        steps = [];
+        label = cmd.media === 'play' ? 'left the video playing (it already was)' : 'left the video paused (it already was)';
+      }
+    }
+    cmd = { ...cmd, steps, label };
   }
   // A click found by the on-device pointer: only while GPU mode is ready, unless it's words to click by (below).
   if (cmd.needsGpu && !cmd.words && !gpuPointer.ready()) return false;
@@ -1588,7 +1604,7 @@ async function runInstant(text) {
         if (!gpuPointer.ready() || !/^Step 1: (no visible text|no control)|appears \d+ times/.test(String(e?.message ?? e))) throw e;
         await tool('act_in_app').execute({ target: 'front', steps: cmd.steps }, ctx);
       }
-    } else await tool('act_in_app').execute({ target: 'front', steps: cmd.steps }, ctx);
+    } else if (cmd.steps.length) await tool('act_in_app').execute({ target: 'front', steps: cmd.steps }, ctx);
   } catch (e) {
     // Not installed, no such window, refused: the model takes the request as usual and can say why.
     logLine('instant_failed', { turn, did: cmd.label, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) });
@@ -1740,6 +1756,7 @@ async function runOperatorLane(text) {
   const pre = takeAhead(text);
   // Its lines may click by #N: the window's controls are read again for this request (same numbers if unchanged).
   if (pre && reader) await within(reader.execute({ target: 'front' }).catch(() => null), 300);
+  if (pre) adoptLook();
   const ctl = new AbortController();
   controller = ctl; busy = true; menu();
   const system = operatorSystem(userName, { pointer: gpuPointer.ready() });

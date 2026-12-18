@@ -5,7 +5,11 @@
 //   scroll up|down [N times | a little | a lot | more]     act_in_app scroll (N wheel notches, default 5)
 //   scroll up|down [half a | a | N] page(s) · page up|down  act_in_app key pageup/pagedown (half a page: 3 notches)
 //   scroll to the top|bottom                               act_in_app scroll to_end
-//   next tab · previous tab                                ctrl+tab · ctrl+shift+tab
+//   next tab · previous tab · switch tabs                  ctrl+tab · ctrl+shift+tab
+//   go to tab 3 · close this tab · reopen the closed tab   ctrl+3 · ctrl+w · ctrl+shift+t (browser only)
+//   alt tab · switch back · go back to the last app         alt+tab
+//   play · pause the video · resume the music · next song   media: k/m/f/shift+n/j/l on YouTube, else the media keys
+//   mute the video · full screen · skip ahead · rewind     (YouTube only; anything else goes to the model)
 //   zoom in · zoom out · undo                              cmd+= · cmd+- · cmd+z (ctrl off macOS)
 //   go back · go forward · reload · new tab · find         browser only (the front app must be a browser)
 //   press <keys>                                           act_in_app key ("press control shift t")
@@ -42,6 +46,40 @@ export const BROWSERS = new Set(['chrome', 'google chrome', 'msedge', 'edge', 'm
   'opera', 'vivaldi', 'chromium', 'arc', 'zen', 'zen browser', 'librewolf', 'waterfox', 'floorp', 'thorium', 'safari', 'orion', 'dia', 'comet']);
 /** Is the front window (hands' `front`: { app, exe?, url? }) a web browser? A page address means yes. */
 export const isBrowserFront = (f) => !!f && (!!f.url || [f.exe, f.app].some((n) => BROWSERS.has(String(n ?? '').toLowerCase().replace(/\.exe$/, ''))));
+
+const ORD = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8 };
+const MEDIA = '(?:video|music|song|track|it|this|that|playback|audio|podcast|movie|show|episode|stream|youtube|spotify|clip)';
+/** YouTube (not YouTube Music, which has other keys) in the front window? front: hands' `front` ({ url?, title? }). */
+export const isYouTubeFront = (f) => !!f && !/music\.youtube/i.test(f.url ?? '') && (/(^|\.|\/)(youtube\.com|youtu\.be)/i.test(f.url ?? '') || / - YouTube(?: - |$)/.test(f.title ?? ''));
+/**
+ * A media command ({ media } from instantCommand) as keys for the front window, or null (the model does it).
+ * YouTube's own keys when it's in front (exact: they act on that video); the system media keys otherwise (they go to
+ * whatever is playing: another tab, Spotify).
+ */
+export function mediaSteps(kind, front) {
+  const yt = isYouTubeFront(front);
+  const k = (key, label) => ({ steps: [{ do: 'key', key }], label });
+  switch (kind) {
+    case 'play': return yt ? k('k', 'played the video') : k('playpause', 'pressed play');
+    case 'pause': return yt ? k('k', 'paused the video') : k('playpause', 'pressed pause');
+    case 'next': return yt ? k('shift+n', 'went to the next video') : k('nexttrack', 'skipped to the next track');
+    case 'previous': return k('prevtrack', 'went to the previous track');
+    case 'mute': return yt ? k('m', 'toggled the video\'s sound') : null;
+    case 'fullscreen': return yt ? k('f', 'toggled full screen') : null;
+    case 'ahead': return yt ? k('l', 'skipped ahead 10 seconds') : null;
+    case 'back': return yt ? k('j', 'went back 10 seconds') : null;
+    default: return null;
+  }
+}
+/** From the front window's controls: 'playing' (a "Pause (k)" button shows), 'paused' ("Play (k)"), or null. */
+export function mediaState(controls) {
+  for (const c of controls ?? []) {
+    const l = String(c?.label ?? '');
+    if (/^Pause\b.*\(k\)$/i.test(l)) return 'playing';
+    if (/^Play\b.*\(k\)$/i.test(l)) return 'paused';
+  }
+  return null;
+}
 
 /** The words as a person said them, without politeness, punctuation at the end or extra spaces. */
 export function cleanPhrase(text) {
@@ -119,6 +157,31 @@ export function instantCommand(text, { platform = process.platform, last = null,
   if ((m = /^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev|last)\s+tab$/i.exec(t))) {
     return /next/i.test(m[1]) ? key('ctrl+tab', 'went to the next tab') : key('ctrl+shift+tab', 'went to the previous tab');
   }
+  if (/^(?:switch|change|swap)\s+(?:the\s+)?tabs?$/i.test(t)) return key('ctrl+tab', 'went to the next tab');
+  if ((m = /^(?:(?:go|switch|jump)\s+to\s+|open\s+)?(?:the\s+)?(?:(first|second|third|fourth|fifth|sixth|seventh|eighth)\s+tab|tab\s+(?:number\s+)?([1-8]|one|two|three|four|five|six|seven|eight))$/i.exec(t))) {
+    const n = m[1] ? ORD[m[1].toLowerCase()] : num(m[2]);
+    return key(`cmd+${n}`, `went to tab ${n}`, true);
+  }
+  if (/^close\s+(?:this|the|that|current|the\s+current)?\s*tab$/i.test(t)) return key('cmd+w', 'closed the tab', true);
+  if (/^(?:re-?open|bring\s+back|undo\s+closing|restore)\s+(?:the\s+|that\s+)?(?:last\s+)?(?:closed\s+)?tab$/i.test(t)) return key('cmd+shift+t', 'reopened the closed tab', true);
+  if (!mac && /^(?:alt[\s-]*tab|switch\s+(?:back|windows|apps)|(?:go\s+back|switch(?:\s+back)?)\s+to\s+(?:the\s+)?(?:last|previous|other)\s+(?:app|window|one)|(?:the\s+)?(?:previous|last|other)\s+(?:app|window))$/i.test(t)) {
+    return key('alt+tab', 'switched to the last window');
+  }
+  // Play, pause, next song…: keys picked for the front window at run time (mediaSteps). A bare "stop" is Engine's
+  // own stop, and "play Despacito" is a search: neither is one of these.
+  const media = (kind, label) => ({ media: kind, label, browserOnly: false });
+  if ((m = new RegExp(`^(play|resume|unpause|continue|pause|stop)(?:\\s+(?:playing\\s+)?(?:the|this|that|my)?\\s*(${MEDIA}))?$`, 'i').exec(t))) {
+    const v = m[1].toLowerCase();
+    if (!m[2] && (v === 'stop' || v === 'continue')) return null;
+    return /pause|stop/.test(v) ? media('pause', 'paused') : media('play', 'played');
+  }
+  if (/^play\s*\/\s*pause$/i.test(t)) return media('play', 'played');
+  if (new RegExp(`^(?:play\\s+)?(?:the\\s+)?next\\s+(?:video|song|track|one|episode)$|^skip\\s+(?:this\\s+|the\\s+)?(?:song|track|video|episode)$`, 'i').test(t)) return media('next', 'next');
+  if (/^(?:play\s+)?(?:the\s+)?(?:previous|last)\s+(?:song|track|video|episode)$/i.test(t)) return media('previous', 'previous');
+  if (new RegExp(`^(?:mute|unmute)\\s+(?:the\\s+|this\\s+)?(?:video|youtube|sound|audio)$`, 'i').test(t)) return media('mute', 'mute');
+  if (/^(?:(?:make\s+(?:it|this|the\s+video)|put\s+(?:it|this|the\s+video)\s+(?:in|on))\s+)?(?:go\s+)?full\s*-?\s*screen(?:\s+(?:it|this|the\s+video|this\s+video))?$|^(?:exit|leave|close)\s+full\s*-?\s*screen$/i.test(t)) return media('fullscreen', 'full screen');
+  if (/^(?:skip|jump)\s+(?:ahead|forward)(?:\s+(?:10|ten)\s+seconds)?$|^fast[\s-]+forward$/i.test(t)) return media('ahead', 'ahead');
+  if (/^(?:rewind|(?:skip|go|jump)\s+back(?:wards?)?\s+(?:10|ten)\s+seconds|skip\s+back(?:wards?)?)$/i.test(t)) return media('back', 'back');
   if ((m = /^zoom\s+(in|out)$/i.exec(t))) return key(m[1].toLowerCase() === 'in' ? 'cmd+=' : 'cmd+-', `zoomed ${m[1].toLowerCase()}`);
   if (/^undo(?:\s+(?:that|it|this))?$/i.test(t)) return key('cmd+z', 'undid the last change');
   // Browser shortcuts: these keys mean other things in other apps (ctrl+r is Reply in Outlook), so browsers only.

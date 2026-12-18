@@ -1,7 +1,7 @@
 // Instant commands (instant.mjs): the phrases that run without a model, and the ones that must still go to it.
 // Run: npm test
 import assert from 'node:assert/strict';
-import { REPEAT_MS, cleanPhrase, instantCommand, isBrowserFront, parseKeys } from '../instant.mjs';
+import { REPEAT_MS, cleanPhrase, instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps, parseKeys } from '../instant.mjs';
 
 const win = (text, o = {}) => instantCommand(text, { platform: 'win32', ...o });
 const mac = (text, o = {}) => instantCommand(text, { platform: 'darwin', ...o });
@@ -99,5 +99,35 @@ assert.equal(isBrowserFront({ app: 'Safari' }), true);
 assert.equal(isBrowserFront({ app: 'Some App', url: 'https://x.com' }), true);
 assert.equal(isBrowserFront({ app: 'Outlook', exe: 'olk' }), false);
 assert.equal(isBrowserFront(null), false);
+
+// Media: play, pause, next…, keys picked for the front window.
+for (const [p, kind] of [['Play the video.', 'play'], ['play', 'play'], ['resume the music', 'play'], ['pause', 'pause'], ['pause the video', 'pause'], ['stop the video', 'pause'],
+  ['next song', 'next'], ['skip this song', 'next'], ['previous track', 'previous'], ['mute the video', 'mute'], ['full screen it', 'fullscreen'], ['skip ahead', 'ahead'], ['rewind', 'back']]) {
+  assert.equal(win(p)?.media, kind, p);
+}
+// "stop" is Engine's stop, "play Despacito" a search, "mute me" Discord's mic, "go forward" the browser's.
+for (const p of ['stop', 'continue', 'play Despacito', 'mute me']) assert.equal(win(p)?.media, undefined, p);
+assert.deepEqual(win('go forward').steps, [{ do: 'key', key: 'alt+right' }]);
+const yt = { url: 'https://www.youtube.com/watch?v=abc', title: 'A video - YouTube - Opera' };
+assert.equal(isYouTubeFront(yt), true);
+assert.equal(isYouTubeFront({ title: 'A video - YouTube - Google Chrome' }), true);
+assert.equal(isYouTubeFront({ url: 'https://music.youtube.com/watch?v=abc' }), false);
+assert.equal(isYouTubeFront({ app: 'Spotify', title: 'Spotify Premium' }), false);
+assert.deepEqual(mediaSteps('play', yt).steps, [{ do: 'key', key: 'k' }]);
+assert.deepEqual(mediaSteps('next', yt).steps, [{ do: 'key', key: 'shift+n' }]);
+assert.deepEqual(mediaSteps('play', { app: 'Spotify' }).steps, [{ do: 'key', key: 'playpause' }]);
+assert.deepEqual(mediaSteps('next', null).steps, [{ do: 'key', key: 'nexttrack' }]);
+assert.equal(mediaSteps('mute', { app: 'Spotify' }), null);
+assert.equal(mediaState([{ role: 'button', label: 'Pause (k)' }]), 'playing');
+assert.equal(mediaState([{ role: 'button', label: 'Play (k)' }]), 'paused');
+assert.equal(mediaState([{ label: 'Play' }]), null);
+
+// Tabs and windows.
+assert.deepEqual(win('switch tabs').steps, [{ do: 'key', key: 'ctrl+tab' }]);
+assert.deepEqual(win('go to tab 3').steps, [{ do: 'key', key: 'cmd+3' }]);
+assert.deepEqual(win('the second tab').steps, [{ do: 'key', key: 'cmd+2' }]);
+assert.equal(win('close this tab').browserOnly, true);
+assert.deepEqual(win('reopen the closed tab').steps, [{ do: 'key', key: 'cmd+shift+t' }]);
+for (const p of ['alt tab', 'Alt-Tab', 'switch back', 'go back to the last app', 'the previous window']) assert.deepEqual(win(p)?.steps, [{ do: 'key', key: 'alt+tab' }], p);
 
 console.log('instant: ok');

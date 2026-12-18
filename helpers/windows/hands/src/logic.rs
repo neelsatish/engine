@@ -496,6 +496,13 @@ fn key_alias(k: &str) -> Option<&'static str> {
         "back" => "backspace",
         "del" | "forwarddelete" => "delete",
         "ins" => "insert",
+        "playpause" | "play_pause" | "mediaplaypause" | "media_play_pause" | "play/pause" => "playpause",
+        "nexttrack" | "next_track" | "medianext" | "media_next" => "nexttrack",
+        "prevtrack" | "previoustrack" | "prev_track" | "mediaprev" | "media_prev" | "mediaprevious" => "prevtrack",
+        "stopmedia" | "mediastop" | "media_stop" => "mediastop",
+        "volumemute" | "volume_mute" => "volumemute",
+        "volumeup" | "volume_up" => "volumeup",
+        "volumedown" | "volume_down" => "volumedown",
         _ => return None,
     })
 }
@@ -525,6 +532,14 @@ pub fn vk(name: &str) -> Option<u16> {
         "end" => 0x23,
         "pageup" => 0x21,
         "pagedown" => 0x22,
+        // Media keys: they go to whatever is playing (a browser tab, Spotify), not only the front window.
+        "volumemute" => 0xAD,
+        "volumedown" => 0xAE,
+        "volumeup" => 0xAF,
+        "nexttrack" => 0xB0,
+        "prevtrack" => 0xB1,
+        "mediastop" => 0xB2,
+        "playpause" => 0xB3,
         "=" => 0xBB,
         "-" => 0xBD,
         "/" => 0xBF,
@@ -542,7 +557,7 @@ pub fn vk(name: &str) -> Option<u16> {
 
 /// Keys that need the "extended" flag when sent (arrows and the block above them).
 pub fn is_extended(vk: u16) -> bool {
-    (0x21..=0x28).contains(&vk) || vk == 0x2D || vk == 0x2E
+    (0x21..=0x28).contains(&vk) || vk == 0x2D || vk == 0x2E || (0xAD..=0xB3).contains(&vk)
 }
 
 /// A combo's parts, lower case, with aliases spelled out: "Cmd + *" → ["cmd", "shift", "8"].
@@ -961,6 +976,7 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("unknown keys fail", parse_combo("cmd+banana").is_none() && parse_combo("").is_none()),
         ("several keys at once, modifiers first", parse_keys("w+d") == Some(vec![0x57, 0x44]) && parse_keys("space+shift+w") == Some(vec![0x10, 0x20, 0x57]) && parse_keys("ctrl+shift+a") == Some(vec![0x11, 0x10, 0x41])),
         ("a modifier alone can be held; unknown or empty fails", parse_keys("shift") == Some(vec![0x10]) && parse_keys("w+banana").is_none() && parse_keys("").is_none() && parse_keys("a+a") == Some(vec![0x41])),
+        ("media keys: play/pause, tracks, volume (extended)", parse_keys("playpause") == Some(vec![0xB3]) && parse_keys("media_next") == Some(vec![0xB0]) && parse_keys("volumemute") == Some(vec![0xAD]) && is_extended(0xB3) && !is_extended(0x41)),
         ("terminals and password apps are hands-off", hands_off("cmd") == Some("Command Prompt") && hands_off("WindowsTerminal").is_some() && hands_off("KeePassXC").is_some()),
         ("everyday apps aren't", hands_off("notepad").is_none() && hands_off("msedge").is_none()),
         ("a guess a few pixels off fits the square", fit_box(&img, 100, 60, Rect::new(25.0, 5.0, 20.0, 20.0), 0) == Some(Rect::new(30.0, 10.0, 20.0, 20.0))),
