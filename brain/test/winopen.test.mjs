@@ -3,11 +3,12 @@
 // "Unable to find application" for the open tool's message, with or without an app to open a link in.
 import assert from 'node:assert/strict';
 import { winOpen } from '../tools.mjs';
-import { WIN_OPEN, WIN_OPEN_ENCODED, nameKey, siteFor } from '../winapps.mjs';
+import { WIN_OPEN, WIN_OPEN_ENCODED, appFirst, nameKey, siteFor } from '../winapps.mjs';
 
 assert.equal(nameKey('Rusty Files'), nameKey('RustyFiles'), 'spaces and case are ignored');
 assert.equal(nameKey('Opera GX'), 'operagx');
 assert.equal(siteFor('YouTube'), 'https://www.youtube.com');
+assert.equal(appFirst('Claude'), true); assert.equal(appFirst('Chat GPT'), true); assert.equal(appFirst('YouTube'), false);
 assert.equal(siteFor('you tube'), 'https://www.youtube.com', 'a name heard as two words');
 assert.equal(siteFor('Google Docs'), 'https://docs.google.com');
 assert.equal(siteFor('Spotify'), null, 'apps that are also sites stay apps');

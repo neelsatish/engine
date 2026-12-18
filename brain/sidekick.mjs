@@ -53,7 +53,7 @@ import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
-import { createEarlyVoice, isCommand, sameWords } from './voicecmd.mjs';
+import { createEarlyVoice, fixName, isCommand, sameWords } from './voicecmd.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, wantsLook } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
@@ -1389,7 +1389,11 @@ const logLine = (kind, data) => {
 setHandsLog(logLine);
 warmHands();
 // Esc pressed twice anywhere (the helper's keyboard watch, Windows): stop whatever Engine is doing, like Stop.
-setHandsEvents((e) => { if (e?.ev === 'esc2' && (busy || liveCall.open)) onMenu('stop', 'esc2'); });
+setHandsEvents((e) => {
+  if (e?.ev !== 'esc2') return;
+  if (busy || liveCall.open) onMenu('stop', 'esc2');
+  else if (sessionOn) { logLine('continuous_off', { why: 'esc2' }); send({ type: 'session', on: false }); } // nothing running: Esc twice ends listening
+});
 
 // ---------- problems ----------
 // Every error someone sees is worded by errors.mjs: one short line. The raw error goes to the log (scrubbed) and is
@@ -2639,7 +2643,7 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, speed: { pace: ['quick', 'normal', 'easy'].includes(config.pace) ? config.pace : 'normal', countdown: config.countdown !== false, captions: config.captions !== false, gpu: gpuPanel() }, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },  sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, speed: { pace: ['quick', 'normal', 'easy'].includes(config.pace) ? config.pace : 'normal', countdown: config.countdown !== false, captions: config.captions !== false, continuous: VOICE_OK ? continuous() : null, gpu: gpuPanel() }, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK },  sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     // The latest error anyone saw, for Copy last error.
@@ -2717,13 +2721,14 @@ function onVoice(m) {
   // voice stops. What's said then runs after it, unless it's a stop or a change of mind (onTalked).
   else if (m.type === 'voice_state' && m.state === 'listening') { early.listening(); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
   else if (m.type === 'voice_session') onSession(m.on === true);
-  else if (m.type === 'voice_partial' && typeof m.text === 'string') early.partial(m.text);
+  else if (m.type === 'voice_partial' && typeof m.text === 'string') early.partial(fixName(m.text));
   else if (m.type === 'voice_state' && m.state === 'processing') { frontSoon = { at: Date.now(), p: whereNow() }; early.released(); }
   else if (m.type === 'voice' && m.text?.trim()) {
+    m = { ...m, text: fixName(m.text) }; // "Enjin", "Anjin", "Hi Anton": the recogniser's ways of hearing "Engine"
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
     wordsAt = Date.now();
-    if (m.session) onSessionSpoken(m.text.trim(), m.area); else onTalked(m.text.trim(), m.area);
+    if (m.session) onSessionSpoken(m.text.trim(), m.area); else { onTalked(m.text.trim(), m.area); continueListening('take'); }
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
   else if (m.type === 'voice_ready') { micPick(); liveCall.hangUp('helper'); voiceConfig(); } // a restarted helper has no call mic and none of the settings (the live mode among them)
@@ -2735,6 +2740,7 @@ function onVoice(m) {
       if (m.message) problem('hearing', `live_mic: ${m.message}`);
       return liveCall.fail(m.reason === 'permission' ? 'mic_permission' : 'mic', m.reason);
     }
+    if (m.code === 'nothing_heard') continueListening('tap');
     if (m.code === 'nothing_heard' && snap) { snap.waitingVoice = false; return; }
     if (m.code === 'model_missing') startVoiceDownload();
     else if (m.code === 'permission' && !MAC) {
@@ -2990,6 +2996,7 @@ async function onMenu(id, via) {
   else if (id === 'countdown') { config.countdown = config.countdown === false; saveConfig(); menu(); }
   else if (id === 'gpupointer' && gpuPointer.supported) say(setGpuMode(!config.gpuPointer), 'happy');
   else if (id === 'captions') { config.captions = config.captions === false; saveConfig(); menu(); }
+  else if (id === 'continuous') { config.continuous = !continuous(); saveConfig(); if (!config.continuous && sessionOn) send({ type: 'session', on: false }); menu(); }
   else if (id === 'update') checkUpdates(true);
   else if (id === 'install_update') installUpdate();
   else if (id === 'login') setLogin(!login.on);
@@ -3080,6 +3087,18 @@ const early = createEarlyVoice({
 // and each thing said is its own take. While it's on, the screen feed runs (a fresh look is always at hand) and Engine
 // stops listening only while it speaks (session_hold), so they can add to or change what they asked while it works.
 let sessionOn = false, sessionHoldTimer = null;
+// Continuous mode (Neel, 2026-12-18: "I click the bind and I step back and use Engine as my mouse, like Skydive. Just
+// keep asking it to do stuff"): after any press of the talk keys, the listening session goes on by itself, so what
+// comes next needs no key. Double-tap, Esc twice, "stop listening" or the panel's switch ends it. config.continuous =
+// false turns it off.
+const continuous = () => config.continuous !== false;
+function continueListening(why) {
+  if (!continuous() || sessionOn || !VOICE_OK || !config.voice || liveCall.open) return;
+  logLine('continuous_on', { why });
+  send({ type: 'session', on: true });
+}
+// "Stop listening", "that's all", "go to sleep": the session ends (said in it).
+const STOP_LISTENING = /^(?:(?:ok(?:ay)?|engine|hey engine|thanks|thank you)[,.!\s]+)*(?:stop listening|you can stop listening|that's all|that is all|that's it for now|go to sleep|i'm done|i am done|we're done|done for now|stop continuous(?: mode)?|turn off continuous(?: mode)?|exit continuous(?: mode)?)(?:[,.!\s]+(?:thanks|thank you|engine))*[.!]*$/i;
 // The live screen feed (Neel, 2026-12-17: "live stream my screen to Engine"): on whenever Engine runs, not just in a
 // listening session or a Live call, so every look (the operator's, the agent's first) is the newest frame with no
 // capture to wait for. The helper checks the front window about every 400 ms and sends a frame only when it changed.
@@ -3111,6 +3130,7 @@ async function onSessionSpoken(text, area) {
     cancelHands(); interruptQuietly('redirect');
     return onSpoken(text, area, { interrupt: true });
   }
+  if (STOP_LISTENING.test(text.trim())) { early.final(''); logLine('continuous_off', { why: 'said' }); send({ type: 'session', on: false }); return; }
   let verdict = forMe(text, { name: lookName(), wake: wakeName(config) });
   if (verdict === 'ask') {
     const t0 = Date.now();
@@ -3257,6 +3277,8 @@ async function onGuide(m) {
   else if (m.type === 'ob_brain') obBrain(m);
   else if (m.type === 'ob_lite') { config.lite = !!m.on; saveConfig(); agentStale = true; menu(); obState(); }
   else if (m.type === 'ob_autolisten') { config.autoListen = !!m.on; saveConfig(); menu(); obState(); }
+  // The pill's round button in continuous mode: stop listening (the mode stays on for the next press).
+  else if (m.type === 'continuous' && m.on === false) { if (sessionOn) { logLine('continuous_off', { why: String(m.via ?? 'overlay') }); send({ type: 'session', on: false }); } }
   else if (m.type === 'ob_wake' && WAKE_OK) { config.wakeWord = !!m.on; saveConfig(); agentStale = true; voiceConfig(); menu(); obState(); }
   else if (m.type === 'ob_voice_model') getVoiceModel();
   else if (m.type === 'set_keys') {

@@ -20,7 +20,7 @@ import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeat
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
-import { WIN_OPEN_ENCODED, siteFor } from './winapps.mjs';
+import { WIN_OPEN_ENCODED, appFirst, siteFor } from './winapps.mjs';
 import { POINT_PX as GPU_POINT_PX } from './gpupoint.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
@@ -1232,12 +1232,13 @@ A drawing stays until the user clears it or the window changes; your next drawin
       name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").' + (canFinish ? ` ${DONE_NOTE}` : ''),
       parameters: z.object({ target: z.string(), app: z.string().optional(), done: z.boolean().optional() }),
       execute: async ({ target, app, done: last = false }) => {
-        let t = String(target).trim();
+        let t = String(target).trim(), site = null;
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
         if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(t) && !/\.app$/i.test(t)) t = `https://${t}`;
         // A site said by name ("YouTube", "Gmail") is its web address, not an app that isn't installed.
-        else if (siteFor(t)) t = siteFor(t);
+        // Claude and ChatGPT on Windows: their desktop app if it's installed, the site if not (below).
+        else if (siteFor(t)) { site = siteFor(t); if (!(process.platform === 'win32' && appFirst(t))) t = site; }
         const isFile = /^[~/.]/.test(t) && await fs.stat(expand(t)).then((s) => s.isFile() && (s.mode & 0o111) !== 0, () => false);
         allowed(checkOpen(t, HOME, { executable: isFile }));
         agentChangesScreen();
@@ -1247,7 +1248,10 @@ A drawing stays until the user clears it or the window changes; your next drawin
         let r;
         const inApp = app && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', String(app)] : [];
         if (process.platform === 'darwin') r = await run('open', isUrl || isPath ? [...inApp, isPath ? expand(t) : t] : ['-a', t]);
-        else if (process.platform === 'win32') r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
+        else if (process.platform === 'win32') {
+          r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
+          if (r.err && site && t !== site) { t = site; r = await winOpen(t, ''); }
+        }
         // Linux: links and files go to xdg-open; a plain name is an app, found by its .desktop file.
         else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
         else r = await openLinuxApp(t);
