@@ -29,6 +29,9 @@ export const JOB_PATTERNS = {
     /\b(run|execute)\s+(?:the\s+|my\s+|this\s+|a\s+)?(?:\w+\s+)?(?:command|script|tests?|build|code|program)\b/i,
     /\b(stack ?trace|traceback|syntax error|compile error|segfault|npm|pnpm|yarn|pip|brew install|cargo|git|docker|kubectl|python|typescript|javascript|swift|rust|golang|json|yaml|dockerfile|makefile|bash|zsh|ssh|curl|sudo|chmod)\b/i,
     /\b(rename|move|delete|organi[sz]e|sort|tidy|clean up|zip|unzip|copy)\b[^.?!]{0,40}\b(files?|folders?|downloads|directory|directories)\b/i,
+    // 3D modeling in Blender is Python run in it (blender.mjs): a coding job for the strongest model.
+    /\b(blender|3d (model|modell?ing|scene|print)|low.?poly|high.?poly|geometry nodes|bmesh|bpy|subdivision surface|retopo(logy)?)\b/i,
+    /\b(model|sculpt|render|rig)\b[^.?!]{0,40}\bin (blender|3d)\b/i,
   ],
   draw: [/\b(draw|diagram|sketch|flow ?chart|mind ?map|infographic|timeline|bar chart|pie chart|line graph|illustrate|visuali[sz]e|plot)\b/i],
   web: [
@@ -75,7 +78,7 @@ export function wantsLook(text) {
 // The tools that mean a job of that kind is under way (so a follow-up shortly after stays on the same model).
 const TOOL_KIND = {
   act_in_app: 'computer', read_window: 'computer', list_windows: 'computer', take_screenshot: 'computer',
-  write_file: 'code', run_command: 'code',
+  write_file: 'code', run_command: 'code', blender: 'code',
   send_agent: 'agents', draw: 'draw', web_search: 'web', web_fetch: 'web',
 };
 export const kindOfTool = (name) => TOOL_KIND[name] ?? null;

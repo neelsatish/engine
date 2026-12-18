@@ -72,6 +72,7 @@ import { aboutEngine } from './about.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { createGoogle, createGoogleTools, fromWindowTitle } from './google.mjs';
 import { createClaudeProjectTools, createClaudeProjects, wantsClaudeProject } from './claudeprojects.mjs';
+import { createBlender, createBlenderTools, isBlender } from './blender.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps } from './instant.mjs';
@@ -757,6 +758,14 @@ const claudeProjects = createClaudeProjects({
   },
 });
 tools.push(...createClaudeProjectTools({ projects: claudeProjects, ask, userName }));
+// Blender (blender.mjs): models are built in the open Blender by running Python in it, through a small bridge in
+// Blender's startup scripts (set up here for every Blender found, so it's ready the next time Blender starts).
+const blender = createBlender({ dataDir: DATA_DIR, front: () => frontData(), log: (kind, data) => logLine(kind, data) });
+blender.install().catch(() => {});
+tools.push(...createBlenderTools({
+  blender, ask, isYes, userName,
+  allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow,
+}));
 let requestNo = 0; // the request being answered (nextTurn), for holdAfterLaunch
 holdAfterLaunch(tools, () => requestNo);
 // Every call's outcome in the log and a stop for loops (loopguard.mjs), for Classic and Live alike.
@@ -838,6 +847,7 @@ function anim(name, args = {}) {
     case 'add_connection': return { tool: 'web', variant: 'fetch', label: 'connecting', detail: String(args.name ?? args.import_from ?? 'an app').slice(0, 24) };
     case 'connection_tools': return { tool: 'read', variant: 'search', label: 'checking', detail: String(args.server ?? '').slice(0, 24) };
     case 'use_connection': return { tool: 'web', variant: 'fetch', label: 'using', detail: String(args.server ?? '').slice(0, 24) };
+    case 'blender': return args.action === 'run' ? { tool: 'write', variant: 'edit', label: 'building', detail: String(args.what || 'in Blender').slice(0, 24) } : { tool: 'read', variant: args.action === 'guide' ? 'file' : 'search', label: args.action === 'guide' ? 'reading' : 'checking', detail: args.action === 'guide' ? 'Blender guide' : 'Blender' };
     case 'google_connect': return { tool: 'web', variant: 'fetch', label: 'connecting', detail: 'Google' };
     case 'claude_project': return args.action === 'send' ? { tool: 'web', variant: 'fetch', label: 'messaging', detail: String(args.to || 'main thread').slice(0, 24) } : { tool: 'read', variant: 'search', label: 'checking', detail: 'Claude projects' };
     case 'google_doc': case 'google_sheet': {
@@ -911,9 +921,9 @@ const livePrompt = (context = '', { live = false } = {}) => {
   const facts = pickFacts(context, 40), total = listFacts().length;
   if (!live) lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
-  const gdocs = google.liveText(frontTitle(frontNow)), cprojects = claudeProjects.liveText();
+  const gdocs = google.liveText(frontTitle(frontNow)), cprojects = claudeProjects.liveText(), blend = blender.liveText(frontNow);
   const turn = `Live state (current as of this moment):
-${frontNow ? `${frontNow}\n` : ''}${gpuPointer.supported && config.gpuPointer ? `- GPU mode: ${gpuPointer.ready() ? "on: act_in_app's click_on finds things on screen by description, with no screenshot" : 'starting (click_on not ready yet)'}\n` : ''}${crewLine()}${gdocs ? `${gdocs}\n` : ''}${cprojects}\n${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
+${frontNow ? `${frontNow}\n` : ''}${gpuPointer.supported && config.gpuPointer ? `- GPU mode: ${gpuPointer.ready() ? "on: act_in_app's click_on finds things on screen by description, with no screenshot" : 'starting (click_on not ready yet)'}\n` : ''}${crewLine()}${gdocs ? `${gdocs}\n` : ''}${blend ? `${blend}\n` : ''}${cprojects}\n${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${live ? LIVE_VOICE_LINE() : VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? `; ${circleHow()}` : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Engine app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -1781,6 +1791,8 @@ async function runOperatorLane(text) {
   if (await googleFront()) { logLine('operator_skip', { why: 'google' }); return false; }
   // "Tell my main thread …": a message for a Claude project goes through its tool, never by clicking.
   if (wantsClaudeProject(text)) { logLine('operator_skip', { why: 'claude_project' }); return false; }
+  // Blender in front: models are built by running Python in it (blender.mjs); clicking through its menus rarely works.
+  if (isBlender(await within(frontData().catch(() => null), 300))) { logLine('operator_skip', { why: 'blender' }); return false; }
   const route = await operatorRoute().catch(() => null);
   const act = tools.find((t) => t.name === 'act_in_app'), opener = tools.find((t) => t.name === 'open'), reader = tools.find((t) => t.name === 'read_window');
   if (!route || !act || !opener) return false;

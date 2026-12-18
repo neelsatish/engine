@@ -639,3 +639,32 @@ export function checkMcpCall({ name, annotations } = {}) {
   if (a.readOnlyHint === true) return verdict(SAFE);
   return { ...verdict(ASK, "The server doesn't say it only reads."), always: false };
 }
+
+// ---------- Blender (blender.mjs) ----------
+// Python run in the user's open Blender. The bridge inside Blender also runs it with a cut-down set of builtins and
+// imports (no open, exec, eval, and only modeling modules), so this is the first of two checks, not the only one.
+export const BLENDER_MODULES = ['bpy', 'bmesh', 'mathutils', 'bpy_extras', 'math', 'random', 'colorsys', 'itertools', 'functools', 'collections', 'statistics', 'json', 're', 'string', 'dataclasses', 'typing', 'enum', 'copy', 'operator', 'heapq', 'bisect', 'fractions', 'decimal', 'time'];
+const BLENDER_BLOCK = [
+  [/\b(?:open|exec|eval|compile|execfile|breakpoint|input)\s*\(/, 'it opens files or runs code from text'],
+  [/__(?:import|builtins|subclasses|globals|code|loader|spec|getattribute|class|bases|mro|dict)__/, 'it reaches into Python\'s internals'],
+  [/\b(?:getattr|setattr|delattr)\s*\([^)]*['"]__/, 'it reaches into Python\'s internals'],
+  [/\bbpy\.ops\.(?:script|preferences|extensions|wm\.url_open|wm\.path_open|text\.run_script|wm\.addon|wm\.app_template)/, 'it changes Blender\'s add-ons, settings or runs scripts'],
+  [/\bbpy\.utils\.(?:execfile|load_scripts|register_submodule_factory)|\.as_module\s*\(|\bdriver_namespace\b|\bbpy\.app\.translations\b/, 'it loads code from outside the request'],
+  [/\b(?:os|sys|subprocess|socket|shutil|ctypes|pathlib|urllib|http|winreg|_winapi|importlib|pickle|marshal|webbrowser|tempfile|glob|zipfile|tarfile|io|threading|multiprocessing|asyncio|requests|ftplib|smtplib|builtins)\s*\./, 'it uses the computer outside Blender (files, programs or the network)'],
+];
+const BLENDER_ASK = [
+  [/\bbpy\.ops\.wm\.(?:open_mainfile|read_homefile|read_factory_settings|revert_mainfile|quit_blender|recover_last_session|save_userpref)\b/, 'it closes or replaces the open file, so unsaved work could be lost'],
+];
+
+/** Python for the user's open Blender: SAFE, ASK (closes or swaps the file) or BLOCK, with the reason. */
+export function checkBlenderCode(code) {
+  const t = String(code ?? '');
+  if (!t.trim()) return verdict(BLOCK, 'There is no code to run.');
+  for (const m of t.matchAll(/^\s*(?:from\s+(\.*[\w.]*)\s+import|import\s+([\w.]+(?:\s*(?:as\s+\w+)?\s*,\s*[\w.]+)*))/gm)) {
+    const names = m[1] !== undefined ? [m[1]] : m[2].split(',').map((s) => s.trim().split(/\s+/)[0]);
+    for (const n of names) if (!BLENDER_MODULES.includes(n.split('.')[0])) return verdict(BLOCK, `Blender code can't import ${n || 'relative modules'}: only ${BLENDER_MODULES.slice(0, 8).join(', ')} and other modeling and math modules.`);
+  }
+  for (const [re, why] of BLENDER_BLOCK) if (re.test(t)) return verdict(BLOCK, `That Blender code was blocked: ${why}.`);
+  for (const [re, why] of BLENDER_ASK) if (re.test(t)) return verdict(ASK, `That Blender code ${why}.`);
+  return verdict(SAFE);
+}
