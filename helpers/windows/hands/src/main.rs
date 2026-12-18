@@ -13,6 +13,7 @@
 //   engine-hands ocr-find <target> <text> [all]
 //   engine-hands refine '[[x,y,w,h],…]' [window:<id>]
 //   engine-hands open <target>                an app (by name), link or file, without PowerShell (launch.rs)
+//   engine-hands raise window:<id>|app:<name>  brings that window to the front
 //   engine-hands act <json>                   {"app":"Notepad","steps":[{"do":"fill","field":"Text editor","text":"hi"}]}
 //   engine-hands serve                        stays running: one JSON array of arguments per stdin line, each
 //                                             answered by its one JSON line on stdout (no start-up per command)
@@ -335,6 +336,18 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             out(json!({ "ok": true, "matches": exact.into_iter().chain(rest).take(8).collect::<Vec<_>>() }))
         }
         "open" => out(launch::open(arg(1).unwrap_or(""))),
+        // Brings one window (window:<id>, or an app's main window) to the front: "switch to the YouTube window".
+        "raise" => {
+            let t = arg(1).unwrap_or("");
+            let Some(w) = resolve(t) else { fail(&no_window(t)) };
+            if logic::hands_off(&w.exe).is_some() {
+                fail("Blocked for safety: I never work in that app.");
+            }
+            if !win::bring_to_front(&w) {
+                fail(&format!("Windows kept {} from coming to the front. Ask the user to click its window once.", w.app));
+            }
+            out(json!({ "ok": true, "window": win_info(&w) }))
+        }
         "act" => {
             let Some(plan) = arg(1) else { fail("bad plan") };
             act::act(plan)

@@ -94,3 +94,32 @@ assert.deepEqual(doneParts('search for cats and dogs then scroll'), ['search for
   assert.deepEqual(v.final('Open YouTube and play Beta Squad and make it full screen.'), { rest: 'make it full screen.', started: ['open YouTube', 'play Beta Squad'] });
 }
 console.log('voicecmd tests: passed');
+
+// Neel's real takes (2026-12-18): a greeting the recogniser misheard, fillers, "can you …?" are still commands.
+for (const t of ['Hi Anton. Uh, can you pause this video?', 'Uh send us message.', 'Hey Engine, open YouTube', 'um, like this video']) assert.ok(isCommand(t), t);
+for (const t of ['Um, what time is it?', 'hi there', 'Hello.']) assert.ok(!isCommand(t), t);
+{
+  const { sameWords } = await import('../voicecmd.mjs');
+  assert.ok(sameWords('Hi Anton. Uh, can you pause this video?', 'can you pause this video'));
+  assert.ok(!sameWords('pause this video', 'play this video'));
+}
+{ // A greeting part is skipped, and a part that isn't clearly a command waits instead of ending early starts.
+  const ran = [];
+  const v = createEarlyVoice({ start: (x) => ran.push(x), timer: () => 1, clear: () => {} });
+  v.listening();
+  for (const p of ['Hi Anton. Open Spotify. The', 'Hi Anton. Open Spotify. The one with', 'Hi Anton. Open Spotify. The one with jazz. Then play it', 'Hi Anton. Open Spotify. The one with jazz. Then play it and']) v.partial(p);
+  assert.deepEqual(ran, ['Open Spotify.'], 'the greeting is not a part; "the one with jazz" waits');
+}
+console.log('voicecmd neel takes ok');
+{ // Re-reads that only swap words don't restart the wait: the command starts STILL_MS after the last new word.
+  let t = 0; const timers = [];
+  const ran = [];
+  const v = createEarlyVoice({ start: (x) => ran.push(x), now: () => t, timer: (f, ms) => { const h = { f, at: t + ms }; timers.push(h); return h; }, clear: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); } });
+  const tick = (ms) => { t += ms; for (const h of [...timers]) if (h.at <= t) { timers.splice(timers.indexOf(h), 1); h.f(); } };
+  v.listening();
+  v.partial('pause the video'); tick(400);
+  v.partial('pass the video'); tick(400);
+  v.partial('pause the video'); tick(100);
+  assert.deepEqual(ran, ['pause the video'], 'started 0.9 s after the words stopped growing, despite two swaps');
+}
+console.log('voicecmd swaps ok');

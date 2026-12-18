@@ -19,7 +19,7 @@ assert.deepEqual(step('key ctrl+T'), { do: 'key', key: 'ctrl+t' });
 assert.deepEqual(step('key w 2'), { do: 'key', key: 'w', hold: 2 });
 assert.deepEqual(step('scroll down 5'), { do: 'scroll', direction: 'down', amount: 5 });
 assert.deepEqual(step('drag 1 2 3 4'), { do: 'drag', x: 1, y: 2, to_x: 3, to_y: 4 });
-assert.deepEqual(step('wait 9'), { do: 'wait', seconds: 3 }, 'waits stay short');
+assert.deepEqual(step('wait 9'), { do: 'wait', seconds: 1.5 }, 'waits stay short');
 assert.deepEqual(step('open "Discord"'), { do: 'open', target: 'Discord' });
 assert.deepEqual(step('- click "OK"'), { do: 'click_text', text: 'OK' }, 'a list marker is forgiven');
 assert.deepEqual(parseOpLine('done "played it"'), { done: true });
@@ -146,3 +146,14 @@ console.log('operator ok');
   assert.deepEqual(seen, ['click the play button'], 'not a question');
 }
 console.log('operator ahead ok');
+{ // switch "words": the open window with the most of those words.
+  const { pickWindow } = await import('../operator.mjs');
+  assert.deepEqual(parseOpLine('switch "YouTube"').step, { do: 'switch', target: 'YouTube' });
+  const list = [{ id: 1, app: 'Claude', title: 'Engine — Claude' }, { id: 2, app: 'Opera GX Internet Browser', title: 'GX Corner - Opera' }, { id: 3, app: 'Opera GX Internet Browser', title: 'building a second brain - YouTube - Opera' }];
+  assert.equal(pickWindow(list, 'the YouTube window').id, 3);
+  assert.equal(pickWindow(list, 'Opera second brain').id, 3);
+  assert.equal(pickWindow(list, 'Opera').id, 2, 'a tie goes to the window nearer the front');
+  assert.equal(pickWindow(list, 'Spotify'), null);
+  assert.ok(opContent({ user: 'N', words: 'x', windows: 'Opera — YouTube' })[0].text.includes('Open windows, front first: Opera — YouTube'));
+}
+console.log('operator switch ok');
