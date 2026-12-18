@@ -609,3 +609,38 @@ console.log('safety loophole tests: passed');
   if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
   console.log('safety (read-only tree) tests: passed');
 }
+
+// Blender code (blender.mjs): modeling Python passes; anything reaching outside Blender is blocked; replacing the open
+// file asks.
+{
+  const { checkBlenderCode, SAFE, ASK, BLOCK } = await import('../safety.mjs');
+  const table = [
+    ['import bpy, bmesh\nfrom mathutils import Vector, Matrix\nimport math as m\nbm = bmesh.new()', SAFE],
+    ['col = collection("Chair")\nob = add("Seat", mesh("Seat", verts, faces), col)\nob.evaluated_get(C.evaluated_depsgraph_get())', SAFE],
+    ['n = node.inputs["Scale"]\nprint([s.name for s in node.inputs])\nphotos.append(1)', SAFE],
+    ['bpy.ops.wm.save_mainfile()\nbpy.ops.export_scene.gltf(filepath="//car.glb")', SAFE],
+    ['import os\nos.listdir(".")', BLOCK],
+    ['from subprocess import run', BLOCK],
+    ['import bpy, socket', BLOCK],
+    ['from . import x', BLOCK],
+    ['f = open("C:/Users/x/a.txt", "w")', BLOCK],
+    ['eval("1+1")', BLOCK],
+    ['exec(code)', BLOCK],
+    ['__import__("os").system("calc")', BLOCK],
+    ['().__class__.__bases__[0].__subclasses__()', BLOCK],
+    ['getattr(bpy, "__dict__")', BLOCK],
+    ['bpy.utils.execfile("x.py")', BLOCK],
+    ['bpy.ops.preferences.addon_install(filepath="x.zip")', BLOCK],
+    ['bpy.ops.wm.url_open(url="https://x")', BLOCK],
+    ['bpy.app.driver_namespace["f"] = print', BLOCK],
+    ['sys.modules["os"]', BLOCK],
+    ['', BLOCK],
+    ['bpy.ops.wm.read_homefile()', ASK],
+    ['bpy.ops.wm.open_mainfile(filepath="x.blend")', ASK],
+    ['bpy.ops.wm.quit_blender()', ASK],
+  ];
+  const bad = [];
+  for (const [code, want] of table) { const v = checkBlenderCode(code); if (v.level !== want) bad.push(`blender: ${JSON.stringify(code)} → ${v.level} (${v.reason}), wanted ${want}`); }
+  if (bad.length) { console.error(bad.join('\n')); process.exit(1); }
+  console.log('safety (blender code) tests: passed');
+}
