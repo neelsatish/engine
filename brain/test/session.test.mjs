@@ -9,6 +9,9 @@ for (const t of ['yeah', 'okay', 'um', 'thanks', '', 'no way'])
   assert.equal(forMe(t), 'no', t);
 for (const t of ['I told him we would be there by five', 'what do you think about the game last night'])
   assert.equal(forMe(t), 'ask', t);
+// Continuous mode: everything but filler goes through, with no side-model check.
+for (const t of ['I told him we would be there by five', 'make the flower stem a bit thinner and curve it to the left', 'go back']) assert.equal(forMe(t, { trust: true }), 'yes', t);
+for (const t of ['um', 'okay', 'thanks', '']) assert.equal(forMe(t, { trust: true }), 'no', t);
 assert.equal(forMe('Jarvis, open mail', { name: 'Jarvis' }), 'yes', 'the look\'s own name');
 assert.ok(saidYes('Yes') && saidYes(' yes.') && !saidYes('no') && !saidYes('yesterday') && !saidYes(''));
 assert.match(forMePrompt('Neel', 'Engine'), /one word: yes or no/);
