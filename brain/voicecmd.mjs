@@ -10,7 +10,9 @@
 const QUESTION_START = /^(?:what|what's|whats|why|how|when|where|who|whose|which|is|are|am|was|were|do|does|did|should|shall|have|has|had|will|won't|isn't|aren't|doesn't|don't|didn't|tell me|explain|any idea)\b/i;
 // "Can you open…", "could you click…": asks that are commands.
 const ASKING_TO = /^(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:open|close|click|press|play|pause|stop|search|go|scroll|type|like|subscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|write|send|make|create|save|download|upload|delete|remove|reply|post|share|follow|join|call|message|text|email|book|order|buy|check|look|read|draft|schedule|remind|zoom|enter|log)\b/i;
-const POLITE = /^(?:(?:please|hey engine|engine|okay|ok|so|now|and|also|just|alright|right)[,\s]+)+/i;
+// Said before the real words and not part of them: please/okay/so, fillers (uh, um), and a greeting with a name
+// ("Hi Anton." is how the recogniser often hears "Hi Engine.").
+const POLITE = /^(?:(?:please|hey engine|engine|okay|ok|so|now|and|also|just|alright|right|uh+|um+|er+|erm|hmm+|mm+|yeah|yep|well|actually)(?:[,.!\s]+|$)|(?:hi|hey|hello|yo)(?:\s+[\p{L}']+)?(?:[,.!]+\s*|\s+|$))+/iu;
 const COMMAND_VERBS = String.raw`open|close|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|close`;
 const COMMAND_START = new RegExp(`^(?:${COMMAND_VERBS})\\b`, 'i');
 // Where one thing said ends and the next begins: a sentence end, a spoken "then", or "and" / a comma right before
@@ -19,6 +21,8 @@ const NEXT_VERB = '(?:'+COMMAND_VERBS+')\\b';
 const SPLIT = new RegExp(String.raw`(?<=[.!?])\s+|\s*[,;]?\s+\b(?:and then|then|after that|and after that|afterwards|next)\b[,]?\s+|\s*,?\s+and\s+(?=${NEXT_VERB})|\s*,\s+(?=${NEXT_VERB})`, 'i');
 
 const bare = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().replace(POLITE, '').trim();
+// What was said, split into the things said, minus parts that are only fillers or a greeting.
+const partsOf = (t) => String(t ?? '').split(SPLIT).map((p) => p?.trim()).filter((p) => p && bare(p));
 const words = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
 
 /** Is this a question for them to hear an answer to (rather than something to do)? */
@@ -39,13 +43,12 @@ export function isCommand(text) {
 
 /** The finished parts of what's been said so far: every piece but the last, which may still be growing. */
 export function doneParts(text) {
-  const parts = String(text ?? '').split(SPLIT).map((p) => p?.trim()).filter(Boolean);
-  return parts.slice(0, -1);
+  return partsOf(text).slice(0, -1);
 }
 
 const same = (a, b) => words(a).join(' ') === words(b).join(' ');
-/** Same words, ignoring case and punctuation. */
-export const sameWords = same;
+/** Same command, ignoring case, punctuation, fillers and a greeting in front ("Hi Engine. Uh, pause it" = "pause it"). */
+export const sameWords = (a, b) => same(partsOf(a).map(bare).join(' '), partsOf(b).map(bare).join(' '));
 
 // Words a command doesn't end on: "open Chrome and" is someone still talking.
 const GOES_ON = new Set(['and', 'then', 'or', 'but', 'to', 'the', 'a', 'an', 'in', 'on', 'with', 'for', 'of', 'so', 'because', 'um', 'uh', 'like', 'my', 'into', 'at', 'from', 'about', 'this', 'that', 'some', 'please']);
@@ -78,17 +81,20 @@ function after(all, started) {
 // starts for real.
 export function createEarlyVoice({ start, preview = () => {}, enabled = () => true, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
   let take = null;
-  const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null }; };
+  const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null, n: 0 }; };
   reset();
   const go = (p) => { take.started.push(p); start(p); };
   // The words have been still: everything said so far that's a clear command and not started yet goes now.
   const settle = () => {
     take.t = null;
     if (!enabled() || take.stopped) return;
-    const parts = String(take.text).split(SPLIT).map((p) => p?.trim()).filter(Boolean);
+    const parts = partsOf(take.text);
     for (let i = take.started.length; i < parts.length; i++) {
       const last = i === parts.length - 1;
-      if (!isCommand(parts[i])) { take.stopped = true; return; }
+      // A question: nothing more starts early in this take. Something else that isn't clearly a command (a
+      // half-heard word, "the one I typed"): wait there, and the final words take it from there.
+      if (isQuestion(parts[i])) { take.stopped = true; return; }
+      if (!isCommand(parts[i])) return;
       if (last && !complete(parts[i])) return;
       go(parts[i]);
     }
@@ -97,23 +103,28 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
     listening: reset,
     partial(text) {
       if (!enabled() || take.stopped) return;
-      if (take.t) { clear(take.t); take.t = null; }
+      // "Still" means no new words: a re-read that only swaps words the recogniser had guessed (it does that a lot)
+      // doesn't restart the wait, or a command would never start while they're talking.
+      const n = words(text).length, grew = n > (take.n ?? 0);
+      take.n = Math.max(n, take.n ?? 0);
+      if (grew && take.t) { clear(take.t); take.t = null; }
       take.text = String(text ?? '');
-      take.at = now();
+      if (grew || !take.at) take.at = now();
       const parts = doneParts(text);
       // Only parts that read the same in the last partial too: a recogniser still changing its mind waits.
       for (let i = take.started.length; i < parts.length; i++) {
         if (!take.prev[i] || !same(take.prev[i], parts[i])) break;
-        // A question, or anything not clearly a command: stop starting things early in this take, so nothing runs
-        // ahead of it out of order.
-        if (!isCommand(parts[i])) { take.stopped = true; break; }
+        // A question stops early starts for this take; anything else not clearly a command (the recogniser may
+        // still fix it) waits, so nothing runs ahead of it out of order.
+        if (isQuestion(parts[i])) { take.stopped = true; break; }
+        if (!isCommand(parts[i])) break;
         go(parts[i]);
       }
       take.prev = parts;
       if (take.stopped) return;
-      take.t = timer(settle, STILL_MS);
+      if (!take.t) take.t = timer(settle, STILL_MS);
       // The part still being said: worked out ahead (not run) once it reads as a whole command.
-      const all = String(take.text).split(SPLIT).map((p) => p?.trim()).filter(Boolean);
+      const all = partsOf(take.text);
       const tail = all.length > take.started.length ? all[all.length - 1] : null;
       if (tail && all.length - 1 === take.started.length && isCommand(tail) && complete(tail)) preview(tail);
     },
@@ -128,7 +139,7 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
       const all = String(text ?? '').trim();
       if (!started.length) return { rest: all, started };
       // The final words usually split into the same parts, starting with the ones already started.
-      const parts = all.split(SPLIT).map((p) => p?.trim()).filter(Boolean);
+      const parts = partsOf(all);
       if (started.every((x, i) => parts[i] && same(x, parts[i]))) { const left = parts.slice(started.length).join(' ').trim(); return { rest: left || null, started }; }
       const rest = after(all, started);
       if (rest !== undefined) return { rest: rest || null, started };
