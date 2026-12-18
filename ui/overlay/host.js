@@ -28,7 +28,8 @@
   // handsBusy: Engine is acting in another app (it may take the real cursor), so clicks always go through.
   let hot = null, cursor = null, handsBusy = false, borrowed = false;
   // Engine's cursor's Stop chip takes clicks even while it acts, unless the helper has the real cursor right now.
-  const onStop = (x, y) => !borrowed && !Engine.game && !!Engine.cursor?.stopHit?.(x, y);
+  // So does the pill bar's round button (ask-bar.js): Stop has to work while Engine is busy in another app.
+  const onStop = (x, y) => !borrowed && !Engine.game && (!!Engine.cursor?.stopHit?.(x, y) || !!Engine.askBarHit?.(x, y));
   if (Engine.cursor) Engine.cursor.onStop = () => { send({ type: 'menu', id: 'stop', via: 'button' }); Engine.voiceOut?.stop(); };
   // Linux ("x11" or "wayland", set by the shell): clicks are let through by region instead (below).
   const LINUX = !!window.ENGINE_LINUX;
@@ -128,6 +129,7 @@
       bar.open({
         placeholder: m.prompt || m.placeholder || '', value: m.value || '', label: field.getAttribute('aria-label'), cursor,
         onKey: (e) => askKey(e, bar.value, true), onPress: focusField, onLeft: () => finishAsk(null),
+        onSend: (text) => { if (text.trim()) finishAsk(text); },
       });
       focusField();
       return;
@@ -173,6 +175,24 @@
 
   // ---------- agent events -> body language ----------
   let speech = null, thought = null, nextMood = null, listen = null, heard = null, responding = false;
+  // The pill bar (ask-bar.js) shows a voice take: the live words, then a shimmer while the request runs (pillWork,
+  // closed when the turn ends). Without it, the Sidekick's own listening bubble does.
+  let pillWork = null;
+  const listenUI = (o) => {
+    if (bar?.listen) { pillWork?.close(); pillWork = null; const h = bar.listen(o); h.pill = true; return h; }
+    return getAgent().listen(o);
+  };
+  const endPillWork = () => { pillWork?.close(); pillWork = null; };
+  if (bar) {
+    bar.onStop = (why) => {
+      if (why === 'continuous') { bar.continuous(false); send({ type: 'continuous', on: false, via: 'pill' }); return; }
+      if (hearing) { hearing = false; send({ type: 'listen_cancel' }); }
+      else if (responding || Engine.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'button' }); Engine.voiceOut?.stop(); }
+      listen?.close(); listen = null;
+      if (heard?.pill) { heard.close(); heard = null; }
+      endPillWork();
+    };
+  }
   // waveTurn: a spoken question whose "thinking" shows as dots beside the cursor (macOS), so the Sidekick
   // shows no thought cloud of its own. research: this turn's answer broke down into points, so it goes on the card.
   let hearing = false; // a voice take is open (the mic is on), so Esc can cancel it
@@ -295,6 +315,7 @@
         responding = true;
         a.working?.(true);
         Engine.voiceOut?.warm?.();
+        if (heard?.pill) { endPillWork(); pillWork = heard; }
         heard = null;
         research = false; fromWeb = false; spoken = '';
         agentish = !!e.agentish;
@@ -302,11 +323,11 @@
           const p = a.visible ? [a.pos.x, a.pos.y - a.pos.r - 28] : cursor ? [cursor[0] + 30, cursor[1] + 26] : [innerWidth / 2, innerHeight / 3];
           Engine.agentHome?.hatch(p);
         } else if (notchOn()) N().begin();
-        else if (!listen?.open && !waveTurn) thought = a.think('', { stream: true });
+        else if (!listen?.open && !waveTurn && !pillWork) thought = a.think('', { stream: true });
         break;
       case 'thinking':
         if (notchOn()) { if (!research && !agentish) N().think(e.text); break; }
-        if (speech || listen?.open || research || agentish || (waveTurn && !a.visible)) break;
+        if (speech || listen?.open || pillWork || research || agentish || (waveTurn && !a.visible)) break;
         if (!thought) thought = a.think('', { stream: true, quiet: true });
         thought.append(e.text);
         break;
@@ -416,6 +437,7 @@
         if (research) panel()?.end(fromWeb ? 'From the web' : 'Answer');
         research = waveTurn = false;
         endTalk();
+        endPillWork();
         if (notchOn()) N().done({ speech: e.speech });
         if (e.listen) waitThenListen(e.listen);
         reportSaid(e.speech);
@@ -428,6 +450,7 @@
         if (research) panel()?.fail(e.message);
         research = waveTurn = false;
         endTalk();
+        endPillWork();
         reportSaid(e.speech);
         for (const j of [current, ...jobs]) if (j && j.result === undefined) settle(j.id, true);
         if (capR()) N().fail(e.message);
@@ -469,7 +492,7 @@
         Engine.sfx?.play('listen');
         return;
       }
-      listen = a.listen({ placeholder: m.mode === 'handsfree' ? 'Listening… tap again to send' : 'Listening…' });
+      listen = listenUI({ placeholder: m.mode === 'handsfree' ? 'Listening… tap again to send' : 'Listening…' });
     } else if (m.type === 'partial') { listen?.set(m.text); if (notchOn()) N().heard(m.text); }
     else if (m.type === 'level') { listen?.level(m.v); if (notchOn()) N().level(m.v); }
     else if (m.type === 'state' && m.state === 'processing') listen?.processing();
@@ -503,7 +526,7 @@
     if (m.turn) { liveFresh = false; if (!notchOn()) { listen?.close(); listen = null; } return; }
     if (m.state === 'closed') { liveFresh = false; listen?.close(); listen = null; if (notchOn() && !responding) N().close(); return; }
     if (m.hint) liveHint = m.hint;
-    const open = () => { if (!listen && !ask) { endTalk(); listen = a.listen({ placeholder: liveHint }); } };
+    const open = () => { if (!listen && !ask) { endTalk(); listen = listenUI({ placeholder: liveHint }); } };
     if (m.heard != null) { liveFresh = false; if (notchOn()) N().heard(m.heard); else { open(); listen?.set(m.heard); } return; }
     if (m.state === 'connecting' || (m.state === 'listening' && liveFresh)) {
       liveFresh = m.state === 'connecting';
@@ -579,7 +602,9 @@
     if (m.kind === 'greet') { getAgent().act('wave'); return; }
     if (m.kind === 'intro') { if (capR()) N().say(m.text); else getAgent().intro(m.x, m.text); return; }
     if (m.kind === 'esc') { onEsc(); return; }
-    if (m.kind === 'session') { Engine.cursor?.listening?.(m.on); return; }
+    // A listening session (tap the talk keys twice) or continuous mode: the pill bar stays docked meanwhile.
+    if (m.kind === 'session') { Engine.cursor?.listening?.(m.on); bar?.continuous?.(m.on); return; }
+    if (m.kind === 'continuous') { Engine.cursor?.listening?.(m.on); bar?.continuous?.(m.on); return; }
     if (m.kind === 'caption') { if (!getAgent().visible) Engine.cursor?.caption?.(m.text); return; } // the Sidekick out shows it in its own bubble
     if (m.kind === 'countdown') { Engine.cursor?.countdown?.(m.done ? null : m.text, m.ms); return; }
     if (m.kind === 'summon') {
