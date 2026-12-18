@@ -39,7 +39,10 @@ if (a[0] === 'windows') o = { ok: true, windows: [{ id: 7, app: 'Chrome', title:
 if (a[0] === 'find-text') o = { ok: true, matches: canvas ? [] : [{ text: a[2], match: 'exact', role: 'button', bounds: [100, 100, 80, 24], window: win }] };
 if (a[0] === 'locate') o = { ok: true, window: win };
 if (a[0] === 'front') o = { ok: true, app: win.app, title: win.title };
-if (a[0] === 'capture') { fs.writeFileSync(a[1], 'x'); o = { ok: true, file: a[1], window: win, pixels: fs.existsSync(${JSON.stringify(canvasFile)} + '.skew') ? [800, 100] : [800, 600] }; }
+// A look taken again inside a call (tools.mjs relookStale) writes to sidekick-relook-*: .norelook makes that one fail
+// (the old refusal follows), .changing gives every capture different pixels.
+if (a[0] === 'capture' && /sidekick-relook-/.test(a[1]) && fs.existsSync(${JSON.stringify(canvasFile)} + '.norelook')) o = { ok: false, error: 'capture failed' };
+else if (a[0] === 'capture') { fs.writeFileSync(a[1], fs.existsSync(${JSON.stringify(canvasFile)} + '.changing') ? 'x' + process.hrtime.bigint() : 'x'); o = { ok: true, file: a[1], window: win, pixels: fs.existsSync(${JSON.stringify(canvasFile)} + '.skew') ? [800, 100] : [800, 600] }; }
 console.log(JSON.stringify(o));
 `);
 process.env.ENGINE_HANDS = handsFake;
@@ -301,6 +304,8 @@ if (HANDS_OK) await cp('CP-11d v0.2.8 replay: click_text no_visible_text x3 then
 if (HANDS_OK) await cp('CP-11e v0.2.9 replay: a click_at on a used-up screenshot fails before anything runs, marked so the loop guard does not count it', async () => {
   made.nextTurn?.();
   fs.writeFileSync(handsLog, '');
+  // The look can't be taken again here (.norelook), so the refusals are the ones from before 0.2.49.
+  fs.writeFileSync(canvasFile + '.norelook', '');
   const at = { target: 'front', steps: [{ do: 'click_at', x: 300, y: 100 }, { do: 'type', text: 'hello' }] };
   const r = await play([['take_screenshot', { target: 'front' }], ['act_in_app', at]]);
   assert.ok(r[1].ok, text(r[1].result));
@@ -339,6 +344,47 @@ if (HANDS_OK) await cp('CP-11e v0.2.9 replay: a click_at on a used-up screenshot
   const stale = await tool('act_in_app').execute({ target: 'front', steps: [{ do: 'click', id: 5 }] }, { toolCallId: 'pre4' }).then(() => null, (e) => e);
   assert.match(stale?.message ?? '', /id is out of date/);
   assert.notEqual(stale.ranNothing, true, 'a stale id is not free');
+  fs.rmSync(canvasFile + '.norelook');
+});
+if (HANDS_OK) await cp('F12 (0.2.49): a click_at from an out-of-date screenshot looks again inside the call instead of costing a round trip', async () => {
+  const at = { target: 'front', steps: [{ do: 'click_at', x: 300, y: 100 }, { do: 'type', text: 'hello' }] };
+  const captures = () => handsCalls().filter((c) => c[0] === 'capture').length;
+  // Nothing on screen changed (the same picture, pixel for pixel): the plan just runs, both after a click used the
+  // screenshot up and after the user's next message.
+  made.nextTurn?.();
+  fs.writeFileSync(handsLog, '');
+  const r = await play([['take_screenshot', { target: 'front' }], ['act_in_app', at], ['act_in_app', at]]);
+  assert.deepEqual(r.map((x) => x.ok), [true, true, true], JSON.stringify(r.map((x) => text(x.result).slice(0, 120))));
+  assert.match(text(r[2].result), /click_at, type/, 'the second plan ran');
+  assert.equal(actsNow().length, 2);
+  assert.equal(captures(), 2, 'one screenshot, and one look taken again for the used-up one');
+  made.nextTurn?.();
+  const next = await play([['act_in_app', at]]);
+  assert.ok(next[0].ok, text(next[0].result));
+  assert.equal(actsNow().length, 3, "after the user's next message too");
+  // The screen changed since: nothing runs, and the new picture comes back with the reason, ready to click from.
+  fs.writeFileSync(canvasFile + '.changing', ''); fs.writeFileSync(handsLog, '');
+  made.nextTurn?.();
+  const c = await play([['take_screenshot', { target: 'front' }], ['act_in_app', at], ['act_in_app', at], ['act_in_app', at]]);
+  assert.deepEqual(c.map((x) => x.ok), [true, true, true, true], JSON.stringify(c.map((x) => text(x.result).slice(0, 120))));
+  assert.match(text(c[2].result), /^Nothing ran: the screen has changed since the screenshot/);
+  assert.match(text(c[2].result), /something was clicked or opened after it/);
+  assert.ok(Array.isArray(c[2].result.content) && c[2].result.content.some((b) => b.type === 'image'), 'the fresh picture is in the result');
+  assert.equal(c[2].result.endRun, undefined, 'the request goes on: the model clicks from the new picture');
+  assert.match(text(c[3].result), /click_at, type/, 'the same click from the new picture runs');
+  assert.equal(actsNow().length, 2, 'the refused plan never reached the hands helper');
+  made.nextTurn?.();
+  const old = await play([['act_in_app', at]]);
+  assert.match(text(old[0].result), /it was from before the user's latest message/);
+  assert.equal(actsNow().length, 2);
+  fs.rmSync(canvasFile + '.changing');
+  // A screenshot that never lined up with its window is still refused: a new look gives the same again.
+  made.nextTurn?.();
+  fs.writeFileSync(canvasFile + '.skew', '');
+  const skew = await play([['take_screenshot', { target: 'front' }], ['act_in_app', at]]);
+  fs.rmSync(canvasFile + '.skew');
+  assert.equal(skew[1].ok, false);
+  assert.match(text(skew[1].result), /doesn't line up/);
 });
 if (!HANDS_OK) console.log('e2e-classic: screen steps skipped (macOS and Windows only)');
 

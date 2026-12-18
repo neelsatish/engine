@@ -39,15 +39,18 @@ import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
-import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancelHands, feedFrames, handsActing, oneYesNoAtATime, screenFeed, setHandsEvents, setHandsLog, warmHands, winOpen, windowsLine } from './tools.mjs';
+import { OTHER_MS, SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancelHands, feedFrames, handsActing, oneYesNoAtATime, screenFeed, setHandsEvents, setHandsLog, warmHands, winOpen, windowsLine } from './tools.mjs';
 import { timingTable } from './timings.mjs';
 import { forMe, forMePrompt, redirect, saidYes } from './session.mjs';
 import { dictationCommand, dictationTake } from './dictation.mjs';
 import { mayTry, quietLongEnough, triedNow, triesSpent, updateMoment } from './autoupdate.mjs';
 import { SHOW_ME_NOTE, captionOf, isShowMe } from './showme.mjs';
 import { createLineRunner } from './streamact.mjs';
-import { createAhead, opContent, operatorSystem, runOperator } from './operator.mjs';
-import { bringForward, findOpen, forwardNote } from './switcher.mjs';
+import { keepOld, lastChange, undoLast } from './filebackup.mjs';
+import { OP_FIRST_MS, createAhead, opContent, operatorSystem, runOperator } from './operator.mjs';
+import { bringForward, findOpen, forwardNote, openKey, otherOpen } from './switcher.mjs';
+import { pointedText, pointsAt } from './pointed.mjs';
+import { sayList } from './saythis.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { stripNote, showcaseBeats } from './showcase.mjs';
@@ -78,7 +81,7 @@ import { createClaudeProjectTools, createClaudeProjects, wantsClaudeProject } fr
 import { createBlender, createBlenderTools, isBlender } from './blender.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
-import { asideOk, instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps } from './instant.mjs';
+import { SESSION_MEDIA, asideOk, instantCommand, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText } from './instant.mjs';
 import { createGpuPointer, firstSize as gpuSize } from './gpupoint.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
@@ -688,7 +691,7 @@ const gpuPointer = createGpuPointer({ log: (k, d) => logLine(k, d), onChange: ()
   try { menu(); } catch {}
 } });
 process.on('exit', () => gpuPointer.shutdown());
-const { tools, hands, whereNow, frontData, frontBounds, ink, nextTurn, adoptLook, look, numbers } = createTools({
+const { tools, hands, whereNow, frontData, frontBounds, ink, nextTurn, adoptLook, look, numbers, other } = createTools({
   gpu: { ready: () => gpuPointer.ready(), on: () => gpuPointer.state().on, point: (b64, what) => gpuPointer.point(b64, what) },
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, countdown: () => config.countdown !== false, showOnly: () => showOnly, pace: () => config.pace ?? 'normal', ask, openUrl, userName,
@@ -707,6 +710,8 @@ const { tools, hands, whereNow, frontData, frontBounds, ink, nextTurn, adoptLook
   onInkGone: (why) => logLine('ink_gone', { why }),
   askShell: (msg) => shellCall(msg),
   workdir: WORKDIR, fileDir: brainDir, readOnly: rawDirs,
+  // The version before every overwrite is kept (filebackup.mjs); "undo that file change" puts the latest back.
+  keepFile: (f) => keepOld(f, { dir: FILE_BACKUPS }),
   pointScale: () => pointScale(config.model ?? ''),
   jobs: { changed: () => { scheduleJobs(); panel(); }, run: (id) => runJob(getJob(id), { now: true }) },
   skills: { changed: () => panel(), used: (s) => { skillsUsed.add(s.slug); } },
@@ -921,6 +926,9 @@ let frontNow = ''; // set just before each request (whereNow)
 // The open windows, set with it (Windows: the helper lists them in a few ms). With them in the live state the model
 // switches windows with act_in_app's switch step straight away; it used to call list_windows first (12 times a day).
 let windowsNow = '';
+// What they point at, set with it when the request's words point ("this", "here", "the selected text"): the thing
+// under the mouse and the selected text (pointedNow). '' otherwise.
+let pointedLine = '';
 const openWindows = () => (process.platform === 'win32' && HANDS_OK ? hands('windows').then((r) => windowsLine(r?.windows)) : Promise.resolve(''));
 // The window title inside frontNow's line (frontLine in tools.mjs: … — "<title>" …).
 const frontTitle = (line) => String(line ?? '').match(/ — "(.*)"(?: \(|\. This)/)?.[1] ?? '';
@@ -934,7 +942,7 @@ const livePrompt = (context = '', { live = false } = {}) => {
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const gdocs = google.liveText(frontTitle(frontNow)), cprojects = claudeProjects.liveText(), blend = blender.liveText(frontNow);
   const turn = `Live state (current as of this moment):
-${frontNow ? `${frontNow}\n` : ''}${windowsNow ? `${windowsNow}\n` : ''}${gpuPointer.supported && config.gpuPointer ? `- GPU mode: ${gpuPointer.ready() ? "on: act_in_app's click_on finds things on screen by description, with no screenshot" : 'starting (click_on not ready yet)'}\n` : ''}${crewLine()}${gdocs ? `${gdocs}\n` : ''}${blend ? `${blend}\n` : ''}${cprojects}\n${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
+${frontNow ? `${frontNow}\n` : ''}${windowsNow ? `${windowsNow}\n` : ''}${pointedLine && !live ? `${pointedLine}\n` : ''}${gpuPointer.supported && config.gpuPointer ? `- GPU mode: ${gpuPointer.ready() ? "on: act_in_app's click_on finds things on screen by description, with no screenshot" : 'starting (click_on not ready yet)'}\n` : ''}${crewLine()}${gdocs ? `${gdocs}\n` : ''}${blend ? `${blend}\n` : ''}${cprojects}\n${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${live ? LIVE_VOICE_LINE() : VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? `; ${circleHow()}` : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Engine app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -1629,6 +1637,11 @@ const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen
 // Instant commands (instant.mjs): "scroll down", "next tab", "open Spotify" run straight away, with no model call.
 // The next request's message says what was done meanwhile, so the model knows. ENGINE_INSTANT=0 turns them off.
 let lastInstant = null, instantDone = [];
+// What "the other one" would go by: the last switch to a window by words ({ kind: 'switch', words, at, tried: the
+// windows and tabs shown so far }) or the last instant click by words ({ kind: 'click', words, at, since }).
+let lastPick = null;
+// What was in front when "what can I say" was last asked: the panel's What to say tab is sorted for it.
+let sayFront = {};
 const takeInstantNote = () => { const d = instantDone; instantDone = []; return d.length ? `Done instantly since the last message, without you: ${d.join('; ')}.` : null; };
 // aside: run beside the request that's on (enqueue), not as a request of its own: only if instant.mjs asideOk allows
 // it once the command's steps are known, with no new turn (the running request keeps its window and screenshot
@@ -1646,6 +1659,9 @@ async function runInstant(text, { aside = false } = {}) {
     return true;
   }
   let cmd = instantCommand(text, { last: lastInstant, numbers: numbersUp() });
+  // "The other one" is about the command just before it: anything else said in between ends that.
+  const pickBefore = lastPick;
+  if (!cmd?.other) lastPick = null;
   // Anything but a pick from the numbers on screen: they'd be out of date after it, so they go.
   if (!cmd?.numbers && !cmd?.pick) hideNumbers('other');
   if (!cmd) return false;
@@ -1656,7 +1672,70 @@ async function runInstant(text, { aside = false } = {}) {
     ui({ kind: 'agent', e: { type: 'done' } });
   };
   const sentence = (label) => `${label[0].toUpperCase()}${label.slice(1)}.`;
-  const mayGo = () => !aside || asideOk(cmd, { command: !!nowRunning?.command, acting: handsActing() });
+  const mayGo = () => cmd.sent || !aside || asideOk(cmd, { command: !!nowRunning?.command, acting: handsActing() });
+  // "Undo that file change": the file write_file last overwrote goes back to how it was (filebackup.mjs). The same
+  // checks as any write, and the Allow switch; nothing to put back is said, never sent to a model to guess at.
+  if (cmd.undoFile) {
+    if (aside) return false;
+    activity.asked(text);
+    const said = await undoFileChange();
+    logLine('instant', { turn: null, did: cmd.label, ok: said.ok });
+    show(said.text, 'Instant');
+    return true;
+  }
+  // "What can I say?": the panel's What to say tab (saythis.mjs), sorted for the app that was in front when asked.
+  if (cmd.help) {
+    if (aside) return false;
+    activity.asked(text);
+    const f = await within(frontData().catch(() => null), 900);
+    sayFront = { browser: isBrowserFront(f), youtube: isYouTubeFront(f) };
+    logLine('instant', { turn: null, did: cmd.label });
+    openPanel('commands');
+    return true;
+  }
+  // "The other one": the last "switch to X" or "click X" (said in words, within OTHER_MS) took the wrong one of
+  // several. The next window or tab with those words comes forward, or the next place on screen that shows them is
+  // clicked. Nothing to go on, or no other one: the model takes it, as before.
+  if (cmd.other) {
+    const pick = pickBefore;
+    if (aside || !pick || Date.now() - pick.at > OTHER_MS || !HANDS_OK || !config.allowActions || !tools.some((t) => t.name === 'act_in_app')) return false;
+    const t0o = Date.now();
+    let did = null, turn = null;
+    try {
+      if (pick.kind === 'switch') {
+        const next = await otherOpen(hands, pick.words, pick.tried);
+        if (!next) return false;
+        await bringForward(hands, next);
+        lastPick = { ...pick, at: Date.now(), tried: next.tried };
+        did = `switched to the other ${String(pick.words).replace(/^(?:the|my)\s+/i, '').slice(0, 60)} (${String(next.tab ?? next.w.title ?? next.w.app ?? '').slice(0, 60)})`;
+      } else {
+        const r = await other.click(pick.words, () => { turn = startRequest(); return { toolCallId: `instant-${turn}`, signal: AbortSignal.timeout(20_000) }; }, { since: pick.since });
+        if (!r) { logLine('instant_failed', { turn, did: cmd.label, ms: Date.now() - t0o, error: 'no other place' }); return false; }
+        lastPick = { ...pick, at: Date.now() };
+        did = `clicked the other "${String(pick.words).slice(0, 60)}"`;
+      }
+    } catch (e) {
+      logLine('instant_failed', { turn, did: cmd.label, ms: Date.now() - t0o, error: String(e?.message ?? e).slice(0, 300) });
+      return false;
+    }
+    lastInstant = { cmd, at: Date.now() }; instantDone.push(did); noteCommand(text, did);
+    logLine('instant', { turn, did: cmd.label, ms: Date.now() - t0o, kind: pick.kind });
+    activity.asked(text);
+    show(sentence(did), 'Instant');
+    menu();
+    return true;
+  }
+  // "What song is this?": what Windows' media sessions say is playing (the helper's `media`). Not known (no helper,
+  // or it didn't answer): the model takes the question.
+  if (cmd.nowPlaying) {
+    if (aside || !WIN || !HANDS_OK) return false;
+    const said = nowPlayingText(await within(hands('media').catch(() => null), 1500));
+    if (!said) return false;
+    activity.asked(text);
+    logLine('instant', { turn: null, did: cmd.label });
+    show(said, 'Instant');
+    return true;
+  }
   // GPU mode on/off and its status are settings, not screen actions: answered here, on any platform it exists on.
   if (cmd.gpu != null || cmd.gpuStatus) {
     if (aside || !gpuPointer.supported) return false;
@@ -1749,6 +1828,24 @@ async function runInstant(text, { aside = false } = {}) {
         label = cmd.media === 'play' ? 'left the video playing (it already was)' : 'left the video paused (it already was)';
       }
     }
+    // Windows: play, pause, next and previous go to the app that is playing, by name, through its media session
+    // (the helper's `media`), not as the play-pause key: that key is a blind toggle, so "pause" with nothing playing
+    // started whatever played last. With YouTube in front that is only for a "pause" its video didn't need
+    // (something else may be playing). Asked only once it's sure the command may run now, since asking is doing.
+    // ENGINE_MEDIA_SESSION=0 goes back to the keys.
+    const viaSession = WIN && HANDS_OK && SESSION_MEDIA.has(cmd.media) && process.env.ENGINE_MEDIA_SESSION !== '0'
+      && (isYouTubeFront(f) ? cmd.media === 'pause' && !steps.length : true);
+    if (viaSession && config.allowActions && tools.some((t) => t.name === 'act_in_app')) {
+      cmd = { ...cmd, steps, label };
+      if (!mayGo()) return false;
+      // No answer in time is not a no: the command may have gone out, and the key after it would undo it.
+      const LATE = Symbol('late');
+      const r = await Promise.race([hands('media', cmd.media).catch(() => null), new Promise((res) => setTimeout(() => res(LATE), 3000))]);
+      const said = r === LATE ? { play: 'asked the player to play', pause: 'asked the player to pause', next: 'asked the player for the next track', previous: 'asked the player for the previous track' }[cmd.media] : mediaSaid(cmd.media, r);
+      logLine('media', r === LATE ? { kind: cmd.media, late: true } : { kind: cmd.media, ok: !!r?.ok, was: String(r?.was ?? ''), did: Number(r?.did) || 0, sessions: Array.isArray(r?.sessions) ? r.sessions.length : 0 });
+      // sent: it has been done (or found not needed), so nothing below may put it off to be done again.
+      if (said) { steps = []; label = said; cmd = { ...cmd, sent: true }; }
+    }
     cmd = { ...cmd, steps, label };
   }
   // A click found by the on-device pointer: only while GPU mode is ready, unless it's words to click by (below).
@@ -1779,6 +1876,8 @@ async function runInstant(text, { aside = false } = {}) {
     logLine('instant_failed', { turn, did: cmd.label, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) });
     return false;
   }
+  // "Click Reply" by its words: "the other one" next means the next place that shows them.
+  if (cmd.words) lastPick = { kind: 'click', words: cmd.words, at: Date.now(), since: t0 };
   lastInstant = { cmd, at: Date.now() };
   instantDone.push(cmd.label);
   noteCommand(text, cmd.label);
@@ -1788,6 +1887,28 @@ async function runInstant(text, { aside = false } = {}) {
   menu();
   return true;
 }
+// Where the versions before write_file's overwrites are kept (inside Data, which no tool may write to).
+const FILE_BACKUPS = path.join(DATA_DIR, 'file-backups');
+async function undoFileChange() {
+  if (!config.allowActions) return { ok: false, text: 'Turn on "Allow File Edits & Commands" first, then I can put it back.' };
+  const last = await lastChange(FILE_BACKUPS).catch(() => null);
+  if (!last) return { ok: false, text: "There's no file change of mine to undo." };
+  const name = path.basename(last.file);
+  // The same rules as any write: a file that may not be written now isn't written by an undo either.
+  const v = checkWrite(last.file, HOME, { exists: true, readOnly: rawDirs() });
+  if (v.level !== SAFE && v.level !== 'ask') return { ok: false, text: `I can't put ${name} back: ${v.reason}` };
+  try {
+    const r = await undoLast({ dir: FILE_BACKUPS });
+    if (r.none) return { ok: false, text: "There's no file change of mine to undo." };
+    if (r.missing) return { ok: false, text: `The older version of ${path.basename(r.missing)} isn't kept any more, so I left it as it is.` };
+    logLine('file_undo', { name: name.slice(0, 80) });
+    return { ok: true, text: `Put ${name} back as it was before ${fmtClock(r.at)}. Say it again to go one change further back.` };
+  } catch (e) {
+    logLine('file_undo_failed', { error: String(e?.message ?? e).slice(0, 200) });
+    return { ok: false, text: `I couldn't put ${name} back: ${String(e?.message ?? e).slice(0, 160)}` };
+  }
+}
+const fmtClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 // The panel's GPU mode row: on, how it's doing, and what the first turn-on downloads. null where there's none.
 function gpuPanel() {
   if (!gpuPointer.supported) return null;
@@ -1837,6 +1958,16 @@ async function operatorRoute() {
   if (config.model && runnableSpec(config.provider, config.model)) return { ...(await sideRoute()), model: config.model };
   return null;
 }
+// The chat's own model, for a look that follows a failed command late in a run (operator.mjs OP_STRONG_FROM): the
+// same prompt on a stronger model, before the whole request is handed over and started again. Null when the chat's
+// model is the operator's already or can't run. ENGINE_OP_STRONG=0 turns it off.
+async function operatorStrongRoute(route) {
+  if (process.env.ENGINE_OP_STRONG === '0' || !config.model || config.model === route.model || !runnableSpec(config.provider, config.model)) return null;
+  const { provider, model, cc, credsFor: creds, cwd } = await sideRoute();
+  return { provider, model, cc, credsFor: creds, cwd };
+}
+// How long a look's model call may stay silent before it is cut (ms; ENGINE_OP_FIRST_MS, 0 = never).
+const opFirstMs = () => { const v = Number(process.env.ENGINE_OP_FIRST_MS); return process.env.ENGINE_OP_FIRST_MS !== undefined && Number.isFinite(v) && v >= 0 ? v : OP_FIRST_MS; };
 const operatorOff = () => process.env.ENGINE_OPERATOR === '0' || process.env.ENGINE_FAST_ACT === '0' || config.fastActions === false || config.lite || !HANDS_OK || !config.allowActions;
 // A Claude Code process started ahead for the operator (talk keys down), so its first line doesn't wait ~0.7 s.
 function warmOperator() {
@@ -1855,6 +1986,7 @@ async function switchWindow(target, { sure = false } = {}) {
   // The helper waits until Windows reports that very window in front (win.rs raise_window) and fails if it didn't
   // come: that is the check, with no model call to look at the result.
   await bringForward(hands, found);
+  lastPick = { kind: 'switch', words: found.heard ?? target, at: Date.now(), tried: [openKey(found)] };
   if (found.heard) logLine('name_fixed', { where: 'switch', heard: String(target).slice(0, 60), as: found.heard });
   return forwardNote(found, target);
 }
@@ -1875,14 +2007,26 @@ async function settleFront() {
     prev = now;
   }
 }
-async function operatorLook(turn, { settle = false } = {}) {
+async function operatorLook(turn, { settle = false, words = '' } = {}) {
   if (settle) await settleFront();
   const reader = tools.find((t) => t.name === 'read_window');
-  const [controls, seen, wins] = await Promise.all([reader ? within(reader.execute({ target: 'front' }).catch(() => null), 700) : null, lookFirst(turn), within(hands('windows').catch(() => null), 300)]);
+  const [controls, seen, wins, pointed] = await Promise.all([reader ? within(reader.execute({ target: 'front' }).catch(() => null), 700) : null, lookFirst(turn), within(hands('windows').catch(() => null), 300), pointedNow(words)]);
   const title = (w) => `${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''}`;
   const windows = (wins?.windows ?? []).slice(0, 12).map(title).join(' | ') || null;
   const text = typeof controls === 'string' ? controls : null;
-  return { controls: text, windows, front: wins?.windows?.[0] ? title(wins.windows[0]) : text?.split('\n')[0] ?? null, caption: seen?.caption ?? null, images: seen?.images ?? [] };
+  return { controls: text, windows, front: wins?.windows?.[0] ? title(wins.windows[0]) : text?.split('\n')[0] ?? null, caption: seen?.caption ?? null, images: seen?.images ?? [], ...(pointed ? { pointed } : {}) };
+}
+// "This" and "here" (pointed.mjs): the thing under the mouse and any selected text, as lines for a model, read only
+// when the words point at something instead of naming it. '' otherwise, and when the helper has nothing to say
+// within 350 ms. Windows only (the helper's `under`). ENGINE_POINTED=0 turns it off.
+const POINTED_MS = 350;
+async function pointedNow(words, { bullet = '' } = {}) {
+  if (!WIN || !HANDS_OK || process.env.ENGINE_POINTED === '0' || !pointsAt(words)) return '';
+  const t0 = Date.now();
+  const r = await within(hands('under').catch(() => null), POINTED_MS);
+  const said = pointedText(r, { user: userName, bullet });
+  logLine('pointed', { ms: Date.now() - t0, control: !!r?.control?.label, selected: r?.selected ? String(r.selected).length : 0 });
+  return said;
 }
 // The last few commands done without the assistant (instant or operator) and what was done for each, for the
 // operator's next look: it has no conversation, so "again", "close it" and "the other one" had nothing to go on.
@@ -1920,7 +2064,7 @@ function speculateNow(words) {
     start: async (onText, signal, saw) => {
       const route = await operatorRoute();
       if (!route) throw new Error('no model for the operator');
-      const seen = await operatorLook(0);
+      const seen = await operatorLook(0, { words });
       saw({ front: seen.front, controls: seen.controls });
       if (signal.aborted) throw new Error('dropped');
       await streamOnce({ ...route, system: operatorSystem(userName, { pointer: gpuPointer.ready() }), content: opContent({ user: userName, words, recent: recentNow(), ...seen }), onText, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
@@ -1963,15 +2107,16 @@ async function runOperatorLane(text) {
   const ctl = new AbortController();
   controller = ctl; busy = true; menu();
   const system = operatorSystem(userName, { pointer: gpuPointer.ready() });
+  const strongRoute = await operatorStrongRoute(route).catch(() => null);
   let n = 0, res;
   // Which model is on it, shown on the pill and Engine's cursor (Neel, 2026-12-18: "I wanna know when he's using
   // opus or sonnet").
   ui({ kind: 'agent', e: { type: 'start', model: shortModel(route.model) } });
   try {
     res = await runOperator({
-      user: userName, words: text, signal: ctl.signal, createLineRunner, ahead: pre, recent: recentNow(),
-      look: (o) => operatorLook(turn, o),
-      stream: ({ content, onText, signal, onProcess }) => streamOnce({ ...route, system, content, onText, onProcess, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
+      user: userName, words: text, signal: ctl.signal, createLineRunner, ahead: pre, recent: recentNow(), firstWithin: opFirstMs(),
+      look: (o) => operatorLook(turn, { ...o, words: text }),
+      stream: ({ content, onText, signal, onProcess, strong }) => streamOnce({ ...(strong && strongRoute ? strongRoute : route), system, content, onText, onProcess, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
       run: async (step, signal) => {
         const ctx = { toolCallId: `op-${turn}-${n++}`, signal };
         // quick: the command returns once it has run, without the helper re-reading the window after it (nobody
@@ -2086,7 +2231,7 @@ async function promptNow(text, image = null, note = '', byVoice = false, news = 
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0, first: null, firstTool: null, wait: byVoice && Date.now() - wordsAt < 30_000 ? Date.now() - wordsAt : null };
     const learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
-    [frontNow, windowsNow] = await Promise.all([frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow()), frontWithin(openWindows())]);
+    [frontNow, windowsNow, pointedLine] = await Promise.all([frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow()), frontWithin(openWindows()), pointedNow(text, { bullet: '- ' }).catch(() => '')]);
     // The first spoken request of the day carries the morning briefing (brief.mjs).
     const brief = briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
@@ -2875,6 +3020,8 @@ function panelState() {
     jobs: listJobs().map(jobRow),
     connections: mcp.status(),
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description, readonly: !!k.readonly })), learnSkills: config.learnSkills !== false,
+    // The What to say tab: the instant commands, the ones for the app that was in front when it was asked for first.
+    say: sayList({ front: sayFront, gpu: { supported: gpuPointer.supported, ready: gpuPointer.ready() }, numbers: numbersUp() }),
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     name: lookName(),
     look: config.look, looks: CURSOR_ICONS, size: sizeNow(),

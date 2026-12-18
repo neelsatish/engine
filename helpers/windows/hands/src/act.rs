@@ -220,6 +220,14 @@ pub fn idle_ms() -> u32 {
     unsafe { GetTickCount() }.wrapping_sub(li.dwTime)
 }
 
+/// Where the mouse is, in screen points.
+pub fn pointer() -> (f64, f64) {
+    let mut p = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut p) };
+    let r = crate::win::px_to_pt(windows::Win32::Foundation::RECT { left: p.x, top: p.y, right: p.x, bottom: p.y });
+    (r.x, r.y)
+}
+
 /// Stop was asked for (the sidecar's Stop, or Esc twice): the run ends before its next step.
 fn cancelled() -> bool {
     crate::CANCEL.load(std::sync::atomic::Ordering::SeqCst)

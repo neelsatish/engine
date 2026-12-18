@@ -16,7 +16,7 @@
   let state = null, tab = 'home', deferred = false;
   // What's open in the panel itself: a key field (provider id, 'fish' or 'gemini'), the row action waiting for its
   // Confirm, each long list's page (pg) and how many rows fit on one (per, measured), Memory's tab and its search.
-  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', images: false }, addSent: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
+  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', images: false }, addSent: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', sq: '', bindShown: new Set() };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
 
@@ -481,11 +481,11 @@
   }
   // ---------------------------------------------------------------- Abilities
   // What I can do beyond talking, a tab each: skills I know, apps I'm connected to, and what I do on my own.
-  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines']];
+  const ABILITY_TABS = [['skills', 'Skills'], ['connections', 'Connections'], ['routines', 'Routines'], ['commands', 'What to say']];
   function abilitiesPage() {
     const t = pageTab('abilities', ABILITY_TABS);
     const head = el('div', { className: 'mhead' }, tabRow('Abilities', 'ab-panel', ABILITY_TABS, t, (id) => { ui.tabs.abilities = id; }));
-    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : skillList();
+    const { body, foot: end } = t === 'connections' ? connectionsTab() : t === 'routines' ? routinesTab() : t === 'commands' ? sayTab() : skillList();
     return [head, tabPanel('ab-panel', t, ...body), end];
   }
   // How-tos I learned (by asking me to remember how, or on my own after a long task that worked). View opens the file;
@@ -499,6 +499,34 @@
         x.readonly ? null : armed('Remove', 'Confirm', `skill:forget:${x.slug}`, `skill:forget:${x.slug}`, `Remove the skill ${x.name}`))),
     { label: 'Skills', empty: `None yet. Say “remember how to do this” after I've done something.` });
     return { body: [el('div', { className: 'group paged' }, box)], foot: foot(k.length ? el('p', { className: 'usage', textContent: `${k.length} skill${k.length === 1 ? '' : 's'}` }) : null, nav) };
+  }
+  // What to say: the commands that happen at once, with no thinking first (the sidecar's saythis.mjs; "what can I
+  // say" opens this tab). The ones that work in the app in front come first; search looks through all of them.
+  const sayHits = () => {
+    const all = state.say ?? [], q = ui.sq.trim().toLowerCase();
+    return q ? all.filter((x) => [x.say, ...(x.also ?? []), x.does, x.group].join(' ').toLowerCase().includes(q)) : all;
+  };
+  function sayTab() {
+    const all = state.say ?? [], hits = sayHits();
+    const { box, nav } = paged('say', hits, (x) => {
+      const more = [x.also?.length ? `Also: ${x.also.map((a) => `“${a}”`).join(', ')}` : null, x.when].filter(Boolean).join(' · ');
+      return el('li', { className: `item mem say${x.here === false ? ' away' : ''}` },
+        el('span', { className: 'text', dir: 'auto', title: [x.does, more].filter(Boolean).join(' ') }, `“${x.say}”`, el('small', { textContent: [x.does, more].filter(Boolean).join(' ') })));
+    }, { label: 'What to say', empty: ui.sq.trim() ? `No match for "${ui.sq.trim()}".` : EMPTY, id: 'say-box' });
+    const search = all.length ? el('div', { className: 'find' }, el('span', { className: 'px field' },
+      el('input', { type: 'search', id: 'find-say', value: ui.sq, placeholder: `Search ${all.length} things to say`, 'aria-label': 'Search what to say', autocomplete: 'off', spellcheck: false,
+        on: { input: (e) => { ui.sq = e.target.value; ui.pg.say = 0; refreshSay(); }, keydown: (e) => { if (e.key === 'Escape' && ui.sq) { e.preventDefault(); e.stopPropagation(); e.target.value = ui.sq = ''; refreshSay(); } } } }))) : null;
+    return { body: [el('div', { className: 'group paged' }, search, box)],
+      foot: foot(all.length ? el('p', { className: 'usage', textContent: 'These happen at once. Anything else, just ask.' }) : null, nav, 'say-foot') };
+  }
+  // Searching redraws just the list and its footer, so the search field keeps its focus and caret.
+  function refreshSay() {
+    const { body, foot: ft } = sayTab(), box = $('say-box');
+    if (!box) return render();
+    box.replaceWith(body[0].querySelector('#say-box'));
+    const old = $('say-foot');
+    if (old && ft) old.replaceWith(ft); else if (old) old.remove(); else if (ft) $('ab-panel')?.after(ft);
+    if (fit()) refreshSay();
   }
   function factList() {
     const f = state.facts, q = ui.q.trim().toLowerCase();
@@ -534,7 +562,8 @@
     return [el('div', { className: 'group paged', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-commits' }, box), foot(n ? el('p', { className: 'usage', textContent: `${n} open` }) : null, nav)];
   }
   // A page arrow: the search field (if it has focus) is kept by redrawing only the list.
-  const refresh = (focusKey) => (tab === 'memory' && ui.mtab === 'facts' && document.activeElement?.id === 'find-facts' ? refreshFacts() : render(focusKey));
+  const refresh = (focusKey) => (tab === 'memory' && ui.mtab === 'facts' && document.activeElement?.id === 'find-facts' ? refreshFacts()
+    : tab === 'abilities' && document.activeElement?.id === 'find-say' ? refreshSay() : render(focusKey));
 
   // ---------------------------------------------------------------- Settings
   // A masked key field that opens in place. id: a provider, or a voice service ('fish', 'gemini'). kinds: the kinds of key it takes
@@ -1365,6 +1394,16 @@
         { id: 'j4d5e6f', title: 'Tidy Downloads', paused: true, next: 'Paused', repeat: 'Fri', last: "Didn't run: Allow File Edits & Commands is off", bad: true }],
       skills: [{ slug: 'export-figma-frames', name: 'Export Figma frames', description: 'When they want frames out of Figma as PNGs at 2x.' },
         { slug: 'weekly-invoice', name: 'Weekly invoice', description: 'When making the Friday invoice in Numbers from the hours sheet.' }], learnSkills: true,
+      say: [{ group: 'Browser', say: 'go to tab 3', also: ['close this tab', 'reopen the closed tab', 'new tab'], does: 'Opens, closes and picks tabs.', here: true },
+        { group: 'Browser', say: 'go back', also: ['go forward', 'reload'], does: 'Moves through the pages of this tab.', here: true },
+        { group: 'Scrolling', say: 'scroll down', also: ['scroll up a little', 'scroll down a lot', 'scroll down 3 times'], does: 'Scrolls the window in front.', here: true },
+        { group: 'Apps and windows', say: 'switch to YouTube', also: ['bring up Spotify', 'focus on Discord'], does: 'Brings an open window or browser tab to the front, minimised ones too.', here: true },
+        { group: 'Apps and windows', say: 'the other one', also: ['not that one', 'no, the other one'], does: 'After a switch or a click that took the wrong one of several: the next one.', here: true },
+        { group: 'Music and video', say: 'pause', also: ['play', 'resume the music', 'pause the video'], does: 'Pauses or plays what is playing. Pause never starts something by mistake.', here: true },
+        { group: 'Music and video', say: 'what song is this', also: ["what's playing"], does: 'Says the title and the artist.', here: true },
+        { group: 'Engine', say: 'start dictating', also: ['stop dictating'], does: 'Types what you say where the cursor is. "New line" and "scratch that" work while it is on.', here: true },
+        { group: 'Clicking', say: 'click 7', also: ['number 12', 'seven'], does: 'Clicks the thing with that number.', here: false, when: 'While the numbers show' },
+        { group: 'Music and video', say: 'mute the video', also: ['full screen', 'skip ahead', 'rewind'], does: 'Works the video on the page.', here: false, when: 'On YouTube' }],
       connections: [{ name: 'linear', remote: true, where: 'https://mcp.linear.app/mcp', enabled: true, state: 'connected', toolCount: 23, error: null },
         { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
@@ -1401,7 +1440,7 @@
       update: { available: new URLSearchParams(location.search).has('update') && new URLSearchParams(location.search).get('update') !== 'failed' ? '0.9.1' : null, installing: false, checking: false, result: null },
     };
     if (q.has('busy')) Object.assign(s, { busy: true, status: { state: 'busy', text: 'Reading notes.md' } });
-    if (q.has('empty')) Object.assign(s, { recent: [], facts: [], commitments: [], jobs: [], skills: [], connections: [], usage: null });
+    if (q.has('empty')) Object.assign(s, { recent: [], facts: [], commitments: [], jobs: [], skills: [], connections: [], say: [], usage: null });
     s.providerHealth = {
       primary: { provider: 'Anthropic', model: 'Claude Haiku 5.5' }, connected: true, ready: true,
       limit: q.has('limit') ? { kind: 'limit', until: at + 18 * 60e3, reportedReset: true } : null,

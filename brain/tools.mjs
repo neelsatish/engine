@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
 import { SHOW_ME_REFUSAL } from './showme.mjs';
 import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
@@ -281,6 +282,26 @@ export function frontLine(f, who = 'The user') {
   return `- Right now ${who} is in ${f.app}${title}${url ? ` (${url})` : ''}. This was just checked and overrides any app or page from earlier messages; they can still ask about something elsewhere.`;
 }
 
+// How long after a click or a switch "the other one" still means it.
+export const OTHER_MS = 45_000;
+const sameSpot = (a, b, pad = 4) => {
+  const mid = (r) => [r[0] + r[2] / 2, r[1] + r[3] / 2];
+  const holds = (r, [x, y]) => x >= r[0] - pad && x <= r[0] + r[2] + pad && y >= r[1] - pad && y <= r[1] + r[3] + pad;
+  return holds(a, mid(b)) || holds(b, mid(a));
+};
+/**
+ * "The other one" after a click by words: places: where those words show now ([x, y, w, h] each, screen points);
+ * clicked: where the click before landed; tried: the places clicked before that. → the next place in reading order
+ * after the one clicked (round to the top after the last), never one clicked already while another is left; null
+ * when the clicked place no longer shows the words (the screen changed) or nowhere else does.
+ */
+export function otherPlace(places, clicked, tried = []) {
+  const rows = [...(places ?? [])].sort((a, b) => (Math.abs(a[1] - b[1]) > Math.max(6, Math.min(a[3], b[3]) / 2) ? a[1] - b[1] : a[0] - b[0]));
+  const at = rows.findIndex((r) => sameSpot(r, clicked));
+  if (at < 0) return null;
+  const rest = [...rows.slice(at + 1), ...rows.slice(0, at)].filter((r) => !sameSpot(r, clicked));
+  return rest.find((r) => !tried.some((t) => sameSpot(r, t))) ?? rest[0] ?? null;
+}
 /** One line for the live state: the open windows, front first, as act_in_app's switch step and list_windows name
  *  them. With it the model switches windows without listing them first (that was a call every time). Titles are
  *  cut and at most `max` windows are named; '' when there is nothing to list. */
@@ -376,7 +397,7 @@ export function capWaits(steps) {
   });
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Engine isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, countdown = () => true, showOnly = () => false, pace = () => 'normal', rememberAllow = true, jobs = null, skills = null, canFinish = false, gpu = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Engine isn\'t running.' }), keepFile = null, workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, countdown = () => true, showOnly = () => false, pace = () => 'normal', rememberAllow = true, jobs = null, skills = null, canFinish = false, gpu = null }) {
   // Relative paths (and run_command) start in workdir: ~/Engine Data for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -387,6 +408,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
   const frames = createFrameGate(); // a picture the model already has isn't sent again (frames.mjs)
   let lastRead = null; // { win, controls } from the latest read_window, to catch ids that went stale
+  let lastTextClick = null; // { label, bounds, at, tried }: where the latest click_text landed, for "the other one"
   // Bumped for every new request: what was seen before it may be another page, tab or app by now.
   let turn = 0;
   // Risky clicks the user allowed this request, as "app|kind": one Allow covers that kind in that app until the next request.
@@ -409,6 +431,26 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       if (!sameBounds(now?.window?.bounds, lastShot.bounds)) throw beforeRunning('That window moved or closed since the screenshot. Take a new screenshot first.');
     }
     return toScreen(lastShot, x, y);
+  }
+  // A click by pixels from a screenshot that's out of date (taken before the user's latest message, or before
+  // something was clicked) used to be refused, and the model then spent a round trip on a new screenshot and another
+  // on the same click (12 times on 2026-12-18). Now the look is taken again here, inside the call:
+  //  - the same picture, pixel for pixel, of the same window in the same place: the old one still shows the screen,
+  //    so the plan runs (null);
+  //  - anything changed: nothing runs, and the new picture comes back with the reason, ready to click from.
+  // Null too when there's nothing to compare (no screenshot, one that never lined up, a capture that fails): the
+  // usual refusal follows from shotPoint.
+  async function relookStale() {
+    const old = lastShot;
+    if (!HANDS || !old || old.unmapped || !old.hash || !old.target || !(old.turn !== turn || old.used)) return null;
+    const file = path.join(os.tmpdir(), `sidekick-relook-${Date.now()}.jpg`);
+    const shot = await handsShot(file, old.target).catch(() => null);
+    if (shot == null) { lastShot = old; return null; }
+    const same = !!lastShot && !lastShot.unmapped && lastShot.hash === old.hash && lastShot.win === old.win && sameBounds(lastShot.bounds, old.bounds);
+    handsLog('relook', { same, why: old.turn !== turn ? 'turn' : 'used' });
+    if (same) { if (typeof shot !== 'string') fs.unlink(file).catch(() => {}); return null; }
+    const blocks = typeof shot === 'string' ? [{ type: 'text', text: shot }] : shot.content;
+    return { content: [{ type: 'text', text: `Nothing ran: the screen has changed since the screenshot those x, y came from (${old.turn !== turn ? "it was from before the user's latest message" : 'something was clicked or opened after it'}). This is how it looks now. Give the steps again with x, y from this picture.` }, ...blocks] };
   }
   // GPU mode (gpupoint.mjs): the on-device model finds `what` in a fresh picture of the window → screen point [x, y].
   // The screen feed's newest frame when it still shows the front window; else a capture at the pointer's size.
@@ -469,7 +511,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
         ui({ kind: 'hands', paused: ev.ev === 'paused' });
         if (ev.ev === 'paused') { pausedAt = Date.now(); pausedWhy = ev.why ?? null; } else if (pausedAt) { handsLog('hands_waited', { ms: Date.now() - pausedAt, why: pausedWhy }); pausedAt = 0; }
       }
-      else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds, do: stepKind(ev.do) } });
+      else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) {
+        // Where a click by words landed, kept for "the other one" (other.click below).
+        if (ev.do === 'click_text') lastTextClick = { label: String(ev.label ?? ''), bounds: ev.bounds, at: Date.now(), tried: [] };
+        ui({ kind: 'hands', step: { bounds: ev.bounds, do: stepKind(ev.do) } });
+      }
     } : undefined;
     let r;
     if (acting) actingNow++;
@@ -563,6 +609,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     const what = res.window ? `the ${res.window.app} window${res.window.title ? ` "${res.window.title}"` : ''}` : 'the whole screen';
     const dims = lastShot?.unmapped ? ` (it doesn't line up with the window on screen, so don't point or click by its pixels; use visible words)` : size ? shotUnits(...size, scale) : '';
     const data = await fs.readFile(file).catch(() => null);
+    // Kept with the map: a later click from this picture, once it's out of date, is checked against a new one of the
+    // same thing (relookStale) instead of being refused outright.
+    if (lastShot && !lastShot.unmapped && data) { lastShot.hash = createHash('sha256').update(data).digest('hex'); lastShot.target = res.window?.id != null ? `window:${res.window.id}` : t; }
     if (data && frames.unchanged({ key: res.window?.id ?? spec, turn, data, bounds: area })) {
       fs.unlink(file).catch(() => {});
       return `Screenshot of ${what}: exactly the same as your last screenshot of it in this request (nothing on it changed, not even a pixel), so it isn't sent again; that picture still shows it${dims}. If you just acted there, that step changed nothing on screen.`;
@@ -1116,7 +1165,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
         // now, not the window read earlier in this turn (an instant command run beside a request is about the
         // user's screen, not that request's window).
         // pin (the same, set below): the window a switch step just brought forward, { id, app, note }.
-        execute: async function actInApp({ target = 'front', steps: given, done: last = false, quick = false, unpinned = false, pin = null }, ctx) {
+        // spot (the same; "the other one"): { x, y, label } in screen points, where a click_at step with no x, y goes.
+        execute: async function actInApp({ target = 'front', steps: given, done: last = false, quick = false, unpinned = false, pin = null, spot = null }, ctx) {
           const asked = String(target || 'front');
           const LOOKS = ['read_window', 'take_screenshot', 'screenshot'];
           // {do:'switch', text}: bring another open window forward first, then run the rest of the plan in it. The
@@ -1188,9 +1238,15 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           const upTo = firstClick < 0 ? steps.length : firstClick + 1;
           const spec = t === 'front' || t.startsWith('window:') ? t : `app:${t}`;
           const live = steps.slice(0, upTo).some((s) => s.id != null) ? await liveControls(spec) : null;
+          // Pixels from a screenshot that's out of date: looked at again here rather than refused (relookStale).
+          if (steps.some((s) => (s.do === 'click_at' && s.x != null && s.y != null) || s.do === 'drag')) {
+            const changed = await relookStale();
+            if (changed) return changed;
+          }
           const mapped = [];
           for (const [i, s] of steps.entries()) {
             if (s.do === 'click_at' && s.x != null && s.y != null) { const [x, y] = await shotPoint(s.x, s.y); mapped.push({ ...s, x, y, global: true }); }
+            else if (s.do === 'click_at' && spot && Number.isFinite(spot.x) && Number.isFinite(spot.y)) mapped.push({ do: 'click_at', x: spot.x, y: spot.y, global: true, label: String(spot.label ?? '') });
             else if (s.do === 'drag') {
               if ([s.x, s.y, s.to_x, s.to_y].some((v) => v == null)) throw beforeRunning(`Step ${i + 1}: drag needs x, y (where to press) and to_x, to_y (where to let go), pixels in your latest screenshot.`);
               const [x, y] = await shotPoint(s.x, s.y);
@@ -1344,8 +1400,10 @@ A drawing stays until the user clears it or the window changes; your next drawin
         const f = allowed(v);
         if (v.level === ASK && !(await confirm(v.reason, ctx))) throw new Error(`${userName} said no, so I didn't write ${p}.`);
         await fs.mkdir(path.dirname(f), { recursive: true });
+        // The version being replaced is kept first (filebackup.mjs), so "undo that file change" can put it back.
+        const kept = exists && keepFile ? await keepFile(f).catch(() => null) : null;
         await fs.writeFile(f, content);
-        return `Wrote ${content.length} characters to ${f}.`;
+        return `Wrote ${content.length} characters to ${f}.${kept ? ' The version before is kept: if they want it back, they can say "undo that file change".' : ''}`;
       },
     },
     {
@@ -1653,5 +1711,27 @@ A drawing stays until the user clears it or the window changes; your next drawin
     clear() { numbered = null; },
     get count() { return numbered?.items.length ?? 0; },
   };
-  return { tools, hands, whereNow, frontData, frontBounds, ink: inkEvents, nextTurn: () => ++turn, adoptLook, look: (target = 'front') => screenshot({ target }), numbers };
+  // "The other one" after a click by words (sidekick.mjs): the same words somewhere else in the front window. The
+  // helper clicks the first place words show; the rest are read off the window's pixels (ocr-find). Nothing is
+  // clicked unless the place clicked before still shows those words where it was: otherwise the page has moved on
+  // and these would be other words. The click is an ordinary act_in_app click_at, so its checks hold.
+  const other = {
+    /** → { n } (how many places show the words) once the next one is clicked; null when there is no other one to
+     *  click, or it can't be told. since: only a click that landed at or after this time counts, and only one on
+     *  these words. begin() → the click's ctx, called only once there is something to click. */
+    async click(words, begin, { since = 0, within = OTHER_MS } = {}) {
+      const was = lastTextClick, q = String(words ?? '').trim();
+      if (!was || !q || was.at < since || Date.now() - was.at > within) return null;
+      const fold = (t) => String(t ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+      if (fold(was.label) && !fold(was.label).includes(fold(q)) && !fold(q).includes(fold(was.label))) return null;
+      const box = (b) => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite);
+      const hits = (await ocrFind('front', q)).filter((h) => box(h?.bounds)).map((h) => h.bounds);
+      const next = otherPlace(hits, was.bounds, was.tried);
+      if (!next) return null;
+      const said = await tools.find((t) => t.name === 'act_in_app').execute({ target: 'front', steps: [{ do: 'click_at' }], quick: true, spot: { x: next[0] + next[2] / 2, y: next[1] + next[3] / 2, label: q } }, begin());
+      lastTextClick = { label: q, bounds: next, at: Date.now(), tried: [...was.tried, was.bounds].slice(-12) };
+      return { n: hits.length, said: typeof said === 'string' ? said : '' };
+    },
+  };
+  return { tools, hands, whereNow, frontData, frontBounds, ink: inkEvents, nextTurn: () => ++turn, adoptLook, look: (target = 'front') => screenshot({ target }), numbers, other };
 }
