@@ -78,13 +78,13 @@ console.log('askbar tests: passed');
   h.close();
   assert.ok(!el.classList.has('on'), 'nothing holds it: it goes');
   assert.equal(w.Engine.askBarHit(700, 840), false);
-  // Continuous: it stays between takes; a take shows on top of it and hands back.
+  // Continuous mode alone doesn't show it: only a take (talking) does, with the breathing rim.
   bar.continuous(true);
-  assert.ok(el.classList.has('on') && el.classList.has('cont'));
-  const h2 = bar.listen(); h2.close();
-  assert.ok(el.classList.has('on'), 'still docked after the take');
-  btn.on.pointerdown({ preventDefault() {}, stopPropagation() {} });
-  assert.equal(stops.at(-1), 'continuous');
+  assert.ok(!el.classList.has('on'), 'hidden between takes');
+  const h2 = bar.listen();
+  assert.ok(el.classList.has('on') && el.classList.has('cont'), 'shows while talking, marked continuous');
+  h2.close();
+  assert.ok(!el.classList.has('on'), 'and goes when the take ends');
   // Typing over continuous: the button sends what's typed.
   let sent = null;
   bar.open({ onSend: (t) => { sent = t; } }); ta.value = 'hi';
@@ -100,6 +100,8 @@ console.log('askbar tests: passed');
   assert.ok(!el.classList.has('has-model'));
   bar.continuous(false);
   assert.ok(!el.classList.has('on'));
+  // Smaller than before (Neel, 2026-12-18): 420 px wide, 44 px tall.
+  assert.match(fs.readFileSync(new URL('../../ui/overlay/ask-bar.js', import.meta.url), 'utf8'), /WIDTH = 420, H = 44/);
   console.log('askbar pill states tests: passed');
 }
 
