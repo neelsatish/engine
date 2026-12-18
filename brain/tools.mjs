@@ -1437,5 +1437,8 @@ A drawing stays until the user clears it or the window changes; your next drawin
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
   // look: a screenshot for the request as it starts (sidekick.mjs), the same as take_screenshot's, so click_at can use it.
-  return { tools, hands, whereNow, frontData, frontBounds, ink: inkEvents, nextTurn: () => ++turn, look: (target = 'front') => screenshot({ target }) };
+  // The operator's worked-out-ahead look was taken in the turn before this request: its screenshot (if nothing was
+  // clicked since) counts for this one, so the click X Y lines written from it run instead of asking for a new look.
+  const adoptLook = () => { if (lastShot && !lastShot.used && !lastShot.unmapped) lastShot.turn = turn; };
+  return { tools, hands, whereNow, frontData, frontBounds, ink: inkEvents, nextTurn: () => ++turn, adoptLook, look: (target = 'front') => screenshot({ target }) };
 }
