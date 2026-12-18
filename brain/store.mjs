@@ -190,6 +190,20 @@ export function compactTrigger(budgetTokens, override = process.env.ENGINE_COMPA
   return n > 0 ? n : Math.round(budgetTokens * 0.75);
 }
 
+/**
+ * When a conversation of this size is folded. `conversationTokens` is the conversation alone (approxTokens of the
+ * saved turns), not the whole request: about 26K of every request is the system prompt and the tool list, and
+ * counting that against the trigger folded a 48K budget's history at ~10K, again and again (17 folds in a day, each
+ * a 7.5 s side call and a rebuilt agent). null below the trigger; 'quiet' from there (wait for a pause, so the
+ * side call and the rebuilt agent don't land between two commands); 'now' once it nears the budget itself, where
+ * fitContext would start cutting turns. ENGINE_COMPACT_AT (tests) folds at once.
+ */
+export function foldWhen(conversationTokens, budgetTokens, override = process.env.ENGINE_COMPACT_AT) {
+  const trigger = compactTrigger(budgetTokens, override);
+  if (!(conversationTokens >= trigger)) return null;
+  return Number(override) > 0 || conversationTokens >= budgetTokens * 0.9 ? 'now' : 'quiet';
+}
+
 // Words and tool ids per message, like Claude Code's resume check: what was folded must still be the start.
 export function foldPrint(messages) {
   const parts = messages.map((m) => [m.role, typeof m.content === 'string' ? m.content : (m.content ?? []).map((p) => p.text ?? p.id ?? p.toolCallId ?? p.type)]);

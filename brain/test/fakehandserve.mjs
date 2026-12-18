@@ -19,6 +19,8 @@ for (;;) {
     process.stdout.write(`${JSON.stringify({ ok: false, error: cancel ? 'Stopped' : 'slow' })}\n`);
     continue;
   }
+  if (args[0] === 'hang') { await new Promise((r) => setTimeout(r, 60_000)); continue; } // a helper stuck in a read
+  if (args[0] === 'slow') await new Promise((r) => setTimeout(r, 200)); // a read that takes a while
   process.stderr.write('@{"ev":"step"}\nnote\n');
   if (cmd === 'act') { const { wait } = JSON.parse(args[0]); await new Promise((r) => setTimeout(r, wait)); }
   process.stdout.write(`${JSON.stringify({ ok: true, cmd, args: cmd === 'act' ? [] : args })}\n`);

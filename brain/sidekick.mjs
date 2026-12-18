@@ -27,10 +27,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
-  addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
+  addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, foldWhen, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
-import { foldInput, foldPrompt, memoryFacts, oneAtATime, oneShot, streamOnce, warmStream, parseBrain, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
+import { foldInput, foldPrompt, memoryFacts, oneAtATime, oneShot, sideModelFor, streamOnce, warmStream, parseBrain, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
 import { cleanWakeName, DEFAULT_WAKE_NAME, wakeName } from './wakename.mjs';
 import { DEFAULT_LIVE_MODEL, DEFAULT_VOICE_MODE, liveVoiceOf, setLiveVoice, setVoiceMode, voiceModeOf } from './voicemode.mjs';
@@ -39,7 +39,7 @@ import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
-import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancelHands, feedFrames, oneYesNoAtATime, screenFeed, setHandsEvents, setHandsLog, warmHands, winOpen } from './tools.mjs';
+import { SLOW_TOOLS, copyText, createTools, expand, fitImage, imageBlock, cancelHands, feedFrames, handsActing, oneYesNoAtATime, screenFeed, setHandsEvents, setHandsLog, warmHands, winOpen, windowsLine } from './tools.mjs';
 import { timingTable } from './timings.mjs';
 import { forMe, forMePrompt, redirect, saidYes } from './session.mjs';
 import { SHOW_ME_NOTE, captionOf, isShowMe } from './showme.mjs';
@@ -75,7 +75,7 @@ import { createClaudeProjectTools, createClaudeProjects, wantsClaudeProject } fr
 import { createBlender, createBlenderTools, isBlender } from './blender.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
-import { instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps } from './instant.mjs';
+import { asideOk, instantCommand, isBrowserFront, isYouTubeFront, mediaState, mediaSteps } from './instant.mjs';
 import { createGpuPointer, firstSize as gpuSize } from './gpupoint.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
@@ -915,6 +915,10 @@ The <live-state> block at the top of the user's newest message is the current st
 // Made once per request. `context` (the latest user message) picks which facts are relevant. → { turn, memory }
 let lastFactIds = [];
 let frontNow = ''; // set just before each request (whereNow)
+// The open windows, set with it (Windows: the helper lists them in a few ms). With them in the live state the model
+// switches windows with act_in_app's switch step straight away; it used to call list_windows first (12 times a day).
+let windowsNow = '';
+const openWindows = () => (process.platform === 'win32' && HANDS_OK ? hands('windows').then((r) => windowsLine(r?.windows)) : Promise.resolve(''));
 // The window title inside frontNow's line (frontLine in tools.mjs: … — "<title>" …).
 const frontTitle = (line) => String(line ?? '').match(/ — "(.*)"(?: \(|\. This)/)?.[1] ?? '';
 const crewLine = () => { const t = crewText(crewNow(), (sp) => modelName(sp.model), config.delegate); return t ? `${t}\n` : ''; };
@@ -927,7 +931,7 @@ const livePrompt = (context = '', { live = false } = {}) => {
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const gdocs = google.liveText(frontTitle(frontNow)), cprojects = claudeProjects.liveText(), blend = blender.liveText(frontNow);
   const turn = `Live state (current as of this moment):
-${frontNow ? `${frontNow}\n` : ''}${gpuPointer.supported && config.gpuPointer ? `- GPU mode: ${gpuPointer.ready() ? "on: act_in_app's click_on finds things on screen by description, with no screenshot" : 'starting (click_on not ready yet)'}\n` : ''}${crewLine()}${gdocs ? `${gdocs}\n` : ''}${blend ? `${blend}\n` : ''}${cprojects}\n${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
+${frontNow ? `${frontNow}\n` : ''}${windowsNow ? `${windowsNow}\n` : ''}${gpuPointer.supported && config.gpuPointer ? `- GPU mode: ${gpuPointer.ready() ? "on: act_in_app's click_on finds things on screen by description, with no screenshot" : 'starting (click_on not ready yet)'}\n` : ''}${crewLine()}${gdocs ? `${gdocs}\n` : ''}${blend ? `${blend}\n` : ''}${cprojects}\n${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it). Seeing the screen is not affected: take_screenshot and read_window only look, so use them whenever you're asked what's on screen`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${live ? LIVE_VOICE_LINE() : VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? `; ${circleHow()}` : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Engine app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -1180,10 +1184,30 @@ async function warmCache() {
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
 let showOnly = false; // this request is a show-me one: act_in_app refuses
+// The request the queue is on right now: { command } (a command acts on the screen; a question is answered), then
+// which lane took it and how it ended, for its one 'command' line in the log.
+let nowRunning = null;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
+  const askedAt = Date.now(), opts = { interrupt, image, note, byVoice, listenAfter, news, askedAt };
+  // An instant command that can't get in the way of the one request that's running goes now instead of waiting
+  // behind it ("pause" used to sit behind a long answer; instant.mjs asideOk says which may). Anything else, or
+  // when it turns out it can't, takes its turn as before. ENGINE_INSTANT_ASIDE=0 turns this off.
+  if (!interrupt && !image && !note && !news && !retryInfo && busy && queued === 1 && nowRunning && process.env.ENGINE_INSTANT_ASIDE !== '0' && !String(text).startsWith('(')) {
+    const c = process.env.ENGINE_INSTANT === '0' || config.lite ? null : instantCommand(String(text), { last: lastInstant });
+    if (c && (c.media || c.aside === 'screen')) {
+      return runInstant(String(text), { aside: true }).catch((e) => { console.error('instant aside', e); return false; }).then((ok) => {
+        if (!ok) return enqueueNow(text, opts);
+        logLine('command', { lane: 'instant', aside: true, outcome: 'done', ms: Date.now() - askedAt, waited: 0, command: true, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
+        return undefined;
+      });
+    }
+  }
+  return enqueueNow(text, opts);
+}
+function enqueueNow(text, { interrupt, image, note, byVoice, listenAfter, news, askedAt }) {
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
-  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter)).catch((e) => console.error('prompt', e))
+  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, askedAt)).catch((e) => console.error('prompt', e))
     .finally(() => { if (--queued === 0) maybeCompact(); });
   return running;
 }
@@ -1276,18 +1300,30 @@ const syncSession = () => {
 };
 
 // ---------- folding old turns (compaction) ----------
-// After a finished request, with nothing queued: if the last model call's real input (from
-// usage) passed 75 % of the request budget, older turns are summarised in the background and replaced by the
-// summary, raw turns archived locally. fitContext's hard trim and the overflow retry stay as safety nets.
-let lastInput = null; // { session, tokens, measured } from the newest model call
-let compacting = null, pendingFold = null;
-function maybeCompact() {
+// After a finished request, with nothing queued: once the conversation itself (not the whole request, whose first
+// ~26K tokens are the fixed system prompt and tools) passes 75 % of the request budget, older turns are summarised in
+// the background and replaced by the summary, raw turns archived locally. From the trigger it waits for a quiet
+// moment (FOLD_QUIET_MS without a request); near the budget itself it goes at once (store.mjs foldWhen).
+// fitContext's hard trim and the overflow retry stay as safety nets.
+let lastInput = null; // { session, tokens, measured } from the newest model call (the whole request; for the log)
+let compacting = null, pendingFold = null, foldTimer = null;
+const FOLD_QUIET_MS = process.env.ENGINE_FOLD_QUIET !== undefined && process.env.ENGINE_FOLD_QUIET !== '' ? Math.max(0, Number(process.env.ENGINE_FOLD_QUIET) || 0) : 30_000;
+function maybeCompact({ waited = false } = {}) {
+  clearTimeout(foldTimer); foldTimer = null;
   if (compacting || busy || queued || !session?.messages.length || !config.model) return;
-  const tokens = lastInput?.session === session.id ? lastInput.tokens : 0;
-  const trigger = compactTrigger(requestBudget());
-  if (tokens < trigger) return;
+  const budget = requestBudget(), tokens = approxTokens(session.messages);
+  const when = foldWhen(tokens, budget);
+  if (!when) return;
+  if (when === 'quiet' && !waited && FOLD_QUIET_MS > 0) {
+    // Any request in between ends here again (enqueue) and restarts the wait.
+    foldTimer = setTimeout(() => maybeCompact({ waited: true }), FOLD_QUIET_MS);
+    foldTimer.unref?.();
+    return;
+  }
+  const trigger = compactTrigger(budget);
   const plan = planFold(session.messages, { trigger });
-  logLine('compact_check', { session: session.id, tokens, measured: !!lastInput?.measured, trigger, ...(plan.ok ? { fold: plan.end - plan.start, foldTokens: plan.tokens } : { skip: plan.reason }) });
+  const request = lastInput?.session === session.id ? lastInput.tokens : 0;
+  logLine('compact_check', { session: session.id, tokens, request, measured: !!lastInput?.measured, trigger, when, ...(plan.ok ? { fold: plan.end - plan.start, foldTokens: plan.tokens } : { skip: plan.reason }) });
   if (!plan.ok) return;
   const s = session, t0 = Date.now();
   compacting = (async () => {
@@ -1588,32 +1624,60 @@ const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen
 // The next request's message says what was done meanwhile, so the model knows. ENGINE_INSTANT=0 turns them off.
 let lastInstant = null, instantDone = [];
 const takeInstantNote = () => { const d = instantDone; instantDone = []; return d.length ? `Done instantly since the last message, without you: ${d.join('; ')}.` : null; };
-async function runInstant(text) {
+// aside: run beside the request that's on (enqueue), not as a request of its own: only if instant.mjs asideOk allows
+// it once the command's steps are known, with no new turn (the running request keeps its window and screenshot
+// bookkeeping) and nothing shown as an answer (the running request's reply owns the card).
+let asideNo = 0;
+async function runInstant(text, { aside = false } = {}) {
   if (process.env.ENGINE_INSTANT === '0' || config.lite) return false;
   let cmd = instantCommand(text, { last: lastInstant });
   if (!cmd) return false;
+  const show = (said, model) => {
+    if (aside) return;
+    ui({ kind: 'agent', e: { type: 'start', ...(model ? { model } : {}) } });
+    ui({ kind: 'agent', e: { type: 'text', text: said } });
+    ui({ kind: 'agent', e: { type: 'done' } });
+  };
+  const sentence = (label) => `${label[0].toUpperCase()}${label.slice(1)}.`;
+  const mayGo = () => !aside || asideOk(cmd, { command: !!nowRunning?.command, acting: handsActing() });
   // GPU mode on/off and its status are settings, not screen actions: answered here, on any platform it exists on.
   if (cmd.gpu != null || cmd.gpuStatus) {
-    if (!gpuPointer.supported) return false;
+    if (aside || !gpuPointer.supported) return false;
     activity.asked(text);
     const said = cmd.gpuStatus ? await gpuStatusText() : setGpuMode(cmd.gpu);
     logLine('instant', { turn: null, did: cmd.label });
-    ui({ kind: 'agent', e: { type: 'start' } });
-    ui({ kind: 'agent', e: { type: 'text', text: said } });
-    ui({ kind: 'agent', e: { type: 'done' } });
+    show(said);
     menu();
     return true;
   }
   // Maximise, minimise, restore the front window: the hands helper does it directly.
   if (cmd.window) {
-    if (!HANDS_OK || !config.allowActions) return false;
+    if (!HANDS_OK || !config.allowActions || !mayGo()) return false;
     const t0w = Date.now();
     try { await hands('winstate', 'front', cmd.window); }
     catch (e) { logLine('instant_failed', { did: cmd.label, error: String(e?.message ?? e).slice(0, 200) }); return false; }
-    lastInstant = { cmd, at: Date.now() }; instantDone.push(cmd.label);
-    logLine('instant', { turn: null, did: cmd.label, ms: Date.now() - t0w });
+    lastInstant = { cmd, at: Date.now() }; instantDone.push(cmd.label); noteCommand(text, cmd.label);
+    logLine('instant', { turn: null, did: cmd.label, ms: Date.now() - t0w, ...(aside ? { aside: true } : {}) });
     activity.asked(text);
-    ui({ kind: 'agent', e: { type: 'start' } }); ui({ kind: 'agent', e: { type: 'text', text: `${cmd.label[0].toUpperCase()}${cmd.label.slice(1)}.` } }); ui({ kind: 'agent', e: { type: 'done' } });
+    show(sentence(cmd.label));
+    menu();
+    return true;
+  }
+  // "Switch to YouTube": the open window that has every one of those words, raised by the helper. None has: nothing
+  // is done here and the operator takes it (it can pick a near match, a tab, or open the app).
+  if (cmd.switchTo) {
+    if (!HANDS_OK || !config.allowActions || !mayGo()) return false;
+    // "Switch to Opus" can be a hand-over to a model (route.mjs): the assistant's.
+    if (config.hybrid && findModelMention(text, candidates(), defaultsByProvider())) return false;
+    const t0s = Date.now();
+    let said;
+    try { said = await switchWindow(cmd.switchTo, { sure: true }); }
+    catch (e) { logLine('instant_failed', { did: cmd.label, error: String(e?.message ?? e).slice(0, 200) }); return false; }
+    if (!said) return false;
+    lastInstant = { cmd, at: Date.now() }; instantDone.push(cmd.label); noteCommand(text, cmd.label);
+    logLine('instant', { turn: null, did: cmd.label, ms: Date.now() - t0s, ...(aside ? { aside: true } : {}) });
+    activity.asked(text);
+    show(sentence(cmd.label), 'Instant');
     menu();
     return true;
   }
@@ -1639,17 +1703,23 @@ async function runInstant(text) {
   // Acting in apps needs the hands helper and the Allow switch; without them the model explains what's missing.
   if (cmd.steps && (!tool('act_in_app') || !config.allowActions)) return false;
   if (cmd.browserOnly && !isBrowserFront(await frontData().catch(() => null))) return false;
-  const t0 = Date.now(), turn = startRequest(), ctx = { toolCallId: `instant-${turn}`, signal: AbortSignal.timeout(20_000) };
+  // Beside a running request: only now is it known what would be pressed (a media key, or a key for the front window).
+  if (!mayGo()) return false;
+  const t0 = Date.now(), turn = aside ? null : startRequest(), ctx = { toolCallId: aside ? `instant-aside-${++asideNo}` : `instant-${turn}`, signal: AbortSignal.timeout(20_000) };
+  // quick: the helper returns once the steps have run, without re-reading the window after them (nobody reads it
+  // here; "scroll down" took 1.4 s with it). unpinned (aside): the window in front now, not the one the running
+  // request read.
+  const act = (steps) => tool('act_in_app').execute({ target: 'front', steps, quick: true, ...(aside ? { unpinned: true } : {}) }, ctx);
   try {
     if (cmd.open) await tool('open').execute({ target: cmd.open }, ctx);
     else if (cmd.words) {
       // "click Timeout": by its words first (exact, no GPU), then the pointer if the words weren't found once.
-      try { await tool('act_in_app').execute({ target: 'front', steps: [{ do: 'click_text', text: cmd.words }] }, ctx); }
+      try { await act([{ do: 'click_text', text: cmd.words }]); }
       catch (e) {
         if (!gpuPointer.ready() || !/^Step 1: (no visible text|no control)|appears \d+ times/.test(String(e?.message ?? e))) throw e;
-        await tool('act_in_app').execute({ target: 'front', steps: cmd.steps }, ctx);
+        await act(cmd.steps);
       }
-    } else if (cmd.steps.length) await tool('act_in_app').execute({ target: 'front', steps: cmd.steps }, ctx);
+    } else if (cmd.steps.length) await act(cmd.steps);
   } catch (e) {
     // Not installed, no such window, refused: the model takes the request as usual and can say why.
     logLine('instant_failed', { turn, did: cmd.label, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) });
@@ -1657,12 +1727,10 @@ async function runInstant(text) {
   }
   lastInstant = { cmd, at: Date.now() };
   instantDone.push(cmd.label);
-  logLine('instant', { turn, did: cmd.label, ms: Date.now() - t0 });
+  noteCommand(text, cmd.label);
+  logLine('instant', { turn, did: cmd.label, ms: Date.now() - t0, ...(aside ? { aside: true } : {}) });
   activity.asked(text);
-  const said = `${cmd.label[0].toUpperCase()}${cmd.label.slice(1)}.`;
-  ui({ kind: 'agent', e: { type: 'start', model: 'Instant' } });
-  ui({ kind: 'agent', e: { type: 'text', text: said } });
-  ui({ kind: 'agent', e: { type: 'done' } });
+  show(sentence(cmd.label), 'Instant');
   menu();
   return true;
 }
@@ -1723,22 +1791,51 @@ function warmOperator() {
 }
 const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
 // "switch to the YouTube window": the open window whose app and title have the most of those words (front to back on
-// a tie), brought to the front. No window matches: the words are taken as an app to open.
-async function switchWindow(target) {
+// a tie), brought to the front. No window matches: the words are taken as an app to open. sure: only a window that
+// has every word, and null (nothing done) when there's none: an instant command must not guess.
+async function switchWindow(target, { sure = false } = {}) {
   const list = (await hands('windows').catch(() => null))?.windows ?? [];
-  const w = pickWindow(list, target);
-  if (!w) return tools.find((t) => t.name === 'open').execute({ target });
+  const w = pickWindow(list, target, { all: sure });
+  if (!w) return sure ? null : tools.find((t) => t.name === 'open').execute({ target });
+  // The helper waits until Windows reports that very window in front (win.rs raise_window) and fails if it didn't
+  // come: that is the check, with no model call to look at the result.
   await hands('raise', `window:${w.id}`);
   return `Brought ${w.app}${w.title ? ` — ${w.title}` : ''} to the front.`;
 }
 // One look for the operator: the controls (accessibility, ~40 ms) and the picture (the live screen feed's newest
-// frame, else a capture), together.
-async function operatorLook(turn) {
+// frame, else a capture), together. front: the front window as "App — Title", to tell the next look what changed.
+// settle: the operator's own commands ran since its last look, so the screen may still be changing (a page loading,
+// a menu opening): wait until two reads of the controls 200 ms apart list the same things, at most ~0.8 s. The helper
+// used to do that after every single command (0.3 to 1 s each, hands' settle); now a command returns as soon as it
+// has run (act_in_app's quick) and only a further look waits.
+const SETTLE_STEP_MS = 200, SETTLE_TRIES = 4;
+async function settleFront() {
+  const sig = async () => { const r = await within(hands('ui', 'front').catch(() => null), 700); return Array.isArray(r?.controls) ? r.controls.map((c) => `${c.role}|${c.label}`).join(';') : null; };
+  let prev = await sig();
+  for (let i = 0; i < SETTLE_TRIES && prev != null; i++) {
+    await new Promise((r) => setTimeout(r, SETTLE_STEP_MS));
+    const now = await sig();
+    if (now === prev) break;
+    prev = now;
+  }
+}
+async function operatorLook(turn, { settle = false } = {}) {
+  if (settle) await settleFront();
   const reader = tools.find((t) => t.name === 'read_window');
   const [controls, seen, wins] = await Promise.all([reader ? within(reader.execute({ target: 'front' }).catch(() => null), 700) : null, lookFirst(turn), within(hands('windows').catch(() => null), 300)]);
-  const windows = (wins?.windows ?? []).slice(0, 12).map((w) => `${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''}`).join(' | ') || null;
-  return { controls: typeof controls === 'string' ? controls : null, windows, caption: seen?.caption ?? null, images: seen?.images ?? [] };
+  const title = (w) => `${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''}`;
+  const windows = (wins?.windows ?? []).slice(0, 12).map(title).join(' | ') || null;
+  const text = typeof controls === 'string' ? controls : null;
+  return { controls: text, windows, front: wins?.windows?.[0] ? title(wins.windows[0]) : text?.split('\n')[0] ?? null, caption: seen?.caption ?? null, images: seen?.images ?? [] };
 }
+// The last few commands done without the assistant (instant or operator) and what was done for each, for the
+// operator's next look: it has no conversation, so "again", "close it" and "the other one" had nothing to go on.
+const RECENT_MS = 5 * 60_000, RECENT_MAX = 3;
+let recentCommands = [];
+function noteCommand(words, did) {
+  recentCommands = [...recentCommands, { words: String(words).split('\n')[0].slice(0, 120), did: String(did).slice(0, 160), at: Date.now() }].slice(-RECENT_MAX);
+}
+const recentNow = () => recentCommands.filter((r) => Date.now() - r.at < RECENT_MS).map(({ words, did }) => ({ words, did }));
 // Worked out ahead (voicecmd's preview): while they're still saying a command, the operator already looks and writes
 // its lines, without running any. When that command starts (the same words), its lines run at once instead of
 // waiting for a look and a model call. Words that change drop it for a new one. config.operatorAhead = false or
@@ -1764,12 +1861,13 @@ function speculateNow(words) {
   logLine('operator_ahead', { chars: words.length });
   ahead = createAhead({
     words,
-    start: async (onText, signal) => {
+    start: async (onText, signal, saw) => {
       const route = await operatorRoute();
       if (!route) throw new Error('no model for the operator');
       const seen = await operatorLook(0);
+      saw({ front: seen.front, controls: seen.controls });
       if (signal.aborted) throw new Error('dropped');
-      await streamOnce({ ...route, system: operatorSystem(userName, { pointer: gpuPointer.ready() }), content: opContent({ user: userName, words, ...seen }), onText, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
+      await streamOnce({ ...route, system: operatorSystem(userName, { pointer: gpuPointer.ready() }), content: opContent({ user: userName, words, recent: recentNow(), ...seen }), onText, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
     },
   });
 }
@@ -1815,15 +1913,17 @@ async function runOperatorLane(text) {
   ui({ kind: 'agent', e: { type: 'start', model: shortModel(route.model) } });
   try {
     res = await runOperator({
-      user: userName, words: text, signal: ctl.signal, createLineRunner, ahead: pre,
-      look: () => operatorLook(turn),
-      stream: ({ content, onText, signal }) => streamOnce({ ...route, system, content, onText, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
+      user: userName, words: text, signal: ctl.signal, createLineRunner, ahead: pre, recent: recentNow(),
+      look: (o) => operatorLook(turn, o),
+      stream: ({ content, onText, signal, onProcess }) => streamOnce({ ...route, system, content, onText, onProcess, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
       run: async (step, signal) => {
         const ctx = { toolCallId: `op-${turn}-${n++}`, signal };
+        // quick: the command returns once it has run, without the helper re-reading the window after it (nobody
+        // reads that here: the next look is the operator's own).
         const r = step.do === 'open' ? await opener.execute({ target: step.target }, ctx)
           : step.do === 'switch' ? await switchWindow(step.target)
             : step.do === 'window' ? (await hands('winstate', 'front', step.how), `${step.how === 'min' ? 'Minimised' : step.how === 'max' ? 'Maximised' : 'Restored'} the front window.`)
-            : await act.execute({ target: 'front', steps: [step] }, ctx);
+            : await act.execute({ target: 'front', steps: [step], quick: true }, ctx);
         return typeof r === 'string' ? r : '';
       },
       log: (k, d) => logLine(k, { turn, ...d }),
@@ -1833,7 +1933,10 @@ async function runOperatorLane(text) {
   ui({ kind: 'agent', e: { type: 'done' } });
   menu();
   logLine('operator', { turn, model: route.model, ms: Date.now() - t0, first: res.first, ahead: !!pre, looks: res.looks, outcome: res.outcome, steps: res.did.length, error: res.error ? String(res.error).slice(0, 200) : null });
+  // For the request's one line in the log: the operator's own outcome, or that the assistant took over from it.
+  if (nowRunning) { if (res.outcome === 'handoff') nowRunning.from = 'operator'; else { nowRunning.lane = 'operator'; nowRunning.outcome = res.outcome; } }
   if (res.outcome === 'stopped') return true;
+  if (res.did.length) noteCommand(text, res.did.join('; '));
   if (res.outcome === 'done') { activity.asked(text); instantDone.push(`did "${text}" (${res.did.join(', ')})`); return true; }
   if (res.did.length) {
     activity.asked(text);
@@ -1841,8 +1944,22 @@ async function runOperatorLane(text) {
   }
   return false; // the full agent does it (or the rest of it)
 }
-async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
-  if (!news && !image && !retryInfo && !String(text).startsWith('(') && await runInstant(String(text))) return;
+// One request, start to end, with its one line in the log: which lane took it (instant, operator, assistant), how
+// it ended, how long it waited its turn and how long it took in all from when it was asked (the last word, or
+// Enter). Until now that had to be pieced together from five kinds of line.
+async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, askedAt = Date.now()) {
+  const t0 = Date.now(), system = !!news || String(text).startsWith('(');
+  const run = { command: !system && isCommand(String(text).split('\n')[0]), lane: 'assistant', outcome: 'done', from: null };
+  nowRunning = run;
+  try { return await promptNow(text, image, note, byVoice, news, listenAfter); }
+  catch (e) { run.outcome = 'failed'; throw e; }
+  finally {
+    if (nowRunning === run) nowRunning = null;
+    if (!system) logLine('command', { lane: run.lane, ...(run.from ? { from: run.from } : {}), outcome: run.outcome, ms: Date.now() - askedAt, waited: t0 - askedAt, command: run.command, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
+  }
+}
+async function promptNow(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
+  if (!news && !image && !retryInfo && !String(text).startsWith('(') && await runInstant(String(text))) { if (nowRunning) nowRunning.lane = 'instant'; return; }
   // "Show me where…": pointed at with draw, never clicked (showme.mjs).
   showOnly = !news && !String(text).startsWith('(') && isShowMe(String(text).split('\n')[0]);
   if (!showOnly && !news && !image && !retryInfo && !String(text).startsWith('(') && await runOperatorLane(String(text))) return;
@@ -1913,7 +2030,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0, first: null, firstTool: null, wait: byVoice && Date.now() - wordsAt < 30_000 ? Date.now() - wordsAt : null };
     const learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
-    frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
+    [frontNow, windowsNow] = await Promise.all([frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow()), frontWithin(openWindows())]);
     // The first spoken request of the day carries the morning briefing (brief.mjs).
     const brief = briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
@@ -2028,6 +2145,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     releaseBeat(false);
     // Stop from the menu ends the stream quietly; an interruption by a new request (quiet) doesn't count.
     if (controller.signal.aborted && !quiet) lastFailed = true;
+    if (nowRunning && (stalled || controller.signal.aborted)) nowRunning.outcome = stalled ? 'failed' : 'stopped';
     if (controller.signal.aborted) voice?.abort(); else { spoken?.flush(); voice?.end(); }
     trail.end(controller.signal.aborted ? 'Stopped' : null);
     ink.endRequest();
@@ -2043,6 +2161,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     logLine('request_done', { turn, ms: Date.now() - use.t, first: use.first, firstTool: use.firstTool, wait: use.wait, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
   } catch (err) {
     lastFailed = true;
+    if (nowRunning) nowRunning.outcome = controller.signal.aborted && !stalled ? 'stopped' : 'failed';
     trail.end(controller.signal.aborted ? 'Stopped' : 'Could not finish');
     hatchOff();
     if (controller.signal.aborted) voice?.abort(); else { spoken?.flush(); voice?.end(); }
@@ -3145,9 +3264,14 @@ function holdSession(on) {
   if (on) sessionHoldTimer = setTimeout(() => holdSession(false), 60_000);
   send({ type: 'session_hold', on });
 }
+// Whether a take in a session is checked by the side model first (not in continuous mode, which trusts the mic).
+const sessionChecked = () => !(continuous() && config.sessionCheck !== true);
 function onSession(on) {
   sessionOn = !!on;
   logLine('session', { on: sessionOn });
+  // The check's own Claude Code process, started now: the first "for me?" then doesn't wait ~0.7 s for one (it has
+  // 2.5 s in all). Each check leaves one ready for the next (keepWarm).
+  if (sessionOn && sessionChecked()) sideRoute().then((r) => warmStream({ ...r, model: sideModelFor(r.provider, r.model), system: forMePrompt(userName, lookName()) })).catch(() => {});
   feedFrames(feedWanted()).catch(() => {});
   if (!sessionOn) clearTimeout(sessionHoldTimer);
   ui({ kind: 'session', on: sessionOn });
@@ -3166,16 +3290,17 @@ async function onSessionSpoken(text, area) {
   }
   if (STOP_LISTENING.test(text.trim())) { early.final(''); logLine('continuous_off', { why: 'said' }); send({ type: 'session', on: false }); return; }
   // Continuous mode sends everything but filler (session.mjs); config.sessionCheck = true asks the side model first.
-  let verdict = forMe(text, { name: lookName(), wake: wakeName(config), trust: continuous() && config.sessionCheck !== true });
+  let verdict = forMe(text, { name: lookName(), wake: wakeName(config), trust: !sessionChecked() });
   if (verdict === 'ask') {
     const t0 = Date.now();
-    let timedOut = false;
+    let timedOut = false, by = null;
     try {
       const ctl = AbortSignal.timeout(2500);
-      const { text: reply } = await oneShot({ ...(await sideRoute()), signal: ctl, chatThinking: null, system: forMePrompt(userName, lookName()), text: `Said: "${text}"` });
+      const { text: reply, model } = await oneShot({ ...(await sideRoute()), signal: ctl, chatThinking: null, keepWarm: true, system: forMePrompt(userName, lookName()), text: `Said: "${text}"` });
+      by = model;
       verdict = saidYes(reply) ? 'yes' : 'no';
     } catch { timedOut = true; verdict = 'yes'; } // no answer in time: a dropped request is worse than an extra one
-    logLine('session_check', { ms: Date.now() - t0, yes: verdict === 'yes', ...(timedOut ? { timedOut } : {}) });
+    logLine('session_check', { ms: Date.now() - t0, yes: verdict === 'yes', ...(by ? { model: by } : {}), ...(timedOut ? { timedOut } : {}) });
   }
   if (verdict !== 'yes') { early.final(''); logLine('session_ignored', { chars: text.length, text: text.slice(0, 80) }); return; }
   return onSpoken(text, area, { interrupt: false });

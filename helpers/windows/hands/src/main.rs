@@ -343,7 +343,7 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             if logic::hands_off(&w.exe).is_some() {
                 fail("Blocked for safety: I never work in that app.");
             }
-            if !win::bring_to_front(&w) {
+            if !win::raise_window(&w) {
                 fail(&format!("Windows kept {} from coming to the front. Ask the user to click its window once.", w.app));
             }
             out(json!({ "ok": true, "window": win_info(&w) }))

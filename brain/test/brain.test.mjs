@@ -1,10 +1,20 @@
 // Side calls: which model folds and learns, the retry, the transcript they read, and what's kept of their reply.
 import assert from 'node:assert/strict';
-import { foldInput, foldPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, sideThinking, summaryModelFor, transcript } from '../brain.mjs';
+import { foldInput, foldPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, sideModelFor, sideThinking, summaryModelFor, transcript } from '../brain.mjs';
 
 // The summary model is gg-core's cheaper pick, unless the current model is cheaper still.
 assert.equal(summaryModelFor('anthropic', 'claude-opus-5-5'), 'claude-sonnet-5-5', 'Opus folds on Sonnet');
 assert.equal(summaryModelFor('anthropic', 'claude-haiku-5-5'), 'claude-haiku-5-5', 'Haiku is already cheaper than Sonnet');
+
+// Side jobs go to the provider's small quick model first when it costs less than the summary model (Haiku on Claude).
+assert.equal(sideModelFor('anthropic', 'claude-sonnet-5-5', null), 'claude-sonnet-5-5', 'no quick model: the summary model');
+assert.equal(sideModelFor('anthropic', 'claude-sonnet-5-5'), 'claude-haiku-5-5', 'Sonnet\'s side jobs run on Haiku');
+assert.equal(sideModelFor('anthropic', 'claude-opus-5-5'), 'claude-haiku-5-5');
+assert.equal(sideModelFor('anthropic', 'claude-haiku-5-5'), 'claude-haiku-5-5');
+assert.equal(sideModelFor('gemini', 'gemini-3.8-flash'), summaryModelFor('gemini', 'gemini-3.8-flash'), 'other providers keep their summary model');
+assert.equal(sideModelFor('openai', 'gpt-6.1-terra-fast'), summaryModelFor('openai', 'gpt-6.1-terra-fast'));
+assert.equal(sideModelFor('openai', 'gpt-6.1-terra-fast', 'claude-haiku-5-5'), summaryModelFor('openai', 'gpt-6.1-terra-fast'), 'never a model of another provider');
+assert.equal(sideModelFor('anthropic', 'claude-sonnet-5-5', 'no-such-model'), 'claude-sonnet-5-5', 'an unknown quick model is ignored');
 
 // Side calls think at the model's lowest level, never above the chat's. Regression: Gemini lists only "high",
 // so folds and memory passes ran at high while the chat ran at low.
@@ -13,14 +23,26 @@ assert.equal(sideThinking('anthropic', 'claude-sonnet-5-5', 'high'), 'low', 'the
 assert.equal(sideThinking('anthropic', 'claude-sonnet-5-5', null), undefined, 'thinking off in the chat: off here too');
 assert.equal(sideThinking('huggingface', 'deepseek-ai/DeepSeek-V4.1-Flash', 'low'), undefined, 'a model that cannot think gets none');
 
-// Summary model first; if that fails, once more on the current model.
+// The quick model first; if that fails the summary model, then the current model. Never the same model twice.
 {
   const tried = [];
-  const run = async (o) => { tried.push(o.model); if (o.model === 'claude-sonnet-5-5') throw new Error('not on this plan'); return '{"facts":[]}'; };
+  const run = async (o) => { tried.push(o.model); if (o.model !== 'claude-opus-5-5') throw new Error('not on this plan'); return '{"facts":[]}'; };
   const r = await oneShot({ provider: 'anthropic', model: 'claude-opus-5-5', system: 's', text: 't', run });
-  assert.deepEqual(tried, ['claude-sonnet-5-5', 'claude-opus-5-5']);
+  assert.deepEqual(tried, ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
   assert.equal(r.model, 'claude-opus-5-5');
+  tried.length = 0;
+  const quick = await oneShot({ provider: 'anthropic', model: 'claude-sonnet-5-5', system: 's', text: 't', keepWarm: true, run: async (o) => { tried.push([o.model, o.keepWarm]); return 'yes'; } });
+  assert.deepEqual(tried, [['claude-haiku-5-5', true]], 'Sonnet\'s side job runs once, on Haiku, and keepWarm reaches the run');
+  assert.equal(quick.model, 'claude-haiku-5-5');
+  tried.length = 0;
+  await oneShot({ provider: 'anthropic', model: 'claude-sonnet-5-5', system: 's', text: 't', run: async (o) => { tried.push(o.model); if (o.model === 'claude-haiku-5-5') throw new Error('down'); return 'ok'; } });
+  assert.deepEqual(tried, ['claude-haiku-5-5', 'claude-sonnet-5-5'], 'Haiku failed: Sonnet once, not twice');
   await assert.rejects(oneShot({ provider: 'anthropic', model: 'claude-haiku-5-5', system: 's', text: 't', run: async () => { throw new Error('down'); } }), /down/, 'no second try on the same model');
+  // A stop or a timeout ends it: no try on the next model.
+  tried.length = 0;
+  const ctl = new AbortController();
+  await assert.rejects(oneShot({ provider: 'anthropic', model: 'claude-opus-5-5', system: 's', text: 't', signal: ctl.signal, run: async (o) => { tried.push(o.model); ctl.abort(); throw new Error('stopped'); } }), /stopped/);
+  assert.deepEqual(tried, ['claude-haiku-5-5']);
 }
 
 // The reply: JSON (fenced or not), facts redacted and checked, replaces only for ids that exist.
