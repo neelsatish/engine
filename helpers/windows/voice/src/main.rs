@@ -934,10 +934,12 @@ impl Voice {
         }
     }
 
-    // Wake listening that stops soon after starting, again and again: wait longer each time (5 s, 30 s, 2 min, 10 min).
+    // Wake listening that stops soon after starting, again and again: wait longer each time (1 s, 5 s, 30 s, 2 min,
+    // 10 min). The first retry is quick: a mic that dropped once (a headset switched, a device rerouted) shouldn't leave
+    // a listening session deaf for seconds.
     fn back_off_wake(&mut self, now: f64) {
         self.wake_drops = if now - self.wake_started_at < 20.0 { self.wake_drops + 1 } else { 1 };
-        let wait = [5.0, 30.0, 120.0, 600.0][(self.wake_drops - 1).min(3)];
+        let wait = [1.0, 5.0, 30.0, 120.0, 600.0][(self.wake_drops - 1).min(4)];
         self.wake_retry_at = now + wait;
         if self.wake_drops > 1 {
             log(&format!("wake: stopped again soon after starting: next try in {wait} s"));
@@ -1509,14 +1511,14 @@ mod tests {
     #[test]
     fn wake_listening_backs_off_when_the_mic_keeps_failing() {
         let (mut v, _jobs, wav) = voice();
-        let waits: Vec<f64> = (0..5)
+        let waits: Vec<f64> = (0..6)
             .map(|_| {
                 v.wake_started_at = 100.0;
                 v.back_off_wake(101.0);
                 v.wake_retry_at - 101.0
             })
             .collect();
-        assert_eq!(waits, [5.0, 30.0, 120.0, 600.0, 600.0]);
+        assert_eq!(waits, [1.0, 5.0, 30.0, 120.0, 600.0, 600.0]);
         let _ = std::fs::remove_file(wav);
     }
 
