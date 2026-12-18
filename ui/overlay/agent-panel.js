@@ -71,6 +71,31 @@
 .rp-caret { display: inline-block; width: 7px; height: 1.05em; vertical-align: -0.15em; background: var(--accent); margin-left: 2px; animation: rp-blink .9s steps(2, jump-none) infinite; }
 @keyframes rp-blink { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .rp { transform: none; transition: opacity .1s linear; } .rp.busy .rp-dot, .rp-caret { animation: none; } }
+/* The minimal look (2026-12-18): the same dark glass, type and round corners as the dock card (dock.js) and the pill,
+   instead of the pixel frame. Code and tables keep JetBrains Mono. */
+.rp { --sans: "Segoe UI Variable Text", "Segoe UI", "Inter", "Engine Arabic", system-ui, -apple-system, sans-serif; --line-hi: rgba(255, 255, 255, .1);
+  clip-path: none; padding: 0; border-radius: 18px; background: none; font: 400 13.5px/1.6 var(--sans);
+  filter: drop-shadow(0 18px 40px rgba(4, 2, 14, .5)) drop-shadow(0 2px 8px rgba(4, 2, 14, .35)); }
+.rp-in { clip-path: none; border-radius: 18px; background: linear-gradient(180deg, rgba(38, 35, 56, .97), rgba(22, 20, 34, .98));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), inset 0 1px 0 rgba(255, 255, 255, .07); }
+.rp-head { padding: 10px 8px 8px 16px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
+.rp-dot { width: 7px; height: 7px; border-radius: 50%; background: #b9bbff; box-shadow: 0 0 8px rgba(185, 187, 255, .8); }
+.rp.busy .rp-dot { animation: rp-breathe 1.4s ease-in-out infinite; }
+@keyframes rp-breathe { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: none; } }
+.rp-status { font: 600 11.5px/1.3 var(--sans); letter-spacing: .02em; text-transform: none; }
+.rp-x { border-radius: 8px; }
+.rp-x:hover { background: rgba(255, 255, 255, .08); }
+.rp-body { padding: 12px 18px 16px; scrollbar-color: rgba(185, 187, 255, .3) transparent; }
+.rp-body p.lead { font-size: 14.5px; }
+.rp-body h4 { font: 600 12px/1.3 var(--sans); letter-spacing: .01em; text-transform: none; color: #c3c4ff; }
+.rp-body ul > li::before { border-radius: 50%; top: .68em; }
+.rp-body pre { border-radius: 10px; background: rgba(0, 0, 0, .3); border-color: rgba(255, 255, 255, .06); }
+.rp-body hr, .rp-src, .rp-body th, .rp-body td { border-color: rgba(255, 255, 255, .07); }
+.rp-body th { border-bottom-color: rgba(255, 255, 255, .14); }
+.rp-src { font-size: 11.5px; }
+.rp-caret { width: 2px; border-radius: 1px; }
+.rp-body :dir(rtl) { font-family: "Engine Arabic RTL", "Segoe UI", "Engine Arabic", system-ui, sans-serif; }
+@media (prefers-reduced-motion: reduce) { .rp.busy .rp-dot { animation: none; } }
 `;
   const style = document.createElement('style');
   style.textContent = css;

@@ -202,3 +202,33 @@ body { background: var(--bg); }
 .picks > .chord:hover > .cap { color: var(--ink); }
 .picks > .chord[aria-checked="true"] { --fill: rgba(255, 255, 255, .1); }
 .picks > .chord[aria-checked="true"] > .cap { color: #fff; }
+
+/* ---------- polish (Neel, 2026-12-18: "more UI improvements") ---------- */
+/* Small section labels in sentence case instead of shouting capitals. */
+.sub { font: 600 12px/1.3 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink-2); }
+.nav-label { text-transform: none; letter-spacing: 0; font-size: 11.5px; font-weight: 600; }
+/* Choices take the room they need, not the whole row. */
+.picks { justify-self: start; width: fit-content; max-width: 100%; }
+/* Row actions: quiet until you reach for them. Remove and Forget only turn red on hover. */
+.link { transition: color .15s var(--ease), opacity .15s var(--ease); }
+.item .link.danger:not([aria-pressed="true"]), .setting .link.danger:not([aria-pressed="true"]), .row-btns .link.danger:not([aria-pressed="true"]) { color: var(--ink-3); }
+.item .link.danger:hover, .setting .link.danger:hover, .row-btns .link.danger:hover { color: var(--danger); }
+.ibtn { border-radius: 8px; color: var(--ink-3); }
+.ibtn:hover { background: rgba(255, 255, 255, .06); }
+.ibtn.danger:hover { color: var(--danger); }
+.ibtn > .yes { border-radius: 6px; }
+.item:hover .ibtn:not(:hover) { color: var(--ink-2); }
+/* List rows: a soft highlight under the pointer. */
+.list > .item { padding-inline: 8px; margin-inline: -8px; border-radius: 8px; transition: background-color .15s var(--ease); }
+.list > .item:hover { background: rgba(255, 255, 255, .03); }
+/* Effort: a round thumb with a soft ring, like the switches. */
+.effort-range::-webkit-slider-runnable-track { border-radius: 2px; }
+.effort-range::-webkit-slider-thumb { border-radius: 50%; width: 14px; height: 14px; margin-top: -5px; background: #fff; box-shadow: 0 0 0 3px rgba(142, 144, 245, .45), 0 1px 4px rgba(0, 0, 0, .4); }
+.effort-range::-moz-range-thumb { border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(142, 144, 245, .45); }
+/* Tabs: the underline sits on a hairline, so a page's tabs read as one bar. */
+.mhead { border-bottom: 1px solid var(--line); }
+/* Scrollbars: barely there until used. */
+.body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .08); }
+.body::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .16); }
+/* Headings in plain white, like every other page. */
+#pane-home .ghead h2 { color: var(--ink); }
