@@ -18,6 +18,14 @@ assert.ok(!createTools({ allowActions: false, ui: () => {}, ask: async () => fal
   assert.deepEqual(extra.map((t) => t.name), ['add_connection', 'remove_connection', 'connection_tools', 'use_connection']);
   tools.push(...extra);
 }
+// Google Docs and Sheets' tools (google.mjs) too.
+{
+  const { createGoogleTools } = await import('../google.mjs');
+  const { isYes } = await import('../safety.mjs');
+  const extra = createGoogleTools({ google: {}, ask: async () => null, isYes });
+  assert.deepEqual(extra.map((t) => t.name), ['google_connect', 'google_doc', 'google_sheet']);
+  tools.push(...extra);
+}
 
 // Regression: the old fetch_url's url had format "uri", which OpenAI strict schemas reject, failing every OpenAI request.
 const formats = [];
