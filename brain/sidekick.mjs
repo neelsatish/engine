@@ -3277,6 +3277,8 @@ async function onGuide(m) {
   else if (m.type === 'ob_brain') obBrain(m);
   else if (m.type === 'ob_lite') { config.lite = !!m.on; saveConfig(); agentStale = true; menu(); obState(); }
   else if (m.type === 'ob_autolisten') { config.autoListen = !!m.on; saveConfig(); menu(); obState(); }
+  // The pill's round button in continuous mode: stop listening (the mode stays on for the next press).
+  else if (m.type === 'continuous' && m.on === false) { if (sessionOn) { logLine('continuous_off', { why: String(m.via ?? 'overlay') }); send({ type: 'session', on: false }); } }
   else if (m.type === 'ob_wake' && WAKE_OK) { config.wakeWord = !!m.on; saveConfig(); agentStale = true; voiceConfig(); menu(); obState(); }
   else if (m.type === 'ob_voice_model') getVoiceModel();
   else if (m.type === 'set_keys') {
