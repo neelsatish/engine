@@ -23,13 +23,14 @@ assert.match(read('onboarding/onboarding.css'), /--mono:\s*"JetBrains Mono",\s*"
 
 // Where the overlay draws or lays out text, Arabic gets the font: canvas stacks and the card / capsule / ask bar rules.
 const js = (f) => read(`overlay/${f}`);
-for (const f of ['glass.js', 'ink.js', 'agent.js', 'agent-panel.js', 'agent-home.js', 'ask-bar.js', 'notch.js']) {
+for (const f of ['glass.js', 'ink.js', 'agent.js', 'agent-panel.js', 'agent-home.js', 'notch.js']) {
   assert.match(js(f), /"JetBrains Mono", "Engine Arabic"/, `${f}: Arabic letters after JetBrains Mono`);
 }
 assert.match(js('core.js'), /R\.rtlFont = \(s, font\) => \(R\.rtl\(s\) \? String\(font\)\.replace\('"JetBrains Mono"', '"Engine Arabic RTL", "JetBrains Mono"'\)/, 'right-to-left canvas text puts the Arabic face first');
 assert.match(js('agent.js'), /const rf = R\.rtlFont\(line\.s, fontFor\(0\)\)/, 'the bubble draws Arabic lines with it');
 assert.match(js('agent-panel.js'), /\.rp-body :dir\(rtl\) \{ font-family: "Engine Arabic RTL"/, 'the card too, per paragraph');
 assert.match(js('notch.js'), /\.nc-line:dir\(rtl\) \{ font-family: "Engine Arabic RTL"/, 'and the capsule, per line');
+assert.match(js('ask-bar.js'), /"Segoe UI", "Engine Arabic"/, 'ask-bar.js (the pill bar, in the system sans): Arabic letters after Segoe UI');
 assert.match(js('ask-bar.js'), /ta\.dir = 'auto'/, 'typing Arabic runs right to left');
 
 console.log('arabic tests: passed');
