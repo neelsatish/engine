@@ -2770,7 +2770,7 @@ function onVoice(m) {
       if (m.message) problem('hearing', `live_mic: ${m.message}`);
       return liveCall.fail(m.reason === 'permission' ? 'mic_permission' : 'mic', m.reason);
     }
-    if (m.code === 'nothing_heard') continueListening('tap');
+    if (m.code === 'nothing_heard') { logLine('voice_nothing', { spoke: !!m.spoke }); continueListening('tap'); }
     if (m.code === 'nothing_heard' && snap) { snap.waitingVoice = false; return; }
     if (m.code === 'model_missing') startVoiceDownload();
     else if (m.code === 'permission' && !MAC) {
@@ -3161,17 +3161,19 @@ async function onSessionSpoken(text, area) {
     return onSpoken(text, area, { interrupt: true });
   }
   if (STOP_LISTENING.test(text.trim())) { early.final(''); logLine('continuous_off', { why: 'said' }); send({ type: 'session', on: false }); return; }
-  let verdict = forMe(text, { name: lookName(), wake: wakeName(config) });
+  // Continuous mode sends everything but filler (session.mjs); config.sessionCheck = true asks the side model first.
+  let verdict = forMe(text, { name: lookName(), wake: wakeName(config), trust: continuous() && config.sessionCheck !== true });
   if (verdict === 'ask') {
     const t0 = Date.now();
+    let timedOut = false;
     try {
       const ctl = AbortSignal.timeout(2500);
       const { text: reply } = await oneShot({ ...(await sideRoute()), signal: ctl, chatThinking: null, system: forMePrompt(userName, lookName()), text: `Said: "${text}"` });
       verdict = saidYes(reply) ? 'yes' : 'no';
-    } catch { verdict = 'no'; }
-    logLine('session_check', { ms: Date.now() - t0, yes: verdict === 'yes' });
+    } catch { timedOut = true; verdict = 'yes'; } // no answer in time: a dropped request is worse than an extra one
+    logLine('session_check', { ms: Date.now() - t0, yes: verdict === 'yes', ...(timedOut ? { timedOut } : {}) });
   }
-  if (verdict !== 'yes') { early.final(''); logLine('session_ignored', { chars: text.length }); return; }
+  if (verdict !== 'yes') { early.final(''); logLine('session_ignored', { chars: text.length, text: text.slice(0, 80) }); return; }
   return onSpoken(text, area, { interrupt: false });
 }
 // Said with the talk keys: while something runs, "stop" stops it and "no, the other one" replaces it; anything else
