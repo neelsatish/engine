@@ -24,6 +24,12 @@ const SITES = {
   hackernews: 'https://news.ycombinator.com', outlookweb: 'https://outlook.live.com',
 };
 
+// Sites that also have a desktop app people mean when they say the name ("open Claude": the Claude app, Neel
+// 2026-12-18). On Windows the app is tried first and the site is only the fallback when it isn't installed.
+const APP_FIRST = new Set(['claude', 'chatgpt']);
+/** Should "open <name>" try the installed app before the site? */
+export const appFirst = (name) => APP_FIRST.has(nameKey(name));
+
 /** The web address for a site said by name ("YouTube", "you tube", "Google Docs"), or null. */
 export function siteFor(name) {
   return Object.hasOwn(SITES, nameKey(name)) ? SITES[nameKey(name)] : null;

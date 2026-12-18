@@ -1002,6 +1002,7 @@
           { quick: 'Each step goes the moment it is ready; my cursor jumps.', normal: 'My cursor gets to each spot as I click it.', easy: 'Slower, so you can watch every step.' }),
         toggle('Count down before risky clicks', 'Send, delete or pay waits 3 seconds so you can stop it.', state.speed.countdown, () => act('countdown'), 'countdown'),
         toggle('Answers by my cursor', 'Show what I say beside my cursor.', state.speed.captions, () => act('captions'), 'captions'),
+        state.speed.continuous != null ? toggle('Continuous mode', 'Press the talk keys once and I keep listening: ask for one thing after another. Double-tap or say "stop listening" to end.', state.speed.continuous, () => act('continuous'), 'continuous') : null,
         state.speed.gpu ? toggle('GPU mode', gpuHint(state.speed.gpu), state.speed.gpu.on, () => act('gpupointer'), 'gpupointer') : null) : null,
       // Help (it was on the About page): the setup guide, the logs and a diagnostics file to send.
       group('Help', null, null,
