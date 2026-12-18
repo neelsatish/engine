@@ -146,3 +146,14 @@ console.log('operator ok');
   assert.deepEqual(seen, ['click the play button'], 'not a question');
 }
 console.log('operator ahead ok');
+{ // switch "words": the open window with the most of those words.
+  const { pickWindow } = await import('../operator.mjs');
+  assert.deepEqual(parseOpLine('switch "YouTube"').step, { do: 'switch', target: 'YouTube' });
+  const list = [{ id: 1, app: 'Claude', title: 'Engine — Claude' }, { id: 2, app: 'Opera GX Internet Browser', title: 'GX Corner - Opera' }, { id: 3, app: 'Opera GX Internet Browser', title: 'building a second brain - YouTube - Opera' }];
+  assert.equal(pickWindow(list, 'the YouTube window').id, 3);
+  assert.equal(pickWindow(list, 'Opera second brain').id, 3);
+  assert.equal(pickWindow(list, 'Opera').id, 2, 'a tie goes to the window nearer the front');
+  assert.equal(pickWindow(list, 'Spotify'), null);
+  assert.ok(opContent({ user: 'N', words: 'x', windows: 'Opera — YouTube' })[0].text.includes('Open windows, front first: Opera — YouTube'));
+}
+console.log('operator switch ok');
