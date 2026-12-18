@@ -53,7 +53,7 @@ import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
-import { createEarlyVoice, isCommand, sameWords } from './voicecmd.mjs';
+import { createEarlyVoice, fixName, isCommand, sameWords } from './voicecmd.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, wantsLook } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
@@ -2717,9 +2717,10 @@ function onVoice(m) {
   // voice stops. What's said then runs after it, unless it's a stop or a change of mind (onTalked).
   else if (m.type === 'voice_state' && m.state === 'listening') { early.listening(); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
   else if (m.type === 'voice_session') onSession(m.on === true);
-  else if (m.type === 'voice_partial' && typeof m.text === 'string') early.partial(m.text);
+  else if (m.type === 'voice_partial' && typeof m.text === 'string') early.partial(fixName(m.text));
   else if (m.type === 'voice_state' && m.state === 'processing') { frontSoon = { at: Date.now(), p: whereNow() }; early.released(); }
   else if (m.type === 'voice' && m.text?.trim()) {
+    m = { ...m, text: fixName(m.text) }; // "Enjin", "Anjin", "Hi Anton": the recogniser's ways of hearing "Engine"
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
     wordsAt = Date.now();

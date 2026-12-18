@@ -1,6 +1,6 @@
 // Acting while they talk, and silent commands (voicecmd.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { createEarlyVoice, doneParts, isCommand, isQuestion } from '../voicecmd.mjs';
+import { createEarlyVoice, doneParts, fixName, isCommand, isQuestion } from '../voicecmd.mjs';
 
 // Commands are just done; questions get an answer.
 for (const t of ['open YouTube', 'Like this video.', 'can you open Spotify', 'play the first video', 'scroll down', 'pause', 'Search for cats on YouTube']) assert.ok(isCommand(t), t);
@@ -123,3 +123,12 @@ console.log('voicecmd neel takes ok');
   assert.deepEqual(ran, ['pause the video'], 'started 0.9 s after the words stopped growing, despite two swaps');
 }
 console.log('voicecmd swaps ok');
+
+// "Engine" as the recogniser hears it.
+{
+  for (const [heard, fixed] of [['hi this is Anjin', 'hi this is Engine'], ['Enjun, can you unmute me?', 'Engine, can you unmute me?'], ['Hi Anton. Uh, play the video', 'Hi Engine. Uh, play the video'],
+    ['Anton, open YouTube', 'Engine, open YouTube'], ['ok anjin next tab', 'ok Engine next tab'], ['En jin pause', 'Engine pause']]) assert.equal(fixName(heard), fixed, heard);
+  for (const same of ['I met Anton yesterday', 'enjoy the video', 'The engine is loud', 'mixed in gin', 'begin', 'Engines']) assert.equal(fixName(same), same, same);
+  assert.equal(isCommand(fixName('Enjun, can you unmute me?')), true);
+}
+console.log('voicecmd name ok');

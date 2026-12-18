@@ -13,6 +13,18 @@ const ASKING_TO = /^(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:open|close
 // Said before the real words and not part of them: please/okay/so, fillers (uh, um), and a greeting with a name
 // ("Hi Anton." is how the recogniser often hears "Hi Engine.").
 const POLITE = /^(?:(?:please|hey engine|engine|okay|ok|so|now|and|also|just|alright|right|uh+|um+|er+|erm|hmm+|mm+|yeah|yep|well|actually)(?:[,.!\s]+|$)|(?:hi|hey|hello|yo)(?:\s+[\p{L}']+)?(?:[,.!]+\s*|\s+|$))+/iu;
+// How the recogniser mishears "Engine" (Neel, 2026-12-18: "I say Engine and it picks it up as Enjin or Anjin
+// always"): spellings that are only ever the name, anywhere; "Anton" (a real name too) only where the name goes:
+// first word, or after hi/hey/hello/ok/okay/yo.
+const MISHEARD = String.raw`(?:en|an|in|un|ehn|ahn)-?(?:jin|jun|jen|jine|jyn|gin|gen|djin|dgin)e?s?|(?:en|an)\s(?:jin|jun|jen|gin)|engin|engen|ingine|enginee`;
+const NAME_ANYWHERE = new RegExp(String.raw`\b(?:${MISHEARD})\b`, 'giu');
+const NAME_LEAD = new RegExp(String.raw`(^|[.!?]\s+|\b(?:hi|hey|hello|ok|okay|yo)[,\s]+)(?:anton|antonio|anjan)\b(?=[,.!?]|\s|$)`, 'giu');
+/** What the recogniser wrote, with its mishearings of "Engine" ("Enjin", "Anjin", "Hi Anton") put right. */
+export function fixName(text, name = 'Engine') {
+  const t = String(text ?? '');
+  if (!t) return t;
+  return t.replace(NAME_ANYWHERE, (w) => (/^engines?$/i.test(w) ? w : name)).replace(NAME_LEAD, (_, lead) => `${lead}${name}`);
+}
 const COMMAND_VERBS = String.raw`open|close|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|close`;
 const COMMAND_START = new RegExp(`^(?:${COMMAND_VERBS})\\b`, 'i');
 // Where one thing said ends and the next begins: a sentence end, a spoken "then", or "and" / a comma right before
