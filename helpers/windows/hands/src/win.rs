@@ -334,6 +334,39 @@ pub fn windows() -> Vec<Win> {
     top_level().into_iter().filter_map(|h| win_of(h, false)).collect()
 }
 
+/// `windows all`: the visible app windows front to back, then the ones minimised to the taskbar (true), so "switch
+/// to Spotify" finds a window that's down there instead of opening the app a second time.
+pub fn windows_and_minimised() -> Vec<(Win, bool)> {
+    let tops = top_level();
+    let shown: Vec<(Win, bool)> = tops.iter().filter_map(|&h| win_of(h, false)).map(|w| (w, false)).collect();
+    let down = tops.iter().filter(|&&h| unsafe { IsIconic(h).as_bool() }).filter_map(|&h| win_of(h, true)).filter(|w| !w.title.trim().is_empty()).map(|w| (w, true));
+    shown.into_iter().chain(down).collect()
+}
+
+/// A minimised window by its id ("window:<id>", as `windows all` lists it).
+pub fn minimised(target: &str) -> Option<Win> {
+    let h = hwnd(target.strip_prefix("window:")?.parse::<i64>().ok()?);
+    if !unsafe { IsIconic(h).as_bool() } {
+        return None;
+    }
+    win_of(h, true)
+}
+
+/// Brings a minimised window back up and waits (up to ~1 s) until it's a window on screen again.
+pub fn restore(w: &Win) -> Option<Win> {
+    let h = hwnd(w.id);
+    unsafe {
+        let _ = ShowWindow(h, SW_RESTORE);
+    }
+    for _ in 0..20 {
+        sleep(Duration::from_millis(50));
+        if let Some(now) = win_of(h, false) {
+            return Some(now);
+        }
+    }
+    None
+}
+
 /// Every top-level window of a process that's showing (menus, pop-ups and small ones too), front to back.
 pub fn popups_of(pid: u32) -> Vec<HWND> {
     top_level().into_iter().filter(|&h| unsafe { IsWindowVisible(h).as_bool() } && !cloaked(h) && pid_of(h) == pid).collect()

@@ -20,9 +20,10 @@ import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeat
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
-import { WIN_OPEN_ENCODED, appFirst, siteFor } from './winapps.mjs';
+import { WIN_OPEN_ENCODED, appFirst, nameKey, siteFor } from './winapps.mjs';
 import { POINT_PX as GPU_POINT_PX } from './gpupoint.mjs';
-import { pickWindow } from './operator.mjs';
+import { bringForward, findOpen, forwardNote } from './switcher.mjs';
+import { COMMON_APPS, nameWords, soundPick } from './soundalike.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free (livebrain.mjs). */
@@ -713,6 +714,23 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
   // Words read off a window's pixels (ocr-find): text in canvases and images too, which accessibility never sees.
   // Exact boxes in screen points; [] when it isn't there (or the helper can't read it).
   const ocrFind = async (where, find) => (await hands('ocr-find', where, String(find), 'all').catch(() => null))?.matches ?? [];
+  // A name that isn't an app here ("Discard"): the installed app it sounds like (the helper's list of what `open`
+  // can start, plus names people say that have no shortcut to read), or null. Never the name itself.
+  async function soundAlikeApp(name) {
+    if (!nameWords(name).length) return null;
+    const installed = (await Promise.race([Promise.resolve(hands('apps')).catch(() => null), new Promise((r) => setTimeout(() => r(null), 2500))]))?.apps ?? [];
+    const hit = soundPick(name, [...installed.filter((n) => typeof n === 'string'), ...COMMON_APPS]);
+    return hit && nameKey(hit.item) !== nameKey(name) ? hit.item : null;
+  }
+  // Words to click that are nowhere on screen as written ("Arav" for Aarav, "Sine in" for Sign in): the one label or
+  // line of text in the window they sound like, as it's written there, or null.
+  async function soundAlikeOnScreen(where, q) {
+    const n = nameWords(q).length;
+    if (!n || n > 3) return null;
+    const read = await hands('ui', where).catch(() => null);
+    const names = [...(read?.controls ?? []).filter((c) => !c.offscreen).map((c) => c.label), ...(read?.texts ?? [])].filter((x) => typeof x === 'string' && x.trim());
+    return soundPick(q, names)?.as ?? null;
+  }
   // Runs an act plan. A click_text the helper found no such text for (a page drawn in a canvas, like Google Docs,
   // has none in accessibility) is looked for in the window's pixels instead: one match, and the rest of the plan
   // runs from a click on the middle of those words, with the real cursor (a click without it presses the element
@@ -731,6 +749,22 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       // "What is my name?" on the line "1. What is my name?": a whole line (bar its list number) beats words inside one.
       if (hits.length > 1) { const whole = wholeLines(hits, [q, bare]); if (whole.length) hits = whole; }
       if (hits.length > 1) throw new Error(`Step ${i + 1}: "${q.replace(/"/g, "'")}" appears ${hits.length} times on screen, so I didn't guess which. Take a screenshot and use click_at on the one you mean.`);
+      // Nowhere as written, but one thing on screen sounds like it (a name heard wrong): that one is clicked by its
+      // own words, with the same ask-first for words that could delete, pay, send or sign out.
+      const alike = hits.length ? null : await soundAlikeOnScreen(where, q);
+      if (alike) {
+        if (!s.confirmed && isRiskyClick(alike) && !(await confirmClick(alike, `Click "${alike}"? It could delete, pay, send or sign out.`, ctx))) {
+          throw Object.assign(new Error(`${userName} ${noWord()}, so I didn't click "${alike}" (nothing after it ran either).`), { partial: i > 0 });
+        }
+        const before = err.done ?? plan.steps.slice(0, i).map((x) => x.do);
+        let res = null;
+        try { res = await hands('act', JSON.stringify({ ...plan, steps: [{ ...s, text: alike, ...(isRiskyClick(alike) ? { confirmed: true } : {}) }, ...plan.steps.slice(i + 1)] })); }
+        catch (e) { if (!/^Step 1: no (visible text|control)/.test(String(e?.message ?? e))) throw Object.assign(e, { partial: true }); }
+        if (res) {
+          handsLog('name_fixed', { where: 'click', chars: q.length });
+          return { ...res, done: [...before, `clicked "${alike}" (heard "${q.replace(/"/g, "'")}"; the nearest thing on screen by sound)`, ...(res.done ?? []).slice(1)] };
+        }
+      }
       // Not in the accessibility tree or the pixels' words (an icon's tooltip name, words styled as a picture): with
       // GPU mode on, Engine's own pointer finds it by description, like an AI cursor, instead of failing the plan.
       if (!hits.length && gpu?.ready()) {
@@ -1096,17 +1130,20 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
             if (doing.some((s) => s.do === 'click_at' || s.do === 'drag' || s.id != null)) throw beforeRunning("After switch, the steps can't use ids or pixels from before it (they belong to the other window): use click_text, fill, choose, key or type, or switch on its own and look first. Nothing ran.");
             if (showOnly()) throw new Error(SHOW_ME_REFUSAL);
             if (!allowActions()) throw new Error(actionsOff);
-            const list = (await hands('windows')).windows ?? [];
-            const w = pickWindow(list, words);
-            if (!w) throw beforeRunning(`Step 1: no open window matches "${words}", so nothing ran. Open now: ${list.slice(0, 12).map((x) => `${x.app}${x.title ? ` — ${String(x.title).slice(0, 60)}` : ''}`).join(' | ') || 'no windows'}. An app that isn't open yet is started with the open tool.`);
+            // A window on screen, one minimised to the taskbar, a browser tab behind another, or the one of them the
+            // words sound like (switcher.mjs).
+            const found = await findOpen(hands, words);
+            const { w, list } = found;
+            if (!w) throw beforeRunning(`Step 1: no open window or browser tab matches "${words}", so nothing ran. Open now: ${list.slice(0, 12).map((x) => `${x.app}${x.title ? ` — ${String(x.title).slice(0, 60)}` : ''}`).join(' | ') || 'no windows'}. An app that isn't open yet is started with the open tool.`);
             agentChangesScreen();
             // Windows: the helper waits until that very window is in front and fails if it didn't come (win.rs
             // raise_window). A Mac has no raise command: opening the app by name brings it forward.
-            if (process.platform === 'win32') await hands('raise', `window:${w.id}`);
+            if (process.platform === 'win32') await bringForward(hands, found);
             else await tools.find((x) => x.name === 'open').execute({ target: w.app });
             lastRead = null; // "front" is this window now, not the one read before
             if (lastShot) lastShot.used = true;
-            const note = `Brought ${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''} to the front.`;
+            if (found.heard) handsLog('name_fixed', { where: 'switch', heard: words.slice(0, 60), as: found.heard });
+            const note = forwardNote(found, words);
             if (!doing.length) {
               // Only a switch. With a look asked for, the picture; when more is to come, what the window shows.
               const look = rest.some((s) => ['take_screenshot', 'screenshot'].includes(s.do));
@@ -1338,7 +1375,9 @@ A drawing stays until the user clears it or the window changes; your next drawin
     {
       name: 'open', description: 'Open a website, a file or folder, or an app by name (e.g. "Safari", "https://skool.com", "~/Documents"). Links open in the default browser; set app to open one in a particular browser or app (e.g. app "Safari" when the user says "in Safari").' + (canFinish ? ` ${DONE_NOTE}` : ''),
       parameters: z.object({ target: z.string(), app: z.string().optional(), done: doneArg }),
-      execute: async ({ target, app, done: last = false }) => {
+      // heard (internal, never in the schema): the name as it was said, when this call is the retry under the
+      // installed name it sounds like.
+      execute: async function openIt({ target, app, done: last = false, heard = null }) {
         let t = String(target).trim(), site = null;
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
@@ -1367,19 +1406,30 @@ A drawing stays until the user clears it or the window changes; your next drawin
           // The name of a window that's open, not of an app ("the Roblox Studio window", a page's title): bring that
           // window forward instead of failing. Three calls failed this way in one day, each costing a round trip.
           // Every word must be in the window's app name or title, so a wrong guess never raises something else.
-          if (process.platform === 'win32' && HANDS && !isUrl && !isPath && !inApp.length) {
-            const w = pickWindow((await hands('windows').catch(() => null))?.windows ?? [], t, { all: true });
-            const raised = w ? await hands('raise', `window:${w.id}`).then(() => true, () => false) : false;
+          // The same for a window that's minimised, a browser tab, or a name heard wrong ("Discard" with Discord
+          // open): switcher.mjs.
+          if (process.platform === 'win32' && HANDS && !isUrl && !isPath && !inApp.length && !heard) {
+            const found = await findOpen(hands, t, { all: true }).catch(() => null);
+            const raised = found?.w ? await bringForward(hands, found).then(() => true, () => false) : false;
             if (raised) {
               if (lastShot) lastShot.used = true;
-              return endWith(`There's no app called "${t}", but a window by that name was open: brought ${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''} to the front.`, !!last && canFinish);
+              if (found.heard) handsLog('name_fixed', { where: 'open_window', heard: t.slice(0, 60), as: found.heard });
+              return endWith(`There's no app called "${t}", but ${found.heard ? `${found.heard} was open` : `a ${found.tab ? 'browser tab' : 'window'} by that name was open`}: ${forwardNote(found).replace(/^B/, 'b')}`, !!last && canFinish);
+            }
+            // Not open either. A name heard wrong ("Discard", "Spotifi", "roadblocks"): the one installed app (or
+            // well-known one) it sounds like is opened instead, and the result says so. No such name, or that one
+            // won't open either: the plain "no app called" below, about the name as it was said.
+            const real = await soundAlikeApp(t);
+            if (real) {
+              const done = await openIt({ target: real, done: last, heard: t }).catch(() => null);
+              if (done != null) { handsLog('name_fixed', { where: 'open', heard: t.slice(0, 60), as: real }); return done; }
             }
           }
           throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name).${process.platform === 'darwin' || HANDS ? " For a window that's already open, use act_in_app with {do:'switch', text} instead." : ''} Don't look for it another way; tell ${userName} and carry on with the rest.`);
         }
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);
         if (lastShot) lastShot.used = true;
-        return endWith(`Opened ${t}${inApp.length ? ` in ${app}` : ''}.`, !!last && canFinish);
+        return endWith(`Opened ${t}${inApp.length ? ` in ${app}` : ''}.${heard ? ` (Heard "${String(heard).slice(0, 60)}"; took it as ${target}.)` : ''}`, !!last && canFinish);
       },
     },
     {
@@ -1568,5 +1618,40 @@ A drawing stays until the user clears it or the window changes; your next drawin
   // The operator's worked-out-ahead look was taken in the turn before this request: its screenshot (if nothing was
   // clicked since) counts for this one, so the click X Y lines written from it run instead of asking for a new look.
   const adoptLook = () => { if (lastShot && !lastShot.used && !lastShot.unmapped) lastShot.turn = turn; };
-  return { tools, hands, whereNow, frontData, frontBounds, ink: inkEvents, nextTurn: () => ++turn, adoptLook, look: (target = 'front') => screenshot({ target }) };
+  // "Show numbers" (sidekick.mjs, ui/overlay/numbers.js): the things to click in the front window, numbered 1, 2,
+  // 3… in reading order, and a click on one by its number. The click is an ordinary act_in_app click by id: the
+  // control is found again where it is now (liveControls), a label that could delete, pay, send or sign out asks
+  // first, and the helper refuses apps it never works in. Only what shows on screen is numbered.
+  const NUMBERED = new Set(['button', 'link', 'tab', 'checkbox', 'radio', 'dropdown', 'combo box', 'text field', 'password field', 'text area', 'menu button', 'menu item', 'list item', 'tree item', 'item', 'slider', 'stepper']);
+  let numbered = null;
+  const numbers = {
+    /** → { app, items: [{ n, bounds }] } for the overlay. max: how many at most. */
+    async show(max = 120) {
+      const res = await hands('ui', 'front', 'controls');
+      const items = [];
+      for (const c of res.controls ?? []) {
+        if (items.length >= max) break;
+        const b = c.bounds;
+        if (c.offscreen || !NUMBERED.has(c.role) || !Array.isArray(b) || b.length !== 4 || b[2] < 4 || b[3] < 4) continue;
+        items.push({ n: items.length + 1, id: c.id, bounds: b });
+      }
+      numbered = items.length ? { win: res.window.id, app: res.window.app, controls: res.controls, items } : null;
+      return { app: res.window.app, items: items.map(({ n, bounds }) => ({ n, bounds })) };
+    },
+    /** Clicks number n. → what the click did, as act_in_app says it. Throws when there's no such number, or the
+     *  screen changed so much that the control can't be found again. */
+    async click(n, ctx) {
+      const it = numbered?.items[n - 1];
+      if (!it) throw new Error(numbered ? `There's no number ${n}: they go from 1 to ${numbered.items.length}.` : 'No numbers are showing.');
+      // The numbers' own read stands in for read_window: it is what the user is looking at and picking from.
+      lastRead = { win: numbered.win, app: numbered.app, controls: numbered.controls, turn };
+      const label = String(numbered.controls[it.id - 1]?.label ?? '').slice(0, 60);
+      const said = await tools.find((t) => t.name === 'act_in_app').execute({ target: 'front', steps: [{ do: 'click', id: it.id }], quick: true }, ctx);
+      numbered = null;
+      return { label, said: typeof said === 'string' ? said : String(said?.content ?? '') };
+    },
+    clear() { numbered = null; },
+    get count() { return numbered?.items.length ?? 0; },
+  };
+  return { tools, hands, whereNow, frontData, frontBounds, ink: inkEvents, nextTurn: () => ++turn, adoptLook, look: (target = 'front') => screenshot({ target }), numbers };
 }

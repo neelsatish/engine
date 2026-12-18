@@ -13,7 +13,12 @@
 //   engine-hands ocr-find <target> <text> [all]
 //   engine-hands refine '[[x,y,w,h],…]' [window:<id>]
 //   engine-hands open <target>                an app (by name), link or file, without PowerShell (launch.rs)
-//   engine-hands raise window:<id>|app:<name>  brings that window to the front
+//   engine-hands raise window:<id>|app:<name> [tab <title>]  brings that window (and that browser tab) to the front
+//   engine-hands windows all                  the same list, then the windows minimised to the taskbar (min: true)
+//   engine-hands tabs                         every open browser window's tabs
+//   engine-hands mic                          the other apps recording from a microphone right now
+//   engine-hands idle                         ms since the keyboard or mouse was last used
+//   engine-hands apps                         the app names `open` can start
 //   engine-hands act <json>                   {"app":"Notepad","steps":[{"do":"fill","field":"Text editor","text":"hi"}]}
 //   engine-hands serve                        stays running: one JSON array of arguments per stdin line, each
 //                                             answered by its one JSON line on stdout (no start-up per command)
@@ -39,6 +44,8 @@ mod escwatch;
 mod feed;
 #[cfg(windows)]
 mod launch;
+#[cfg(windows)]
+mod mic;
 #[cfg(windows)]
 mod ocr;
 #[cfg(windows)]
@@ -199,15 +206,43 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
         "trusted" | "guide" | "screencheck" => out(json!({ "ok": false, "unsupported": true, "error": "Not needed on Windows." })),
         "windows" => {
             let front = win::front_pid();
-            let list: Vec<Value> = windows().iter().take(30).map(|w| {
+            // windows all: the minimised ones too, after the visible ones, marked min.
+            let all: Vec<(logic::Win, bool)> = if arg(1) == Some("all") { win::windows_and_minimised() } else { windows().into_iter().map(|w| (w, false)).collect() };
+            let list: Vec<Value> = all.iter().take(if arg(1) == Some("all") { 45 } else { 30 }).map(|(w, min)| {
                 let mut i = win_info(w);
-                if Some(w.pid) == front {
+                if Some(w.pid) == front && !min {
                     i["frontApp"] = true.into();
+                }
+                if *min {
+                    i["min"] = true.into();
                 }
                 i
             }).collect();
             out(json!({ "ok": true, "windows": list }))
         }
+        // The tabs of every open browser window (the minimised ones too): "switch to YouTube" when YouTube is a tab
+        // behind another one. Read from the browser's own tab strip; nothing is clicked.
+        "tabs" => {
+            let mut tabs: Vec<Value> = vec![];
+            for (w, min) in win::windows_and_minimised().into_iter().filter(|(w, _)| logic::is_browser(&w.exe)).take(8) {
+                for (title, selected, _) in uia::browser_tabs(&w).into_iter().take(60) {
+                    let mut t = json!({ "window": w.id, "app": w.app, "tab": title, "selected": selected });
+                    if min {
+                        t["min"] = true.into();
+                    }
+                    tabs.push(t);
+                }
+            }
+            out(json!({ "ok": true, "tabs": tabs }))
+        }
+        // Who else is recording from a microphone right now (mic.rs), and how long the keyboard and mouse have been
+        // still: both only read.
+        "mic" => match mic::users() {
+            Ok(apps) => out(json!({ "ok": true, "apps": apps.iter().map(|(app, exe)| json!({ "app": app, "exe": exe })).collect::<Vec<_>>() })),
+            Err(e) => fail(&format!("Couldn't read who is using the microphone: {e}")),
+        },
+        "idle" => out(json!({ "ok": true, "ms": act::idle_ms() })),
+        "apps" => out(json!({ "ok": true, "apps": launch::names() })),
         // Where the user is right now: the app in front (never Engine), its window's title, and a browser's address.
         "front" => {
             let mut o = json!({ "ok": true });
@@ -337,16 +372,35 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
         }
         "open" => out(launch::open(arg(1).unwrap_or(""))),
         // Brings one window (window:<id>, or an app's main window) to the front: "switch to the YouTube window".
+        // raise window:<id> tab <title>: that tab of a browser window first (`tabs` lists them). A window that's
+        // minimised (`windows all` lists those) is brought back up first.
         "raise" => {
             let t = arg(1).unwrap_or("");
-            let Some(w) = resolve(t) else { fail(&no_window(t)) };
+            let w = match resolve(t) {
+                Some(w) => w,
+                None => {
+                    let Some(m) = win::minimised(t) else { fail(&no_window(t)) };
+                    if logic::hands_off(&m.exe).is_some() {
+                        fail("Blocked for safety: I never work in that app.");
+                    }
+                    win::restore(&m).unwrap_or_else(|| fail(&no_window(t)))
+                }
+            };
             if logic::hands_off(&w.exe).is_some() {
                 fail("Blocked for safety: I never work in that app.");
+            }
+            if arg(2) == Some("tab") {
+                let title = arg(3).unwrap_or("");
+                if !logic::is_browser(&w.exe) || !uia::select_tab(&w, title) {
+                    fail(&format!("Couldn't bring that tab forward in {}.", w.app));
+                }
             }
             if !win::raise_window(&w) {
                 fail(&format!("Windows kept {} from coming to the front. Ask the user to click its window once.", w.app));
             }
-            out(json!({ "ok": true, "window": win_info(&w) }))
+            // The title as it is now: picking a tab changes it.
+            let now = resolve(&format!("window:{}", w.id)).unwrap_or(w);
+            out(json!({ "ok": true, "window": win_info(&now) }))
         }
         // winstate <target> min|max|restore: minimise, maximise or restore a window.
         "winstate" => {

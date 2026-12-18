@@ -891,6 +891,7 @@
           : v.keys ? `Hold ${v.keys} to talk` : 'Press your talk shortcut to talk', v.on, () => act('voice'), 'voice'),
         v.download && v.download.status !== 'downloading' ? el('div', { className: 'links' }, link(v.download.status === 'error' ? 'Retry the download' : `Download (${v.download.size})`, () => act('voicedl'), { k: 'voicedl' })) : null,
         state.speed?.continuous != null ? toggle('Continuous mode', 'Press the talk keys once and I keep listening: ask for one thing after another. Double-tap or say "stop listening" to end.', state.speed.continuous, () => act('continuous'), 'continuous') : null,
+        state.speed?.callGuard != null ? toggle('Wait for my name during calls', 'While Discord, a game or a meeting is using the mic, continuous mode only takes what starts with “Engine”.', state.speed.callGuard, () => act('callguard'), 'callguard') : null,
         micPicker(v),
         v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,
         v.mac && v.on ? speakPicker(v) : null)
@@ -1008,6 +1009,7 @@
     return [
       group('General', 'The app itself.', null,
         state.login ? toggle('Open at login', null, state.login.on, () => act('login'), 'login') : null,
+        state.autoUpdate != null ? toggle('Install updates by themselves', 'New versions go in while you’re away from the keyboard, then I restart.', state.autoUpdate, () => act('autoupdate'), 'autoupdate') : null,
         toggle('Sound effects', null, state.sound, () => act('sound'), 'sound'),
         state.sync ? el('div', { className: 'setting' },
           el('span', {}, 'Sync memory', el('small', { title: state.sync.dir, textContent: !state.sync.dir ? 'Share reminders and memory with your other computer' : state.sync.error ? `Not syncing: ${state.sync.error}` : `Via ${state.sync.dir.split(/[\\/]/).filter(Boolean).pop()}${state.sync.at ? ` · ${new Date(state.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}` })),
@@ -1394,7 +1396,7 @@
       // Effort per slot: '' is automatic (low); computer use is set to High, and backup 1 (Gemini, which only thinks at High) too.
       efforts: { default: '', computer: 'high', code: '', agents: '', draw: '', web: '', backup1: 'high', backup2: '' },
       voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Engine', download: null }, askKeys: '⌥⌘', brief: { on: true, todoist: false, canTodoist: true }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, secondBrain: { saved: null, using: null, missing: false, found: [], home: '/Users/you' }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] },
-      speed: { pace: 'normal', countdown: true, captions: true, continuous: false, gpu: { on: false, size: 900 } }, gameMode: true,
+      speed: { pace: 'normal', countdown: true, captions: true, continuous: false, callGuard: true, gpu: { on: false, size: 900 } }, gameMode: true, autoUpdate: true,
       sound: true, notch: q.has('notch') || q.has('capsule') ? 'drop' : q.has('dock') ? 'dock' : 'off', notchReal: q.has('notch'), actions: false, skipAllow: false, login: { on: true },
       update: { available: new URLSearchParams(location.search).has('update') && new URLSearchParams(location.search).get('update') !== 'failed' ? '0.9.1' : null, installing: false, checking: false, result: null },
     };

@@ -898,6 +898,42 @@ pub fn exact_app<'a>(names: impl IntoIterator<Item = &'a str>, want: &str) -> Op
         .map(|(i, _)| i)
 }
 
+/// How many times a key step presses its key: `times`, 1 to 400, and once when the key is held instead.
+pub fn key_times(times: Option<f64>, hold: u64) -> u32 {
+    if hold > 0 {
+        return 1;
+    }
+    times.filter(|t| t.is_finite()).map_or(1, |t| t.round().clamp(1.0, 400.0) as u32)
+}
+
+/// A browser tab's title as its page names it: browsers add the tab's state to the name they give screen readers
+/// ("Inbox - Gmail - Memory usage - 212 MB", "Lo-fi beats - YouTube - Audio playing", "Docs - Part of group Work"),
+/// and that part changes while the tab stays the same.
+pub fn tab_title(name: &str) -> String {
+    const STATE: &[&str] = &[
+        " - Memory usage - ", " - Audio playing", " - Audio muted", " - Part of group ", " - Part of unnamed group", " - Camera or microphone recording",
+        " - Camera recording", " - Microphone recording", " - Tab sharing", " - Video playing in picture-in-picture", " - Network error", " - Crashed",
+        " - Pinned", " - Has unread notifications",
+    ];
+    let t = name.trim();
+    let cut = STATE.iter().filter_map(|m| t.find(m)).filter(|&i| i > 0).min().unwrap_or(t.len());
+    t[..cut].trim().to_string()
+}
+
+/// Programs that record from the microphone all day without being a call (they pass the sound on to other apps, or
+/// listen for their own wake word, or are Engine's own voice helper): never a reason to hold back (`mic`, by program
+/// file name).
+pub fn mic_passthrough(exe: &str) -> bool {
+    let e = exe.to_lowercase();
+    // Engine's own helpers under any build's file name (a development build carries the target in it).
+    if e.starts_with("engine-") || e.starts_with("jarvis-") {
+        return true;
+    }
+    ["nvidia broadcast", "nvbroadcast", "voicemeeter", "voicemeeterpro", "voicemeeter8", "voicemeeter8x64", "steelseriessonar", "steelseriesgg", "krisp", "wavelink", "audiodg", "rtkaudioservice64",
+     "rtkauduservice64", "equalizerapo", "voice.ai", "voicemod", "voicemoddesktop", "systemsettings", "svchost", "textinputhost", "voiceaccess", "speechruntime", "cortana"]
+        .contains(&e.as_str())
+}
+
 /// A bare app name, not a link or a path: only these are looked up among shortcuts.
 pub fn bare_name(t: &str) -> bool {
     !t.trim().is_empty() && !t.contains(['\\', '/', ':'])
@@ -1019,6 +1055,9 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("a shortcut is found by its exact name, spaces and case aside", exact_app(["Discord Updater", "Discord", "Uninstall Discord"], "discord") == Some(1) && exact_app(["Opera GX Browser"], "Opera GX").is_none() && exact_app(["Rusty Files"], "RustyFiles") == Some(0)),
         ("uninstallers and empty names are never opened", exact_app(["Uninstall Discord", "Discord Uninstall"], "discord uninstall").is_none() && exact_app(["Discord"], " - ").is_none()),
         ("links and paths are not app names", bare_name("Discord") && !bare_name("https://x.com") && !bare_name("C:\\x") && !bare_name("a/b") && !bare_name(" ")),
+        ("a key is pressed once unless times says more, and never repeats while held", key_times(None, 0) == 1 && key_times(Some(12.0), 0) == 12 && key_times(Some(9000.0), 0) == 400 && key_times(Some(-3.0), 0) == 1 && key_times(Some(5.0), 800) == 1 && key_times(Some(f64::NAN), 0) == 1),
+        ("a tab's title drops the state browsers add to it", tab_title("Inbox (3) - Gmail - Memory usage - 212 MB") == "Inbox (3) - Gmail" && tab_title("Lo-fi beats - YouTube - Audio playing - Memory usage - 90 MB") == "Lo-fi beats - YouTube" && tab_title("Docs - Part of group Work") == "Docs" && tab_title(" New Tab ") == "New Tab" && tab_title(" - Audio playing") == "- Audio playing"),
+        ("sound boxes that hold the mic all day are not a call", mic_passthrough("NVIDIA Broadcast") && mic_passthrough("voicemeeter8x64") && !mic_passthrough("Discord") && !mic_passthrough("chrome") && mic_passthrough("engine-voice-x86_64-pc-windows-msvc") && !mic_passthrough("EngineeringCalc")),
         ("long scrolled-off text keeps its start and end", offscreen_text((0..50).map(|i| (i as f64, format!("line number {i}"))).collect(), 100).last().map(String::as_str) == Some("line number 49")),
     ]
 }

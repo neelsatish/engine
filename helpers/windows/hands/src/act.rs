@@ -212,7 +212,7 @@ struct Borrow {
 }
 static B: Mutex<Borrow> = Mutex::new(Borrow { bg: true, win: None, fg_active: false, saved: None, used_real: false, user_busy: false });
 
-fn idle_ms() -> u32 {
+pub fn idle_ms() -> u32 {
     let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
     if !unsafe { GetLastInputInfo(&mut li) }.as_bool() {
         return u32::MAX;
@@ -1102,10 +1102,17 @@ impl Ctx {
                 let key = s_str(s, "key").unwrap_or("");
                 self.emit_step("key", None, None, key, None);
                 let (_, hold) = press_opts(None, s.get("hold").and_then(Value::as_f64));
+                // times: the same key again and again in one step (dictation's "scratch that" is backspace × the
+                // letters it typed), instead of a step, a pause and a progress event for each press.
+                let times = key_times(s.get("times").and_then(Value::as_f64), hold);
                 if !press_key_for(key, hold) {
                     return Err(format!("Step {n}: unknown key {key}"));
                 }
-                self.done.push(if hold > 0 { format!("held {key} for {}s", (hold as f64 / 100.0).round() / 10.0) } else { format!("pressed {key}") });
+                for _ in 1..times {
+                    ms(6);
+                    press_key_for(key, 0);
+                }
+                self.done.push(if hold > 0 { format!("held {key} for {}s", (hold as f64 / 100.0).round() / 10.0) } else if times > 1 { format!("pressed {key} {times} times") } else { format!("pressed {key}") });
             }
             "click_at" => {
                 let (Some(x), Some(y)) = (s.get("x").and_then(Value::as_f64), s.get("y").and_then(Value::as_f64)) else {
