@@ -58,7 +58,8 @@ export function parseOpLine(line) {
   if ((m = t.match(/^drag\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)$/i))) {
     return { step: { do: 'drag', x: num(m[1]), y: num(m[2]), to_x: num(m[3]), to_y: num(m[4]) } };
   }
-  if ((m = t.match(/^wait\s+(\d+(?:\.\d+)?)$/i))) return { step: { do: 'wait', seconds: Math.min(3, Math.max(0.1, num(m[1]))) } };
+  // Clicks and keys already wait for the screen to react, so a wait is only for slow loads: at most 1.5 s.
+  if ((m = t.match(/^wait\s+(\d+(?:\.\d+)?)$/i))) return { step: { do: 'wait', seconds: Math.min(1.5, Math.max(0.1, num(m[1]))) } };
   if ((m = t.match(new RegExp(`^open\\s+${q}$`, 'i')))) { const target = unq(m[1]).trim(); return target ? { step: { do: 'open', target } } : null; }
   if ((m = t.match(new RegExp(`^switch\\s+${q}$`, 'i')))) { const target = unq(m[1]).trim(); return target ? { step: { do: 'switch', target } } : null; }
   return null;
@@ -97,7 +98,7 @@ type "text"              type where the cursor already is
 key KEY[+KEY]            press keys: key ctrl+t, key return, key escape; key w 2 holds w for 2 seconds
 scroll down|up|left|right [N]
 drag X1 Y1 X2 Y2         press at one spot in the picture and let go at another
-wait SECONDS             at most 3
+wait SECONDS             only for something slow to load (at most 1.5); clicks and keys already wait for the screen to react
 open "App or https://address"   open or switch to an app, or open a web address
 switch "words"           bring another open window to the front, by words from its title or app ("YouTube", "Opera second brain")
 done                     the task is finished
@@ -156,7 +157,7 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     if (failed || signal?.aborted) runner.cancel();
     const st = await runner.end({ complete: !failed && !signal?.aborted });
     did.push(...st.ran);
-    log('operator_look', { look: n, ms: Date.now() - tLook, ...(early ? { ahead: Date.now() - early.at } : {}), ran: st.ran.length, done: !!st.done, handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 160) : failed ? String(failed?.message ?? failed).slice(0, 160) : null });
+    log('operator_look', { look: n, ms: Date.now() - tLook, ...(early ? { ahead: Date.now() - early.at } : {}), ran: st.ran.length, lines: st.ran.slice(0, OP_LINES), done: !!st.done, handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 160) : failed ? String(failed?.message ?? failed).slice(0, 160) : null });
     if (signal?.aborted) return { outcome: 'stopped', did, error, looks: n, first };
     // The look worked out ahead failed before anything ran from it: look again now, as if there'd been none.
     if (early && failed && !st.ran.length) { ahead = null; n--; continue; }

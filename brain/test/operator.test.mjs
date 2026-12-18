@@ -19,7 +19,7 @@ assert.deepEqual(step('key ctrl+T'), { do: 'key', key: 'ctrl+t' });
 assert.deepEqual(step('key w 2'), { do: 'key', key: 'w', hold: 2 });
 assert.deepEqual(step('scroll down 5'), { do: 'scroll', direction: 'down', amount: 5 });
 assert.deepEqual(step('drag 1 2 3 4'), { do: 'drag', x: 1, y: 2, to_x: 3, to_y: 4 });
-assert.deepEqual(step('wait 9'), { do: 'wait', seconds: 3 }, 'waits stay short');
+assert.deepEqual(step('wait 9'), { do: 'wait', seconds: 1.5 }, 'waits stay short');
 assert.deepEqual(step('open "Discord"'), { do: 'open', target: 'Discord' });
 assert.deepEqual(step('- click "OK"'), { do: 'click_text', text: 'OK' }, 'a list marker is forgiven');
 assert.deepEqual(parseOpLine('done "played it"'), { done: true });

@@ -1668,7 +1668,15 @@ async function operatorLook(turn) {
 const AHEAD_MS = 20_000;
 let ahead = null;
 function dropAhead() { ahead?.abort(); ahead = null; }
+// Words still growing ("click the", "click the play", "click the play button") would each start a look and a model
+// call: only once they've held for AHEAD_SETTLE_MS does one start.
+const AHEAD_SETTLE_MS = 300;
+let aheadTimer = null;
 function speculate(words) {
+  clearTimeout(aheadTimer);
+  aheadTimer = setTimeout(() => speculateNow(words), AHEAD_SETTLE_MS);
+}
+function speculateNow(words) {
   if (operatorOff() || config.operatorAhead === false || process.env.ENGINE_OPERATOR_AHEAD === '0') return;
   // Only while nothing else runs: a look taken now would be from before that request's clicks, and must not swap
   // the window or screenshot that request is acting on.
@@ -1701,6 +1709,7 @@ async function runOperatorLane(text) {
   const route = await operatorRoute().catch(() => null);
   const act = tools.find((t) => t.name === 'act_in_app'), opener = tools.find((t) => t.name === 'open'), reader = tools.find((t) => t.name === 'read_window');
   if (!route || !act || !opener) return false;
+  clearTimeout(aheadTimer);
   const t0 = Date.now(), turn = startRequest();
   const pre = takeAhead(text);
   // Its lines may click by #N: the window's controls are read again for this request (same numbers if unchanged).
