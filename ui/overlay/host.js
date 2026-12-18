@@ -214,6 +214,8 @@
   const MOODS = { hype: 'happy', wave: 'happy', upset: 'annoyed', remind: 'concerned', motivate: 'determined' };
   // Notch mode (notch.js): the turn plays in the capsule at the notch instead of beside the cursor.
   const notchOn = () => !!Engine.notch?.enabled;
+  // The dock card (dock.js, the default 'dock' style) only shows words: listening stays in the pill bar.
+  const capListens = () => notchOn() && Engine.notch?.style !== 'dock';
   // One place per setting: in notch mode everything (state and replies) is in the capsule.
   const capR = notchOn;
   const N = () => Engine.notch;
@@ -480,11 +482,11 @@
       panel()?.close();
       listenTake++;
       // Notch mode: the capsule listens (the cursor pill is switched off then, voice/wave.swift).
-      if (notchOn()) {
+      if (notchOn()) N().listen(); // the dock card just puts away its last answer
+      if (capListens()) {
         waveTurn = false;
         thought?.end(); thought = null;
         if (a.visible) a.hide();
-        N().listen();
         Engine.sfx?.play('listen');
         return;
       }
@@ -529,16 +531,16 @@
   function onLive(m) {
     const a = getAgent();
     if (m.state) liveOn = m.state !== 'closed';
-    if (m.turn) { liveFresh = false; if (!notchOn()) { listen?.close(); listen = null; } return; }
+    if (m.turn) { liveFresh = false; if (!capListens()) { listen?.close(); listen = null; } return; }
     if (m.state === 'closed') { liveFresh = false; listen?.close(); listen = null; if (notchOn() && !responding) N().close(); return; }
     if (m.hint) liveHint = m.hint;
     const open = () => { if (!listen && !ask) { endTalk(); listen = listenUI({ placeholder: liveHint }); } };
-    if (m.heard != null) { liveFresh = false; if (notchOn()) N().heard(m.heard); else { open(); listen?.set(m.heard); } return; }
+    if (m.heard != null) { liveFresh = false; if (capListens()) N().heard(m.heard); else { open(); listen?.set(m.heard); } return; }
     if (m.state === 'connecting' || (m.state === 'listening' && liveFresh)) {
       liveFresh = m.state === 'connecting';
-      if (notchOn()) { N().listen(); return; }
+      if (capListens()) { N().listen(); return; }
       listen?.close(); listen = null; open();
-    } else if (m.state === 'thinking') { if (notchOn()) N().think(); else listen?.processing(); }
+    } else if (m.state === 'thinking') { if (notchOn()) N().think(); if (!capListens()) listen?.processing(); }
   }
 
   // Moved to the screen the cursor is on: drop the sidekick from its old spot and hold messages until

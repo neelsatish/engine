@@ -38,17 +38,17 @@
     #engine-cursor .ec-field { position: absolute; left: 0; top: 0; border-radius: 6px; border: 2px solid #b18cff;
       box-shadow: 0 0 0 3px rgba(157, 92, 255, 0.18), 0 0 14px rgba(157, 92, 255, 0.55); opacity: 0; }
     #engine-cursor .ec-chip { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 5px; height: 20px;
-      padding: 0 8px 0 6px; border-radius: 10px; background: rgba(28, 14, 52, 0.92); border: 1px solid rgba(177, 140, 255, 0.75);
-      color: #f1e9ff; font: 600 11px/1 system-ui, 'Segoe UI', sans-serif; white-space: nowrap; opacity: 0; visibility: hidden;
-      pointer-events: auto; cursor: default; box-shadow: 0 2px 8px rgba(20, 6, 48, 0.45); }
-    #engine-cursor .ec-chip:hover { background: rgba(60, 22, 96, 0.96); }
+      padding: 0 8px 0 6px; border-radius: 10px; background: rgba(24, 22, 34, 0.94); border: 0;
+      color: #f5f3ff; font: 600 11px/1 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; letter-spacing: .01em; white-space: nowrap; opacity: 0; visibility: hidden;
+      pointer-events: auto; cursor: default; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 4px 12px rgba(4, 2, 14, 0.45); }
+    #engine-cursor .ec-chip:hover { background: rgba(44, 40, 62, 0.97); }
     #engine-cursor .ec-ear { position: absolute; left: 0; top: 0; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%;
       background: #7dffb0; box-shadow: 0 0 6px rgba(125, 255, 176, 0.9); opacity: 0; }
     #engine-cursor .ec-chip b { display: block; width: 8px; height: 8px; border-radius: 2px; background: #ff6b6b; }
-    #engine-cursor .ec-say { position: absolute; left: 0; top: 0; max-width: 280px; padding: 6px 9px; border-radius: 9px;
-      background: rgba(28, 14, 52, 0.92); border: 1px solid rgba(177, 140, 255, 0.6); color: #f1e9ff;
-      font: 500 12px/1.35 system-ui, 'Segoe UI', sans-serif; opacity: 0; visibility: hidden; pointer-events: none;
-      box-shadow: 0 2px 10px rgba(20, 6, 48, 0.45); transition: opacity 0.25s; }
+    #engine-cursor .ec-say { position: absolute; left: 0; top: 0; max-width: 280px; padding: 6px 10px; border-radius: 10px;
+      background: rgba(24, 22, 34, 0.94); border: 0; color: #f5f3ff;
+      font: 500 12px/1.4 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; opacity: 0; visibility: hidden; pointer-events: none;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 4px 14px rgba(4, 2, 14, 0.45); transition: opacity 0.25s; }
   `;
   const arrowSvg = (cls, ghost) => {
     const s = document.createElementNS(NS, 'svg');

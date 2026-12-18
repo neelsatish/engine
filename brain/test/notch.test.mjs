@@ -6,14 +6,16 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { pickNotch } from '../notch.mjs';
 
-assert.equal(pickNotch({ notchScreen: true, pick: undefined }), 'off', 'off until picked');
+assert.equal(pickNotch({ notchScreen: true, pick: undefined }), 'dock', 'the minimal dock card until something else is picked');
+assert.equal(pickNotch({ notchScreen: false, pick: 'off' }), 'off', 'beside the cursor, when picked');
+assert.equal(pickNotch({ notchScreen: false, pick: 'dock' }), 'dock');
 assert.equal(pickNotch({ notchScreen: true, pick: 'drop' }), 'drop');
 assert.equal(pickNotch({ notchScreen: true, pick: 'spread' }), 'spread');
 // The capsule comes to Windows, Linux and Macs without a notch; the notch style needs a notch, else it's the capsule.
 assert.equal(pickNotch({ notchScreen: false, pick: 'drop' }), 'drop', 'no notched screen: the capsule still');
 assert.equal(pickNotch({ notchScreen: false, pick: 'spread' }), 'drop', 'no notch to widen out of');
-assert.equal(pickNotch({ notchScreen: false, pick: undefined }), 'off');
-assert.equal(pickNotch({ notchScreen: true, pick: 'nonsense' }), 'off');
+assert.equal(pickNotch({ notchScreen: false, pick: undefined }), 'dock');
+assert.equal(pickNotch({ notchScreen: true, pick: 'nonsense' }), 'dock');
 
 // A stand-in DOM: every element answers anything, and covers the box 0..500 x 0..60.
 const noop = () => {};
