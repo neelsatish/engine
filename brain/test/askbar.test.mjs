@@ -90,7 +90,26 @@ console.log('askbar tests: passed');
   bar.open({ onSend: (t) => { sent = t; } }); ta.value = 'hi';
   btn.on.pointerdown({ preventDefault() {}, stopPropagation() {} });
   assert.equal(sent, 'hi');
-  bar.close(); bar.continuous(false);
+  bar.close();
+  // Which model is on the request: a tag while it works, gone when cleared, hidden while typing.
+  const tagEl = made.find((n) => n.className === 'ab-model');
+  bar.model('Opus 5.5');
+  assert.equal(tagEl.textContent, 'Opus 5.5');
+  assert.ok(el.classList.has('has-model'));
+  bar.model(null);
+  assert.ok(!el.classList.has('has-model'));
+  bar.continuous(false);
   assert.ok(!el.classList.has('on'));
   console.log('askbar pill states tests: passed');
+}
+
+// The brain names the model on every request's start (sidekick.mjs), and the overlay shows it (host.js).
+{
+  const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+  const host = fs.readFileSync(new URL('../../ui/overlay/host.js', import.meta.url), 'utf8');
+  assert.match(side, /type: 'start', model: shortModel\(route\.model\)/, 'the operator lane names its model');
+  assert.match(side, /type: 'start', model: shortModel\(config\.model\)/, 'the full agent names its model');
+  assert.match(side, /const shortModel = .*replace\(\/\^Claude\\s\+\/i, ''\)/, '"Opus 5.5", not "Claude Opus 5.5"');
+  assert.match(host, /bar\?\.model\?\.\(e\.model \?\? null\); Engine\.cursor\?\.model\?\.\(e\.model \?\? null\)/);
+  console.log('askbar model tag tests: passed');
 }

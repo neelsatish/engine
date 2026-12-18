@@ -316,6 +316,8 @@
         a.working?.(true);
         Engine.voiceOut?.warm?.();
         if (heard?.pill) { endPillWork(); pillWork = heard; }
+        // Which model took it (Opus, Sonnet, Haiku, or Instant for the instant commands): on the pill and the cursor.
+        bar?.model?.(e.model ?? null); Engine.cursor?.model?.(e.model ?? null);
         heard = null;
         research = false; fromWeb = false; spoken = '';
         agentish = !!e.agentish;
@@ -438,6 +440,7 @@
         research = waveTurn = false;
         endTalk();
         endPillWork();
+        bar?.model?.(null); Engine.cursor?.model?.(null);
         if (notchOn()) N().done({ speech: e.speech });
         if (e.listen) waitThenListen(e.listen);
         reportSaid(e.speech);
@@ -451,6 +454,7 @@
         research = waveTurn = false;
         endTalk();
         endPillWork();
+        bar?.model?.(null); Engine.cursor?.model?.(null);
         reportSaid(e.speech);
         for (const j of [current, ...jobs]) if (j && j.result === undefined) settle(j.id, true);
         if (capR()) N().fail(e.message);
