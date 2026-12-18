@@ -114,11 +114,11 @@
   // user's cursor, follows it, flies out to each spot it works on and comes back.
   // The chip's words: a countdown, Paused, or plain Stop.
   function chipLabel() {
-    if (build() && chipText) chipText.textContent = st.count ? `${st.count} · Stop` : st.paused ? 'Paused · Stop' : 'Stop';
+    if (build() && chipText) chipText.textContent = st.count ? `${st.count} · Stop` : st.paused ? 'Paused · Stop' : st.model ? `${st.model} · Stop` : 'Stop';
   }
   const st = {
     pos: null, v: [0, 0], ptr: null, side: -1, mode: 'follow', fl: null, working: false, last: 0, raf: 0,
-    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0, busy: false, paused: false, count: null, countTimer: 0, sayTimer: 0, pace: 'normal', chip: 0, listening: false, hearing: false,
+    shown: 0, want: 0, trail: [], trailFade: 0, tilt: 0, press: 0, bob: 0, busy: false, paused: false, count: null, model: null, countTimer: 0, sayTimer: 0, pace: 'normal', chip: 0, listening: false, hearing: false,
   };
   const active = () => st.busy || st.listening || st.hearing || st.working;
   // Engine woke up: the arrow starts beside the user's cursor (not wherever it was last time) and follows it.
@@ -297,6 +297,11 @@
       if (!on) { this.countdown(null); this.paused(false); }
       wake();
       kick();
+    },
+    // Which model is on the request ("Opus 5.5", "Sonnet 5.5"): named on the Stop chip. null clears it.
+    model(name) {
+      st.model = name ? String(name) : null;
+      chipLabel();
     },
     // The user is using the mouse during a step that needs it: Engine waits ("Paused"), then carries on.
     paused(on) {
