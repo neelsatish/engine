@@ -1,4 +1,4 @@
-// Where the type-to-ask field sits beside the cursor (ui/overlay/ask-bar.js: Engine.askBarPlace). Run: npm test
+// Where the pill bar docks (ui/overlay/ask-bar.js: Engine.askBarPlace), and how its states hand over. Run: npm test
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -6,46 +6,26 @@ import vm from 'node:vm';
 // Without a document only the placement rule loads, which is all that's tested here.
 const window = { Engine: {} };
 vm.runInNewContext(fs.readFileSync(new URL('../../ui/overlay/ask-bar.js', import.meta.url), 'utf8'), { window, Math });
-const place = (cursor, size = [320, 38], bounds = B) => Array.from(window.Engine.askBarPlace(cursor, size, bounds));
-// A 1440 x 900 screen with a menu bar on top and a Dock below, less the 8 px kept clear of every edge.
-const B = { l: 8, t: 41, r: 1432, b: 812 };
-const inside = ([x, y], [w, h] = [320, 38], b = B) => x >= b.l && y >= b.t && x + w <= b.r && y + h <= b.b;
-const covers = ([x, y], [w, h], [cx, cy]) => cx >= x && cx <= x + w && cy >= y && cy <= y + h;
-
-// In the open: right of the arrow and just below its tip, so the arrow never covers what's typed.
-assert.deepEqual(place([400, 300]), [418, 308]);
-// Near the right edge it goes to the cursor's left; near the bottom, above it; in the corner, both.
-assert.deepEqual(place([1300, 300]), [1300 - 8 - 320, 308], 'flips left');
-assert.deepEqual(place([400, 800]), [418, 800 - 8 - 38], 'flips up');
-assert.deepEqual(place([1420, 805]), [1420 - 8 - 320, 805 - 8 - 38], 'the bottom-right corner');
-// The last spot it still fits on the right, and the first where it doesn't.
-assert.deepEqual(place([1432 - 320 - 18, 300]), [1112, 308]);
-assert.deepEqual(place([1432 - 320 - 17, 300]), [1432 - 320 - 17 - 8 - 320, 308]);
-// Five lines tall (110 px): it flips up sooner.
-assert.deepEqual(place([400, 700], [320, 110]), [418, 700 - 8 - 110]);
-// Always inside the safe area and never under the cursor, wherever the cursor is (even over the menu bar or Dock).
-for (const size of [[320, 38], [320, 110]]) {
-  for (let cx = 0; cx <= 1440; cx += 36) {
-    for (let cy = 0; cy <= 900; cy += 30) {
-      const p = place([cx, cy], size);
-      assert.ok(inside(p, size), `on screen for a cursor at ${cx},${cy}: ${p}`);
-      assert.ok(!covers(p, size, [cx, cy]), `clear of a cursor at ${cx},${cy}: ${p}`);
-      assert.ok(p.every(Number.isInteger), 'whole pixels, so the text stays crisp');
-    }
-  }
-}
-// A cursor on another screen (past this overlay's edge): held at the nearest edge.
-assert.deepEqual(place([-500, 300]), [8, 308]);
-assert.deepEqual(place([3000, -40]), [1432 - 320, 41]);
-// Room smaller than the field: its left and top edges stay in view.
-assert.deepEqual(place([100, 60], [320, 38], { l: 8, t: 8, r: 200, b: 30 }), [8, 8]);
+const place = (size = [600, 56], bounds = B) => Array.from(window.Engine.askBarPlace(size, bounds));
+// A 1920 x 1080 screen with a taskbar below, less the margins kept clear of every edge.
+const B = { l: 16, t: 16, r: 1904, b: 1032 };
+// Docked: centred, 28 px above the bottom of the room it has, in whole pixels so the text stays crisp.
+assert.deepEqual(place(), [660, 1032 - 28 - 56]);
+// Taller while typing five lines: it grows upwards, its bottom edge stays put.
+assert.deepEqual(place([600, 126]), [660, 1032 - 28 - 126]);
+// A narrow screen: kept inside, left edge first.
+assert.deepEqual(place([600, 56], { l: 16, t: 16, r: 500, b: 700 }), [16, 616]);
+// No room at all: its left and top edges stay in view.
+assert.deepEqual(place([600, 56], { l: 8, t: 8, r: 200, b: 30 }), [8, 8]);
+for (const p of [place(), place([601, 57])]) assert.ok(p.every(Number.isInteger));
 console.log('askbar tests: passed');
 
 // Clicking away closes it, even with something typed; what was typed comes back, selected, on the next open.
 {
   const node = () => {
     const on = {}, cls = new Set();
-    return { on, style: {}, classList: { add: (...c) => c.forEach((x) => cls.add(x)), remove: (...c) => c.forEach((x) => cls.delete(x)), has: (c) => cls.has(c) },
+    return { on, style: { setProperty() {} }, classList: { add: (...c) => c.forEach((x) => cls.add(x)), remove: (...c) => c.forEach((x) => cls.delete(x)), has: (c) => cls.has(c),
+        toggle: (c, v) => (v ? cls.add(c) : cls.delete(c)) },
       addEventListener: (t, f) => { on[t] = f; }, setAttribute() {}, append() {}, appendChild() {},
       focus() {}, blur() {}, select() { this.selected = true; }, offsetWidth: 320, offsetHeight: 38, scrollHeight: 18, value: '' };
   };
@@ -79,4 +59,38 @@ console.log('askbar tests: passed');
   open(); ta.value = '   '; now = 3000; ta.on.blur();
   open(); assert.equal(bar.value, '', 'nothing but spaces is not kept');
   console.log('askbar click-away tests: passed');
+
+  // Listening: the live words show; processing shimmers; Stop says why. Typing wins while it's open.
+  bar.close();
+  const stops = [];
+  bar.onStop = (why) => stops.push(why);
+  const btn = made.find((n) => n.className === 'ab-btn');
+  const said = made.find((n) => n.className === 'ab-said');
+  const h = bar.listen({ placeholder: 'Listening…' });
+  assert.ok(el.classList.has('on') && el.classList.has('voice'), 'a voice take shows the pill');
+  assert.equal(w.Engine.askBarHit(700, 840), true, 'docked at the bottom middle, and takes clicks');
+  h.set('open my site'); assert.equal(said.textContent, 'open my site');
+  btn.on.pointerdown({ preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual([...stops], ['listen']);
+  h.processing(); assert.ok(el.classList.has('busy'));
+  btn.on.pointerdown({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(stops.at(-1), 'working');
+  h.close();
+  assert.ok(!el.classList.has('on'), 'nothing holds it: it goes');
+  assert.equal(w.Engine.askBarHit(700, 840), false);
+  // Continuous: it stays between takes; a take shows on top of it and hands back.
+  bar.continuous(true);
+  assert.ok(el.classList.has('on') && el.classList.has('cont'));
+  const h2 = bar.listen(); h2.close();
+  assert.ok(el.classList.has('on'), 'still docked after the take');
+  btn.on.pointerdown({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(stops.at(-1), 'continuous');
+  // Typing over continuous: the button sends what's typed.
+  let sent = null;
+  bar.open({ onSend: (t) => { sent = t; } }); ta.value = 'hi';
+  btn.on.pointerdown({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(sent, 'hi');
+  bar.close(); bar.continuous(false);
+  assert.ok(!el.classList.has('on'));
+  console.log('askbar pill states tests: passed');
 }

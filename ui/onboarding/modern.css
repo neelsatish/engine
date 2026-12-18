@@ -1,0 +1,150 @@
+/* The modern skin, loaded after onboarding.css (and panel.css): the same purple, cleaner. A clean sans for what you
+   read, rounded corners, soft surfaces and smooth motion instead of the terminal's scanlines, steps and square LEDs.
+   JetBrains Mono stays for what's code-like (keycaps, versions). Arabic letters still come from "Engine Arabic". */
+:root {
+  --bg: #100d1a;
+  --panel: #161224;
+  --raised: #211b36;
+  --pane: #0c0a14;
+  --line: rgba(185, 187, 255, .10);
+  --line-hi: rgba(185, 187, 255, .18);
+  --line-hot: rgba(185, 187, 255, .38);
+  --accent: #9a9cff;
+  --accent-hi: #c3c4ff;
+  --accent-lo: #7577e6;
+  --accent-ink: #120f22;
+  --ink-2: #c9c5df;
+  --ink-3: #8f8aa8;
+  --sans: "Segoe UI Variable Text", "Segoe UI", "Inter", "Engine Arabic", system-ui, -apple-system, sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI", "Inter", "Engine Arabic", system-ui, -apple-system, sans-serif;
+  --code: "JetBrains Mono", "Engine Arabic", ui-monospace, Menlo, monospace;
+  --mono: var(--sans);
+  --r-sm: 8px; --r: 12px; --r-lg: 16px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+body {
+  background: radial-gradient(900px 520px at 0% 0%, rgba(122, 110, 230, .14), transparent 60%),
+    radial-gradient(700px 480px at 100% 100%, rgba(142, 144, 245, .08), transparent 60%), var(--bg);
+  font: 400 13.5px/1.5 var(--sans);
+  font-stretch: normal;
+  -webkit-font-smoothing: antialiased;
+}
+/* Every former terminal frame: a rounded card. */
+.px { --notch: inset(0 round var(--r-sm)); transition: background-color .18s var(--ease); }
+.px::before { transition: background-color .18s var(--ease); }
+:is(.btn, .link, .cap, select, input, h2, .prov small, .sub, .waiting, .looktile .name, .navi) { font-stretch: normal; }
+h1 { font: 600 28px/1.15 var(--display); letter-spacing: -.01em; }
+h2 { font: 600 14px/1.35 var(--sans); }
+.lead { line-height: 1.55; }
+
+/* Buttons: sentence case, rounded, a soft lift on the main one. */
+.btn { --notch: inset(0 round 10px); font: 600 13px/1.25 var(--sans); letter-spacing: 0; text-transform: none; padding: 10px 18px; }
+.btn.primary { --bc: transparent; --fill: linear-gradient(180deg, #a9abff, #8587f2); color: #fff; text-shadow: 0 1px 0 rgba(30, 20, 80, .35);
+  filter: drop-shadow(0 4px 12px rgba(122, 124, 240, .35)); }
+.btn.primary::before { background: var(--fill); }
+.btn.primary:hover { --bc: transparent; --fill: linear-gradient(180deg, #b7b9ff, #9294f7); }
+.btn.primary:active { --fill: linear-gradient(180deg, #8f91f4, #7577e6); }
+.btn.primary:disabled { --fill: var(--raised); color: var(--ink-3); text-shadow: none; filter: none; }
+.btn.ghost { --fill: #1a1530; }
+.btn.ghost:hover { --bc: var(--line-hot); --fill: #221c3c; }
+.btn.ghost:active { --fill: #2a2348; }
+.link { font: 600 13px/1.25 var(--sans); }
+.waiting, .sub { font-family: var(--sans); letter-spacing: .04em; }
+
+/* Status lights: round, glowing, breathing instead of blinking. */
+.led { border-radius: 50%; }
+.led.busy { animation: led-breathe 1.4s ease-in-out infinite; }
+@keyframes led-breathe { 50% { opacity: .35; box-shadow: none; } }
+
+/* Fields, selects, switches. */
+.field { --notch: inset(0 round 10px); --fill: #0e0b18; }
+select { font: 500 13.5px/1.25 var(--sans);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5' fill='none' stroke='%23c3c4ff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
+select option { background: #1a1530; }
+input { font: 500 13.5px/1.25 var(--sans); }
+.switch { --notch: inset(0 round 999px); }
+.switch::after { border-radius: 50%; transition: transform .2s var(--ease), background-color .2s var(--ease) !important; }
+.cap { --notch: inset(0 round 6px); font-family: var(--code); }
+.chord, .prov, .row, .keyrow { --notch: inset(0 round var(--r)); }
+.progress { gap: 6px; }
+.progress li { border-radius: 999px; }
+.dl i { border-radius: 2px; }
+.meter i { border-radius: 2px; }
+
+/* Scrollbars: thin and rounded. */
+::-webkit-scrollbar-thumb { border-radius: 999px; }
+
+/* Motion: smooth, never stepped. */
+@keyframes step-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .led.busy { animation: none; } }
+
+/* ---------- the panel (panel.css) ---------- */
+.frame { border-radius: var(--r-lg); border-color: var(--line-hi); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04);
+  background: linear-gradient(180deg, #17132a, var(--bg) 140px); }
+.frame.opening { animation: panel-in var(--open) cubic-bezier(.22, 1, .36, 1) both; }
+.frame.shutting { animation: panel-out var(--shut) ease-in both; }
+@keyframes panel-in { from { opacity: 0; transform: translateY(-6px) scale(.985); } to { opacity: 1; transform: none; } }
+.frame.from-bottom.opening { animation-name: panel-in-up; }
+@keyframes panel-in-up { from { opacity: 0; transform: translateY(6px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes panel-out { to { opacity: 0; transform: scale(.985); } }
+.pane.enter > *, .pane.enter .list > li { animation: fade-in 220ms var(--ease) both; }
+@keyframes fade-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.list > li.leaving { animation: fade-out 180ms ease both; }
+@keyframes fade-out { to { opacity: 0; transform: translateX(6px); } }
+
+/* The header: the name in clean type instead of the pixel wordmark. */
+.head { background: transparent; padding: 12px var(--gut) 10px; }
+.engine-wordmark { display: none; }
+.head-text h1.sr-only { position: static; width: auto; height: auto; overflow: visible; clip: auto; grid-area: 1 / 1; margin: 0;
+  font: 650 22px/1.15 var(--display); letter-spacing: -.015em;
+  background: linear-gradient(90deg, #ffffff, #c3c4ff 60%, #9a9cff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.avatar { width: 48px; height: 42px; }
+.window-button { border-radius: 10px; border-color: var(--line-hi); background: rgba(185, 187, 255, .05); font-family: var(--sans); font-weight: 600; }
+.window-button:hover, .app-menu[open] > summary { background: rgba(185, 187, 255, .10); border-color: var(--line-hot); }
+.app-menu-body { border-radius: var(--r); box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
+.ver { font-family: var(--code); }
+
+/* The sidebar: rounded rows, the current page a soft purple pill. */
+.split { border-top-color: var(--line); }
+.side { background: transparent; border-right-color: var(--line); }
+.nav-label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.navi { --notch: inset(0 round var(--r-sm)); font: 500 13px/1.25 var(--sans); transition: color .15s ease; }
+.navi:hover { --bc: transparent; --fill: #1b1630; }
+.navi[aria-current="page"] { color: #fff; font-weight: 600; --bc: transparent; --fill: #2a2450; box-shadow: none; }
+.navi .dot { border-radius: 50%; }
+.navi.ping { animation: none; }
+
+/* Pages. */
+.tab { font: 600 13px/1.3 var(--sans); transition: color .15s ease, box-shadow .15s ease; }
+.tab[aria-selected="true"] { box-shadow: inset 0 -2px 0 var(--accent); }
+.sub { font-family: var(--sans); font-weight: 600; letter-spacing: .06em; }
+.body .btn, .head .btn { font-size: 12.5px; }
+.item { border-bottom-style: solid; }
+.pfoot { border-top-style: solid; }
+.mark { border-radius: 50%; }
+.item.wn.fresh { border-radius: var(--r-sm); background: var(--raised); }
+.looktile .name { font: 600 11px/1.25 var(--sans); letter-spacing: .04em; }
+.looktile[aria-checked="true"] { --fill: var(--raised); }
+.arm > span { border-radius: 6px; transition: opacity .12s ease; }
+.arm[aria-pressed="true"] > .yes { animation: none; }
+.ibtn > .yes { border-radius: 6px; }
+kbd, .kbd { font-family: var(--code); }
+
+/* ---------- the setup guide's stage ---------- */
+.engine-tile { border-color: var(--line-hi); border-radius: var(--r-lg); }
+.engine-stage { background: radial-gradient(260px 220px at 50% 58%, rgba(142, 144, 245, .16), transparent 70%),
+  linear-gradient(180deg, #19142c, #0e0b18); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04); }
+.engine-stage > legend { display: none; }
+.engine-stage .engine-blocks { display: none; }
+.engine-stage::after { content: "Engine"; position: absolute; left: 0; right: 0; bottom: 20px; text-align: center; padding-bottom: 6px;
+  font: 650 30px/1.2 var(--display); letter-spacing: -.02em;
+  background: linear-gradient(90deg, #ffffff, #c3c4ff 60%, #9a9cff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.provider-health { border-radius: var(--r); padding: 10px 12px; border-color: var(--line-hi); background: linear-gradient(180deg, #1b1630, #151122); }
+.keycaps kbd { border-radius: 6px; font-family: var(--code); background: var(--raised); }
+.switch { --bc: var(--line-hi); --fill: #1d1833; }
+.switch::after { top: 5px; left: 5px; width: 14px; height: 14px; background: var(--ink-3); }
+.switch[aria-checked="true"] { --bc: transparent; --fill: linear-gradient(180deg, #a2a4ff, #7d7fef); }
+.switch[aria-checked="true"]::after { background: #fff; box-shadow: 0 1px 4px rgba(20, 10, 60, .45); }
+.body select { padding-inline-end: 30px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5' fill='none' stroke='%23c3c4ff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
+.body select option { background: #1a1530; }
