@@ -12,6 +12,7 @@
 // API: Engine.askBar.open({ placeholder, value, label, cursor, onKey, onPress, onLeft, onSend }) .ptr(x, y) .focus()
 //      .close() .value .isOpen .listen({ placeholder }) -> { set, level, processing, close, open } .continuous(on)
 //      .onStop(reason) where reason is 'listen' | 'working' | 'continuous'
+//      .model(name): which model is on the request ("Opus 5.5", "Sonnet 5.5", "Instant"), as a tag; null clears it
 (() => {
   const R = window.Engine;
   // Docked: centred, a little above the bottom of the room it may use { l, t, r, b }, for a size [w, h].
@@ -49,6 +50,10 @@
   background: rgba(185, 187, 255, .16); color: var(--accent); font: 600 11px/16px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; letter-spacing: .02em; }
 .ab-tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .ab.cont .ab-tag { display: inline-flex; }
+/* Which model is working on it: a small tag before the wave, only while it works. */
+.ab-model { display: none; flex: none; padding: 3px 9px; border-radius: 999px; background: rgba(255, 255, 255, .12);
+  color: #fff; font: 600 11px/16px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; letter-spacing: .02em; white-space: nowrap; }
+.ab.has-model:not(.typing) .ab-model { display: inline-block; }
 .ab-said, .ab-in .ab-text { flex: 1; min-width: 0; font: 400 16px/${LINE}px "Segoe UI Variable Text", "Segoe UI", "Engine Arabic", system-ui, -apple-system, sans-serif; letter-spacing: .005em; }
 .ab-said { display: none; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: ltr; }
 .ab-said:empty::before { content: attr(data-ph); color: var(--ink-3); }
@@ -97,7 +102,7 @@
 
   let el = null, ta = null, said = null, bars = [], btn = null;
   let on = false, draft = '', pick = false, at = [0, 0], size = [WIDTH, 56], openedAt = 0, cb = {};
-  let voice = null, cont = false, shown = false;
+  let voice = null, cont = false, shown = false, modelTag = null, modelName = '';
   const bounds = () => { const S = R.safe ?? { top: 0, right: 0, bottom: 0, left: 0 }; return { l: S.left + 16, t: S.top + 16, r: innerWidth - S.right - 16, b: innerHeight - S.bottom - 8 }; };
   const put = (p) => { at = p; el.style.transform = `translate(${p[0]}px, ${p[1]}px)`; };
   const over = (x, y) => x >= at[0] && x <= at[0] + size[0] && y >= at[1] && y <= at[1] + size[1];
@@ -121,6 +126,8 @@
     el.classList.toggle('voice', listening || (!on && cont));
     el.classList.toggle('busy', listening && voice.busy);
     el.classList.toggle('cont', cont);
+    el.classList.toggle('has-model', !!modelName);
+    modelTag.textContent = modelName;
     if (!on) {
       said.setAttribute('data-ph', voice ? voice.placeholder : 'Continuous mode · just say what to do');
       said.textContent = voice ? voice.text : '';
@@ -157,11 +164,12 @@
     });
     const w = document.createElement('span'); w.className = 'ab-wave'; w.setAttribute('aria-hidden', 'true');
     for (let i = 0; i < 5; i++) { const b = document.createElement('i'); bars.push(b); w.append(b); }
+    modelTag = document.createElement('span'); modelTag.className = 'ab-model';
     btn = document.createElement('button'); btn.className = 'ab-btn'; btn.type = 'button';
     btn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); press(); });
     // A click anywhere else on it takes the keys back while typing (the host makes the overlay the key window first).
     el.addEventListener('pointerdown', (e) => { if (on && e.target !== ta) e.preventDefault(); if (on) cb.onPress?.(); });
-    inner.append(tag, said, ta, w, btn);
+    inner.append(tag, said, ta, modelTag, w, btn);
     el.append(inner);
     document.body.append(el);
   };
@@ -212,6 +220,7 @@
     // Continuous mode on or off: it stays docked between requests.
     continuous(v) { cont = !!v; if (!el && cont) build(); paint(); },
     get isContinuous() { return cont; },
+    model(name) { modelName = name ? String(name) : ''; if (el) paint(); },
   };
   if (typeof addEventListener === 'function') addEventListener('resize', () => { if (shown) place(); });
   R.askBar = api;

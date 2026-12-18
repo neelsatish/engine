@@ -548,6 +548,8 @@ const crewRunnable = (p, id) => (p === 'codex' ? codexState.ok && codexModels(co
 const hybridActive = () => !!config.hybrid && hybridOn(config.heavy);
 const runnableSpec = (p, id) => canRun(p, id) || (p === 'local' && !!signedIn.get('local') && !!parseLocalModelId(id ?? ''));
 const modelName = (id) => getModel(id)?.name ?? id;
+// A model's name as a tag: "Opus 5.5" rather than "Claude Opus 5.5".
+const shortModel = (id) => (id ? String(modelName(id)).replace(/^Claude\s+/i, '') : null);
 const pickOf = (provider, model, slot) => ({ provider, model, spec: `${provider}:${model}`, slot });
 const defaultSpecPick = () => { const d = defaultPick ?? { provider: config.provider, model: config.model }; return pickOf(d.provider, d.model, 'default'); };
 function providerHealth() {
@@ -1644,7 +1646,7 @@ async function runInstant(text) {
   logLine('instant', { turn, did: cmd.label, ms: Date.now() - t0 });
   activity.asked(text);
   const said = `${cmd.label[0].toUpperCase()}${cmd.label.slice(1)}.`;
-  ui({ kind: 'agent', e: { type: 'start' } });
+  ui({ kind: 'agent', e: { type: 'start', model: 'Instant' } });
   ui({ kind: 'agent', e: { type: 'text', text: said } });
   ui({ kind: 'agent', e: { type: 'done' } });
   menu();
@@ -1792,7 +1794,9 @@ async function runOperatorLane(text) {
   controller = ctl; busy = true; menu();
   const system = operatorSystem(userName, { pointer: gpuPointer.ready() });
   let n = 0, res;
-  ui({ kind: 'agent', e: { type: 'start' } });
+  // Which model is on it, shown on the pill and Engine's cursor (Neel, 2026-12-18: "I wanna know when he's using
+  // opus or sonnet").
+  ui({ kind: 'agent', e: { type: 'start', model: shortModel(route.model) } });
   try {
     res = await runOperator({
       user: userName, words: text, signal: ctl.signal, createLineRunner, ahead: pre,
@@ -1849,7 +1853,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // "Send an agent to…": the agents' corner hatches one instead of the thought cloud while the brief is written.
   const agentish = !news && wantsAgent(text);
   turnImage = image;
-  ui({ kind: 'agent', e: { type: 'start', ...(agentish ? { agentish: true } : {}) } });
+  ui({ kind: 'agent', e: { type: 'start', model: shortModel(config.model), ...(agentish ? { agentish: true } : {}) } });
   let hatching = agentish;
   const hatchOff = () => { if (hatching) { hatching = false; ui({ kind: 'agents', e: { type: 'hatch_off' } }); } };
   // Silent commands (Neel, 2026-12-17): "open…", "click…", "play…" are just done, with nothing spoken; a question
