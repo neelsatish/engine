@@ -434,9 +434,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
   }
   async function readWindow(target = 'front') {
     const t = String(target || 'front');
-    const read = () => Promise.all([hands('ui', t === 'front' ? 'front' : `app:${t}`), hands('windows').catch(() => null)]);
+    // A window by id (window:<id>, from list_windows) is read as it is; anything else names an app.
+    const byId = t === 'front' || /^window:\d+$/.test(t);
+    const read = () => Promise.all([hands('ui', byId ? t : `app:${t}`), hands('windows').catch(() => null)]);
     const [res, all] = await read().catch(async (err) => {
-      if (t === 'front' || !/No matching window/.test(String(err?.message ?? err)) || !(await launchApp(t, hands))) throw err;
+      if (byId || !/No matching window/.test(String(err?.message ?? err)) || !(await launchApp(t, hands))) throw err;
       return read();
     });
     lastRead = { win: res.window.id, app: res.window.app, controls: res.controls, turn };

@@ -44,7 +44,7 @@ import { timingTable } from './timings.mjs';
 import { forMe, forMePrompt, redirect, saidYes } from './session.mjs';
 import { SHOW_ME_NOTE, captionOf, isShowMe } from './showme.mjs';
 import { createLineRunner } from './streamact.mjs';
-import { createAhead, opContent, operatorSystem, runOperator } from './operator.mjs';
+import { createAhead, opContent, operatorSystem, pickWindow, runOperator } from './operator.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { stripNote, showcaseBeats } from './showcase.mjs';
@@ -1661,12 +1661,22 @@ function warmOperator() {
   operatorRoute().then((r) => { if (r) warmStream({ ...r, system: operatorSystem(userName, { pointer: gpuPointer.ready() }) }); }).catch(() => {});
 }
 const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+// "switch to the YouTube window": the open window whose app and title have the most of those words (front to back on
+// a tie), brought to the front. No window matches: the words are taken as an app to open.
+async function switchWindow(target) {
+  const list = (await hands('windows').catch(() => null))?.windows ?? [];
+  const w = pickWindow(list, target);
+  if (!w) return tools.find((t) => t.name === 'open').execute({ target });
+  await hands('raise', `window:${w.id}`);
+  return `Brought ${w.app}${w.title ? ` — ${w.title}` : ''} to the front.`;
+}
 // One look for the operator: the controls (accessibility, ~40 ms) and the picture (the live screen feed's newest
 // frame, else a capture), together.
 async function operatorLook(turn) {
   const reader = tools.find((t) => t.name === 'read_window');
-  const [controls, seen] = await Promise.all([reader ? within(reader.execute({ target: 'front' }).catch(() => null), 700) : null, lookFirst(turn)]);
-  return { controls: typeof controls === 'string' ? controls : null, caption: seen?.caption ?? null, images: seen?.images ?? [] };
+  const [controls, seen, wins] = await Promise.all([reader ? within(reader.execute({ target: 'front' }).catch(() => null), 700) : null, lookFirst(turn), within(hands('windows').catch(() => null), 300)]);
+  const windows = (wins?.windows ?? []).slice(0, 12).map((w) => `${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''}`).join(' | ') || null;
+  return { controls: typeof controls === 'string' ? controls : null, windows, caption: seen?.caption ?? null, images: seen?.images ?? [] };
 }
 // Worked out ahead (voicecmd's preview): while they're still saying a command, the operator already looks and writes
 // its lines, without running any. When that command starts (the same words), its lines run at once instead of
@@ -1675,7 +1685,15 @@ async function operatorLook(turn) {
 const AHEAD_MS = 20_000;
 let ahead = null;
 function dropAhead() { ahead?.abort(); ahead = null; }
+// Words still growing ("click the", "click the play", "click the play button") would each start a look and a model
+// call: only once they've held for AHEAD_SETTLE_MS does one start.
+const AHEAD_SETTLE_MS = 300;
+let aheadTimer = null;
 function speculate(words) {
+  clearTimeout(aheadTimer);
+  aheadTimer = setTimeout(() => speculateNow(words), AHEAD_SETTLE_MS);
+}
+function speculateNow(words) {
   if (operatorOff() || config.operatorAhead === false || process.env.ENGINE_OPERATOR_AHEAD === '0') return;
   // Only while nothing else runs: a look taken now would be from before that request's clicks, and must not swap
   // the window or screenshot that request is acting on.
@@ -1717,6 +1735,7 @@ async function runOperatorLane(text) {
   const route = await operatorRoute().catch(() => null);
   const act = tools.find((t) => t.name === 'act_in_app'), opener = tools.find((t) => t.name === 'open'), reader = tools.find((t) => t.name === 'read_window');
   if (!route || !act || !opener) return false;
+  clearTimeout(aheadTimer);
   const t0 = Date.now(), turn = startRequest();
   const pre = takeAhead(text);
   // Its lines may click by #N: the window's controls are read again for this request (same numbers if unchanged).
@@ -1733,7 +1752,9 @@ async function runOperatorLane(text) {
       stream: ({ content, onText, signal }) => streamOnce({ ...route, system, content, onText, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
       run: async (step, signal) => {
         const ctx = { toolCallId: `op-${turn}-${n++}`, signal };
-        const r = step.do === 'open' ? await opener.execute({ target: step.target }, ctx) : await act.execute({ target: 'front', steps: [step] }, ctx);
+        const r = step.do === 'open' ? await opener.execute({ target: step.target }, ctx)
+          : step.do === 'switch' ? await switchWindow(step.target)
+            : await act.execute({ target: 'front', steps: [step] }, ctx);
         return typeof r === 'string' ? r : '';
       },
       log: (k, d) => logLine(k, { turn, ...d }),
@@ -1839,7 +1860,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const sent = silent ? `${said}\n(A command: just do it, without asking anything. Set done:true on the act_in_app or open call that finishes it; otherwise reply with at most a few words, or nothing.)` : shown;
     // An area snap rides along as an image in the same message. A request about what's on screen now brings a look at
     // the front window with it (wantsLook), so the first step can be the click itself.
-    const seen = !image && HANDS_OK && config.allowActions && wantsLook(text) ? await lookFirst(turn) : null;
+    // Every command too ("send the message" means the one on screen): with the live screen feed a look is ~10 ms.
+    const seen = !image && HANDS_OK && config.allowActions && (wantsLook(text) || isCommand(String(text).split('\n')[0])) ? await lookFirst(turn) : null;
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image]
       : seen ? [{ type: 'text', text: `${sent}\n(Attached, taken as they asked: ${seen.caption} Act from it straight away (click_at its pixels, or click_text its words) with no take_screenshot first.)` }, ...seen.images]
       : sent;
