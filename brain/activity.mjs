@@ -34,6 +34,11 @@ export function describe(name, args = {}) {
     case 'remove_connection': return [`Removing ${short(args.name)}`, `Removed ${short(args.name)}`];
     case 'connection_tools': return [`Checking ${short(args.server)}`, `Checked ${short(args.server)}`];
     case 'use_connection': return [`Using ${short(args.server)}`, `Used ${short(args.server)}`];
+    case 'google_connect': return ['Connecting Google', 'Connected Google'];
+    case 'google_doc': case 'google_sheet': {
+      const what = name === 'google_doc' ? 'the doc' : 'the sheet';
+      return args.action === 'read' || args.action === 'tabs' ? [`Reading ${what}`, `Read ${what}`] : args.action === 'create' ? [`Making ${what}`, `Made ${what}`] : [`Editing ${what}`, `Edited ${what}`];
+    }
     case 'schedule_job': return [`Scheduling ${short(args.title)}`, `Scheduled ${short(args.title)}`];
     case 'update_job': return args.action === 'run_now' ? ['Starting a job', 'Started a job'] : ['Updating a job', 'Updated a job'];
     case 'open': {
