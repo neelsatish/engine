@@ -8,6 +8,8 @@
 //   next tab · previous tab · switch tabs                  ctrl+tab · ctrl+shift+tab
 //   go to tab 3 · close this tab · reopen the closed tab   ctrl+3 · ctrl+w · ctrl+shift+t (browser only)
 //   alt tab · switch back · go back to the last app         alt+tab
+//   snap this window left · move it to my other monitor   win+left/right · win+shift+right (Windows)
+//   maximize · minimize · restore this window              hands winstate on the front window (Windows)
 //   play · pause the video · resume the music · next song   media: k/m/f/shift+n/j/l on YouTube, else the media keys
 //   mute the video · full screen · skip ahead · rewind     (YouTube only; anything else goes to the model)
 //   zoom in · zoom out · undo                              cmd+= · cmd+- · cmd+z (ctrl off macOS)
@@ -166,6 +168,21 @@ export function instantCommand(text, { platform = process.platform, last = null,
   if (/^(?:re-?open|bring\s+back|undo\s+closing|restore)\s+(?:the\s+|that\s+)?(?:last\s+)?(?:closed\s+)?tab$/i.test(t)) return key('cmd+shift+t', 'reopened the closed tab', true);
   if (!mac && /^(?:alt[\s-]*tab|switch\s+(?:back|windows|apps)|(?:go\s+back|switch(?:\s+back)?)\s+to\s+(?:the\s+)?(?:last|previous|other)\s+(?:app|window|one)|(?:the\s+)?(?:previous|last|other)\s+(?:app|window))$/i.test(t)) {
     return key('alt+tab', 'switched to the last window');
+  }
+  // Moving the front window (Windows): snap it to a half, send it to another monitor, maximise, minimise, restore.
+  const WIN_IT = String.raw`(?:(?:this|the|that|my|current)\s+)?(?:window|app|it|this|that)`;
+  if (!mac && (m = new RegExp(String.raw`^(?:snap(?:\s+${WIN_IT})?|(?:move|put|push|drag|send)\s+${WIN_IT})\s+(?:(?:to|on|onto)\s+(?:the\s+)?)?(left|right)(?:\s+(?:side|half))?(?:\s+of\s+(?:the|my)\s+screen)?$`, 'i').exec(t))) {
+    const side = m[1].toLowerCase();
+    return key(`win+${side}`, `snapped the window to the ${side}`);
+  }
+  if (!mac && (m = new RegExp(String.raw`^(?:move|put|send|throw|drag|take)\s+(?:${WIN_IT}\s+)?(?:to|onto|over\s+to)\s+(?:the\s+|my\s+)?(other|next|second|left|right|main|first)\s+(?:monitor|screen|display)$`, 'i').exec(t))) {
+    const w = m[1].toLowerCase();
+    return key(w === 'left' ? 'win+shift+left' : 'win+shift+right', 'moved the window to the other monitor');
+  }
+  if (!mac && (m = new RegExp(String.raw`^(maximi[sz]e|minimi[sz]e|restore|unmaximi[sz]e)(?:\s+${WIN_IT})?$|^(?:make\s+${WIN_IT}\s+)(full\s*size|bigger|fill\s+the\s+screen)$|^(?:hide|minimi[sz]e)\s+${WIN_IT}$`, 'i').exec(t))) {
+    const w = (m[1] ?? m[2] ?? 'min').toLowerCase();
+    const how = /^max|full|bigger|fill/.test(w) ? 'max' : /^res|^unmax/.test(w) ? 'restore' : 'min';
+    return { window: how, label: { max: 'maximised the window', min: 'minimised the window', restore: 'restored the window' }[how], browserOnly: false };
   }
   // Play, pause, next song…: keys picked for the front window at run time (mediaSteps). A bare "stop" is Engine's
   // own stop, and "play Despacito" is a search: neither is one of these.

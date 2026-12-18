@@ -21,7 +21,7 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, SW_RESTORE, WS_EX_TOOLWINDOW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WS_EX_TOOLWINDOW,
 };
 
 pub fn hwnd(id: i64) -> HWND {
@@ -439,6 +439,20 @@ pub fn force_front(h: HWND) {
 }
 
 /// Brings the window's app forward and waits until Windows reports it in front (up to ~1.2 s).
+/// Minimise, maximise or restore a window ("min", "max", "restore"). False for any other word.
+pub fn set_state(w: &Win, how: &str) -> bool {
+    let cmd = match how {
+        "min" | "minimize" | "minimise" => SW_MINIMIZE,
+        "max" | "maximize" | "maximise" => SW_MAXIMIZE,
+        "restore" => SW_RESTORE,
+        _ => return false,
+    };
+    unsafe {
+        let _ = ShowWindow(hwnd(w.id), cmd);
+    }
+    true
+}
+
 pub fn bring_to_front(w: &Win) -> bool {
     if front_pid() == Some(w.pid) {
         return true;

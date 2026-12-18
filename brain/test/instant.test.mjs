@@ -130,4 +130,15 @@ assert.equal(win('close this tab').browserOnly, true);
 assert.deepEqual(win('reopen the closed tab').steps, [{ do: 'key', key: 'cmd+shift+t' }]);
 for (const p of ['alt tab', 'Alt-Tab', 'switch back', 'go back to the last app', 'the previous window']) assert.deepEqual(win(p)?.steps, [{ do: 'key', key: 'alt+tab' }], p);
 
+// Moving the front window (Windows only).
+assert.deepEqual(win('snap this window left').steps, [{ do: 'key', key: 'win+left' }]);
+assert.deepEqual(win('move it to the right').steps, [{ do: 'key', key: 'win+right' }]);
+assert.deepEqual(win('move it to my other monitor').steps, [{ do: 'key', key: 'win+shift+right' }]);
+assert.deepEqual(win('send this window to the left monitor').steps, [{ do: 'key', key: 'win+shift+left' }]);
+assert.equal(win('maximize this window').window, 'max');
+assert.equal(win('minimize it').window, 'min');
+assert.equal(win('restore the window').window, 'restore');
+assert.equal(win('move left'), null); // a game key, not a window
+assert.equal(mac('snap this window left'), null);
+
 console.log('instant: ok');

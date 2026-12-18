@@ -348,6 +348,19 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             }
             out(json!({ "ok": true, "window": win_info(&w) }))
         }
+        // winstate <target> min|max|restore: minimise, maximise or restore a window.
+        "winstate" => {
+            let t = arg(1).unwrap_or("");
+            let how = arg(2).unwrap_or("");
+            let Some(w) = resolve(t) else { fail(&no_window(t)) };
+            if logic::hands_off(&w.exe).is_some() {
+                fail("Blocked for safety: I never work in that app.");
+            }
+            if !win::set_state(&w, how) {
+                fail("usage: winstate <target> min|max|restore");
+            }
+            out(json!({ "ok": true, "window": win_info(&w) }))
+        }
         "act" => {
             let Some(plan) = arg(1) else { fail("bad plan") };
             act::act(plan)

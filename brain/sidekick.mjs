@@ -1590,6 +1590,19 @@ async function runInstant(text) {
     menu();
     return true;
   }
+  // Maximise, minimise, restore the front window: the hands helper does it directly.
+  if (cmd.window) {
+    if (!HANDS_OK || !config.allowActions) return false;
+    const t0w = Date.now();
+    try { await hands('winstate', 'front', cmd.window); }
+    catch (e) { logLine('instant_failed', { did: cmd.label, error: String(e?.message ?? e).slice(0, 200) }); return false; }
+    lastInstant = { cmd, at: Date.now() }; instantDone.push(cmd.label);
+    logLine('instant', { turn: null, did: cmd.label, ms: Date.now() - t0w });
+    activity.asked(text);
+    ui({ kind: 'agent', e: { type: 'start' } }); ui({ kind: 'agent', e: { type: 'text', text: `${cmd.label[0].toUpperCase()}${cmd.label.slice(1)}.` } }); ui({ kind: 'agent', e: { type: 'done' } });
+    menu();
+    return true;
+  }
   // Play, pause, next song…: YouTube's own keys when it's in front, the media keys otherwise. "Play" on a YouTube
   // video that's already playing (its "Pause (k)" button shows) does nothing, instead of pausing it.
   if (cmd.media) {
@@ -1793,6 +1806,7 @@ async function runOperatorLane(text) {
         const ctx = { toolCallId: `op-${turn}-${n++}`, signal };
         const r = step.do === 'open' ? await opener.execute({ target: step.target }, ctx)
           : step.do === 'switch' ? await switchWindow(step.target)
+            : step.do === 'window' ? (await hands('winstate', 'front', step.how), `${step.how === 'min' ? 'Minimised' : step.how === 'max' ? 'Maximised' : 'Restored'} the front window.`)
             : await act.execute({ target: 'front', steps: [step] }, ctx);
         return typeof r === 'string' ? r : '';
       },

@@ -157,3 +157,10 @@ console.log('operator ahead ok');
   assert.ok(opContent({ user: 'N', words: 'x', windows: 'Opera — YouTube' })[0].text.includes('Open windows, front first: Opera — YouTube'));
 }
 console.log('operator switch ok');
+
+{
+  assert.deepEqual(parseOpLine('window max').step, { do: 'window', how: 'max' });
+  assert.deepEqual(parseOpLine('window minimise').step, { do: 'window', how: 'min' });
+  assert.deepEqual(parseOpLine('window restore').step, { do: 'window', how: 'restore' });
+  console.log('operator window ok');
+}

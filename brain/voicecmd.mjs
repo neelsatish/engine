@@ -25,7 +25,7 @@ export function fixName(text, name = 'Engine') {
   if (!t) return t;
   return t.replace(NAME_ANYWHERE, (w) => (/^engines?$/i.test(w) ? w : name)).replace(NAME_LEAD, (_, lead) => `${lead}${name}`);
 }
-const COMMAND_VERBS = String.raw`open|close|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|close`;
+const COMMAND_VERBS = String.raw`open|close|snap|restore|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|close`;
 const COMMAND_START = new RegExp(`^(?:${COMMAND_VERBS})\\b`, 'i');
 // Where one thing said ends and the next begins: a sentence end, a spoken "then", or "and" / a comma right before
 // another command ("open YouTube and play Beta Squad", "pause it, turn it up"): people chain commands without pausing.
