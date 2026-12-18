@@ -20,6 +20,17 @@ const STDERR_TAIL_CHARS = 4_000;
 const SYNTHETIC_MODEL = '<synthetic>';
 const SPARE_IDLE_MS = 5 * 60_000; // a warm process unused this long is let go (it holds ~250 MB)
 
+// The SDK warns on every start that allowedTools answers before canUseTool is asked (159 copies in one day's log).
+// Both are meant: allowedTools lets our own tools run with no round trip, canUseTool refuses anything else. So that
+// one warning is left out; every other warning passes as before.
+const QUIET_WARNING = 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED';
+const emitWarning = process.emitWarning;
+process.emitWarning = function (warning, ...rest) {
+  const code = warning?.code ?? (rest[0] !== null && typeof rest[0] === 'object' ? rest[0].code : rest[1]);
+  if (code === QUIET_WARNING) return undefined;
+  return emitWarning.call(this, warning, ...rest);
+};
+
 export const stripToolPrefix = (name) => (name.startsWith(TOOL_PREFIX) ? name.slice(TOOL_PREFIX.length) : name);
 export const effortForThinking = (level) => (!level ? undefined : level === 'ultra' ? 'max' : level);
 
@@ -339,8 +350,8 @@ const isAbortLike = (err) => /abort/i.test(err instanceof Error ? err.message : 
 // Starting Claude Code costs ~0.7 s before the model is even asked (process, config, MCP handshake). A spare is
 // started ahead of the next request with the same options and taken by it; anything that differs (model, system
 // prompt, tools, session to resume) starts cold as before. Up to MAX_SPARES (the chat's and the operator's, which
-// differ), each let go after SPARE_IDLE_MS unused.
-const MAX_SPARES = 2;
+// differ, and the listening session's "for me?" check while that is in use), each let go after SPARE_IDLE_MS unused.
+const MAX_SPARES = 3;
 let spares = [];
 const sha = (x) => crypto.createHash('sha256').update(typeof x === 'string' ? x : JSON.stringify(x)).digest('hex').slice(0, 16);
 const spareKey = (o, resume) => sha([o.executable, o.cwd, o.model, sha(o.system ?? ''), (o.tools ?? []).map((t) => t.name), o.maxTurns ?? 0, o.thinking ?? null, resume ?? null, sha(o.env ?? {})]);
@@ -412,6 +423,7 @@ async function* claudeCodeLoop(messages, o) {
   // A warm spare if one was started for exactly this; else (or if it turns out dead) a fresh process.
   const link = { signal: o.signal, onEvent: (event) => channel.push({ kind: 'event', event }), stderr: (d) => { stderrTail = (stderrTail + d).slice(-STDERR_TAIL_CHARS); } };
   let run, input, q, warmUsed = false;
+  const t0 = Date.now();
   const begin = async (s) => {
     const fresh = {};
     run = s ?? { link: fresh, ...sdkOptions(o, o.resume, fresh) };
@@ -423,7 +435,13 @@ async function* claudeCodeLoop(messages, o) {
     q = w ? w.query(input) : (o.query ?? sdkQuery)({ prompt: input, options: run.options });
     if (aborted) { input.end(); q.interrupt().catch(() => {}); }
     let seen = false;
-    try { for await (const message of q) { seen = true; channel.push({ kind: 'sdk', message }); } channel.push({ kind: 'end' }); }
+    const noteFirst = () => {
+      seen = true;
+      // For the log: did a process started ahead take this, and how long until Claude Code said anything at all
+      // (a cold start pays for the process, its config and the MCP handshake first).
+      try { o.onProcess?.({ warm: warmUsed, ms: Date.now() - t0 }); } catch { /* a listener's fault never fails the run */ }
+    };
+    try { for await (const message of q) { if (!seen) noteFirst(); channel.push({ kind: 'sdk', message }); } channel.push({ kind: 'end' }); }
     catch (error) {
       if (warmUsed && !seen && !aborted) { try { q.close(); } catch {} return begin(null); } // the spare died while parked
       channel.push({ kind: 'error', error });
@@ -502,7 +520,8 @@ export function resumeId(state, messages) {
 /**
  * prompt(content) → AgentStream, getMessages(), setSignal(). Options: model, system, priorMessages, tools, maxTurns,
  * thinking, signal, transformContext, executable, cwd, env, resume ({ sessionId, count, anchor } or null),
- * onResume(state), onRateLimit, query (test seam).
+ * onResume(state), onRateLimit, onProcess({ warm, ms }) (once per run: a warm spare took it or not, and ms until
+ * Claude Code's first message), query (test seam).
  */
 export class ClaudeCodeAgent {
   #running = false;

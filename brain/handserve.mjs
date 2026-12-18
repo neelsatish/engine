@@ -2,19 +2,62 @@
 // process and a fresh UI Automation start-up every time. Commands go in as one JSON array per line; each answers
 // with one JSON line on stdout, and its live progress ("@" lines) on stderr while it runs.
 // Lines starting with "!" on stderr are events of its own, any time (Esc pressed twice): onEvent gets them.
-// One command at a time: a call that comes while it's busy gets null, and the caller runs a helper of its own as
-// before, so two things at once (a read and a window list) still run side by side.
+// One command at a time. A quick read (QUICK) that comes while another quick read runs waits its turn here when
+// that is the shorter wait: a few ms, against ~55 ms for a helper of its own (a look asks for the controls, a
+// screenshot and the window list at once: 318 own helpers in one day's log). How long each kind of read takes is
+// measured as they run; when what's ahead adds up to more than starting a helper, or the one running is taking
+// longer than it last did, the call gets null and the caller runs a helper of its own as before. So does anything
+// else that finds it busy (an action can run for seconds).
 import { spawn } from 'node:child_process';
 
-export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log = () => {}, onEvent = () => {} } = {}) {
+// Quick reads and about how many ms each takes until it has been measured here (2026-12-18 logs).
+const QUICK = { front: 5, locate: 5, windows: 5, ui: 30, capture: 90 };
+const MAX_WAITING = 6;
+const WAIT_UNDER_MS = 60; // a helper of its own costs about this much
+const MIN_EST_MS = 5;
+const timedOut = () => Object.assign(new Error('timed out'), { killed: true, signal: 'SIGTERM' });
+
+export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log = () => {}, onEvent = () => {}, waitUnderMs = WAIT_UNDER_MS, now = Date.now } = {}) {
   let child = null, cur = null, out = '', err = '', dead = false, feedLine = null;
+  const waiting = []; // quick reads behind a quick read, oldest first
+  const took = new Map(Object.entries(QUICK)); // ms the last one of each kind took
+  // ms until the helper is free for one more: what's left of the one running plus those in line. Infinity when the
+  // one running is already past what it took last time (no telling how long it will be).
+  const ahead = () => {
+    const ran = now() - cur.began, usual = took.get(cur.argv[0]);
+    return ran > usual ? Infinity : usual - ran + waiting.reduce((n, j) => n + took.get(j.argv[0]), 0);
+  };
 
   const finish = (r) => {
     const c = cur; cur = null;
-    if (!c) return;
-    clearTimeout(c.timer);
-    c.res({ ...r, stderr: c.stderr, ms: Date.now() - c.t });
+    if (c) {
+      clearTimeout(c.timer);
+      if (c.quick && !r.err) took.set(c.argv[0], Math.max(MIN_EST_MS, now() - c.began));
+      c.res({ ...r, stderr: c.stderr, ms: now() - c.t });
+    }
+    next();
   };
+  // The command goes to the helper; its time limit covers the wait in line too.
+  const begin = (job) => {
+    cur = job;
+    job.began = now();
+    clearTimeout(job.timer);
+    // Too slow: this helper is stuck in the command, so it goes and the next call starts a new one.
+    job.timer = setTimeout(() => {
+      const c = child; child = null;
+      try { c?.kill(); } catch { /* gone already */ }
+      finish({ err: timedOut(), stdout: '' });
+    }, Math.max(1, job.timeout - (now() - job.t)));
+    try { child.stdin.write(`${JSON.stringify(job.argv.map(String))}\n`); } catch (e) { finish({ err: e, stdout: '' }); }
+  };
+  // The next one in line, on a new helper if the last one ended. With no helper to be had, it's handed back (null).
+  function next() {
+    while (!cur && waiting.length) {
+      const job = waiting.shift();
+      if (dead || (!child && !start())) { clearTimeout(job.timer); job.res(null); continue; }
+      begin(job);
+    }
+  }
   const start = () => {
     try { child = spawnFn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); } catch (e) { log('hands_serve_failed', { error: String(e?.message ?? e) }); dead = true; return false; }
     out = ''; err = '';
@@ -50,20 +93,22 @@ export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log 
     // One quick command loads UI Automation in it too, so even a short-timeout first call finds it ready.
     warm() { if (!child && !dead && start()) this.run(['front'], { timeout: 15_000 })?.catch?.(() => {}); },
     busy: () => !!cur,
-    /** { err, stdout, stderr, ms } like run(), or null when it can't take this one (busy, or not working). */
+    /** { err, stdout, stderr, ms } like run(), or null when it can't take this one (busy, or not working): then the
+     *  caller runs a helper of its own. A promise may also resolve null (it waited in line and the helper went). */
     run(argv, { timeout = 60_000, onLine } = {}) {
-      if (dead || cur || argv[0] === 'select') return null;
+      if (dead || argv[0] === 'select') return null;
+      const quick = Object.hasOwn(QUICK, argv[0]);
+      if (cur) {
+        if (!quick || !cur.quick || waiting.length >= MAX_WAITING || ahead() > waitUnderMs) return null;
+        return new Promise((res) => {
+          const job = { argv, res, onLine, quick, timeout, stderr: '', t: now(), timer: null };
+          // Still in line when its time is up: it leaves the line (the helper isn't stuck in it, so it stays).
+          job.timer = setTimeout(() => { const i = waiting.indexOf(job); if (i >= 0) { waiting.splice(i, 1); res({ err: timedOut(), stdout: '', stderr: '', ms: now() - job.t }); } }, timeout);
+          waiting.push(job);
+        });
+      }
       if (!child && !start()) return null;
-      return new Promise((res) => {
-        cur = { res, onLine, stderr: '', t: Date.now(), timer: null };
-        // Too slow: this helper is stuck in the command, so it goes and the next call starts a new one.
-        cur.timer = setTimeout(() => {
-          const c = child; child = null;
-          try { c?.kill(); } catch { /* gone already */ }
-          finish({ err: Object.assign(new Error('timed out'), { killed: true, signal: 'SIGTERM' }), stdout: '' });
-        }, timeout);
-        try { child.stdin.write(`${JSON.stringify(argv.map(String))}\n`); } catch (e) { finish({ err: e, stdout: '' }); }
-      });
+      return new Promise((res) => begin({ argv, res, onLine, quick, timeout, stderr: '', t: now(), timer: null }));
     },
     /** Stops the command that's running: the helper ends an act run before its next step (and gives the cursor
      *  back). One that doesn't answer within 3 s is ended. */
@@ -83,5 +128,7 @@ export function createHandsServer(cmd, { args = ['serve'], spawnFn = spawn, log 
       return true;
     },
     stop() { const c = child; child = null; dead = true; try { c?.stdin.end(); c?.kill(); } catch { /* gone */ } finish({ err: new Error('stopped'), stdout: '' }); },
+    /** How many quick reads are waiting their turn (tests). */
+    waiting: () => waiting.length,
   };
 }

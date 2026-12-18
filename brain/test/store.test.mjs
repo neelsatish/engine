@@ -276,6 +276,17 @@ console.log('store tests: all passed');
   const S8 = await import('../store.mjs?fold');
   assert.equal(S8.compactTrigger(100_000, undefined), 75_000, '75 % of the request budget');
   assert.equal(S8.compactTrigger(100_000, '3000'), 3000, 'ENGINE_COMPACT_AT overrides');
+  // When: the conversation alone is counted (the fixed ~26K of system prompt and tools used to count too, so a 48K
+  // budget folded at ~10K of history, 17 times in a day). Below the trigger nothing; from it, at the next quiet
+  // moment; near the budget itself, at once.
+  assert.equal(S8.foldWhen(13_000, 48_000, undefined), null, 'a short conversation is left alone, whatever the request weighs');
+  assert.equal(S8.foldWhen(35_999, 48_000, undefined), null);
+  assert.equal(S8.foldWhen(36_000, 48_000, undefined), 'quiet', 'from 75 % of the budget: once there is a pause');
+  assert.equal(S8.foldWhen(43_199, 48_000, undefined), 'quiet');
+  assert.equal(S8.foldWhen(43_200, 48_000, undefined), 'now', 'near the budget: before the hard trim cuts turns');
+  assert.equal(S8.foldWhen(2999, 48_000, '3000'), null);
+  assert.equal(S8.foldWhen(3000, 48_000, '3000'), 'now', 'ENGINE_COMPACT_AT (tests) does not wait');
+  assert.equal(S8.foldWhen(NaN, 48_000, undefined), null);
   const req = (i, n = 3600) => [
     { role: 'user', content: `[Sat 7 Nov] q${i} ` + 'y'.repeat(n) },
     { role: 'assistant', content: [{ type: 'tool_call', id: `c${i}`, name: 'read_file', args: { path: 'x' } }] },
@@ -308,6 +319,19 @@ console.log('store tests: all passed');
   assert.ok(!again.folded.some(S8.isSummary), 'the old summary is not a folded turn');
   // A low trigger (live tests) shrinks what's kept and the minimum with it.
   assert.ok(S8.planFold(conv.slice(0, 16), { trigger: 4000 }).ok, 'low trigger folds a short conversation');
+  // No churn: at the app's own numbers (48K budget, trigger 36K) a fold leaves about 9K, so the next one is ~25K away.
+  {
+    const trigger = S8.compactTrigger(48_000, undefined);
+    const long = Array.from({ length: 19 }, (_, i) => req(i)).flat(); // about 38K tokens
+    assert.equal(S8.foldWhen(S8.approxTokens(long), 48_000, undefined), 'quiet');
+    const p48 = S8.planFold(long, { trigger });
+    assert.ok(p48.ok, p48.reason);
+    const after = S8.applyFold(long, p48, 'Earlier, they asked about files and it was done.');
+    const left = S8.approxTokens(after);
+    assert.ok(left >= 9000 && left < 12_000, `about 9K is kept (${left})`);
+    assert.equal(S8.foldWhen(left, 48_000, undefined), null, 'no second fold right after the first');
+    assert.ok(trigger - left > 20_000, 'well over 20K of new turns before the next fold');
+  }
   // The folded raw turns are archived next to their session, privately.
   const ses = S8.newSession('anthropic', 'claude-haiku-5-5');
   await S8.archiveFolded(ses.id, conv.slice(0, plan.end));

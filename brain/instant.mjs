@@ -10,6 +10,8 @@
 //   alt tab · switch back · go back to the last app         alt+tab
 //   snap this window left · move it to my other monitor   win+left/right · win+shift+right (Windows)
 //   maximize · minimize · restore this window              hands winstate on the front window (Windows)
+//   switch to YouTube · bring up Spotify · focus on Claude  the open window with those words, raised (Windows)
+//   reset the zoom · zoom to 100%                           cmd+0
 //   play · pause the video · resume the music · next song   media: k/m/f/shift+n/j/l on YouTube, else the media keys
 //   mute the video · full screen · skip ahead · rewind     (YouTube only; anything else goes to the model)
 //   zoom in · zoom out · undo                              cmd+= · cmd+- · cmd+z (ctrl off macOS)
@@ -107,9 +109,10 @@ export function parseKeys(words) {
 }
 
 /**
- * The instant command for what they said, or null (the model answers). → { steps } (act_in_app on the front window)
- * or { open } (the open tool), with label (past tense, for the note the model gets next time), browserOnly and
- * scroll (to repeat). `last` is the previous instant command and when it ran.
+ * The instant command for what they said, or null (the model answers). → { steps } (act_in_app on the front window),
+ * { open } (the open tool), { window } (min/max/restore), { switchTo } (an open window, by words) or { media }, with
+ * label (past tense, for the note the model gets next time), browserOnly, scroll (to repeat) and aside ('screen': it
+ * may run beside a question being answered, see asideOk). `last` is the previous instant command and when it ran.
  */
 export function instantCommand(text, { platform = process.platform, last = null, now = Date.now() } = {}) {
   const t = cleanPhrase(text);
@@ -126,7 +129,9 @@ export function instantCommand(text, { platform = process.platform, last = null,
     const words = !ARTICLE.test(what) && !/\b(button|icon|link|tab|toggle|switch|checkbox|arrow|thumbnail|logo|image|picture)$/i.test(what) && what.split(/\s+/).length <= 4;
     return { ...point(what, `clicked ${what}`), ...(words ? { words: what } : {}) };
   };
-  const scroll = (direction, amount, label) => ({ steps: [{ do: 'scroll', direction, amount }], label, scroll: { direction, amount } });
+  // aside: 'screen' marks a command that only moves what's shown (scrolling, a window's place, which window is in
+  // front). It may go at once while a question is being answered, instead of waiting for the answer to end.
+  const scroll = (direction, amount, label) => ({ steps: [{ do: 'scroll', direction, amount }], label, scroll: { direction, amount }, aside: 'screen' });
   let m;
 
   // Again: the last scroll, within a moment of it.
@@ -148,12 +153,12 @@ export function instantCommand(text, { platform = process.platform, last = null,
     const dir = m[1].toLowerCase();
     if (m[2]) return scroll(dir, 3, `scrolled ${dir} half a page`);
     const pages = Math.min(MAX_PAGES, Math.max(1, num(m[3]) ?? 1));
-    return { steps: Array.from({ length: pages }, () => ({ do: 'key', key: `page${dir}` })), label: `went ${dir} ${pages === 1 ? 'a page' : `${pages} pages`}`, browserOnly: false };
+    return { steps: Array.from({ length: pages }, () => ({ do: 'key', key: `page${dir}` })), label: `went ${dir} ${pages === 1 ? 'a page' : `${pages} pages`}`, browserOnly: false, aside: 'screen' };
   }
-  if ((m = /^page\s+(up|down)$/i.exec(t))) return key(`page${m[1].toLowerCase()}`, `went ${m[1].toLowerCase()} a page`);
+  if ((m = /^page\s+(up|down)$/i.exec(t))) return { ...key(`page${m[1].toLowerCase()}`, `went ${m[1].toLowerCase()} a page`), aside: 'screen' };
   if ((m = /^(?:scroll|go|jump)\s+(?:all\s+the\s+way\s+)?(?:to\s+|up\s+to\s+|down\s+to\s+)?the\s+(top|bottom)(?:\s+of\s+(?:the|this)\s+page)?$/i.exec(t))) {
     const dir = m[1].toLowerCase() === 'top' ? 'up' : 'down';
-    return { steps: [{ do: 'scroll', direction: dir, to_end: true }], label: `scrolled to the ${m[1].toLowerCase()}`, browserOnly: false };
+    return { steps: [{ do: 'scroll', direction: dir, to_end: true }], label: `scrolled to the ${m[1].toLowerCase()}`, browserOnly: false, aside: 'screen' };
   }
   // Tabs, zoom, undo: one key chord.
   if ((m = /^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev|last)\s+tab$/i.exec(t))) {
@@ -173,16 +178,30 @@ export function instantCommand(text, { platform = process.platform, last = null,
   const WIN_IT = String.raw`(?:(?:this|the|that|my|current)\s+)?(?:window|app|it|this|that)`;
   if (!mac && (m = new RegExp(String.raw`^(?:snap(?:\s+${WIN_IT})?|(?:move|put|push|drag|send)\s+${WIN_IT})\s+(?:(?:to|on|onto)\s+(?:the\s+)?)?(left|right)(?:\s+(?:side|half))?(?:\s+of\s+(?:the|my)\s+screen)?$`, 'i').exec(t))) {
     const side = m[1].toLowerCase();
-    return key(`win+${side}`, `snapped the window to the ${side}`);
+    return { ...key(`win+${side}`, `snapped the window to the ${side}`), aside: 'screen' };
   }
   if (!mac && (m = new RegExp(String.raw`^(?:move|put|send|throw|drag|take)\s+(?:${WIN_IT}\s+)?(?:to|onto|over\s+to)\s+(?:the\s+|my\s+)?(other|next|second|left|right|main|first)\s+(?:monitor|screen|display)$`, 'i').exec(t))) {
     const w = m[1].toLowerCase();
-    return key(w === 'left' ? 'win+shift+left' : 'win+shift+right', 'moved the window to the other monitor');
+    return { ...key(w === 'left' ? 'win+shift+left' : 'win+shift+right', 'moved the window to the other monitor'), aside: 'screen' };
   }
   if (!mac && (m = new RegExp(String.raw`^(maximi[sz]e|minimi[sz]e|restore|unmaximi[sz]e)(?:\s+${WIN_IT})?$|^(?:make\s+${WIN_IT}\s+)(full\s*size|bigger|fill\s+the\s+screen)$|^(?:hide|minimi[sz]e)\s+${WIN_IT}$`, 'i').exec(t))) {
     const w = (m[1] ?? m[2] ?? 'min').toLowerCase();
     const how = /^max|full|bigger|fill/.test(w) ? 'max' : /^res|^unmax/.test(w) ? 'restore' : 'min';
-    return { window: how, label: { max: 'maximised the window', min: 'minimised the window', restore: 'restored the window' }[how], browserOnly: false };
+    return { window: how, label: { max: 'maximised the window', min: 'minimised the window', restore: 'restored the window' }[how], browserOnly: false, aside: 'screen' };
+  }
+  // Another open window, by words from its app or title: raised by the helper with no model call (2026-12-18 logs:
+  // 4 of 13 operator runs were only a switch, 2.8 to 4.8 s each; the raise itself takes 175 ms). Which window is
+  // decided when it runs (operator.mjs pickWindow, every word needed); no such window: the model takes it as before.
+  // Not "go to X" or "go back to X": those are as often a page or a place inside an app.
+  if (!mac) {
+    const SWITCH = /^(?:(?:switch|change|swap|flip|jump)(?:\s+(?:back|over))?\s+to|go\s+(?:back\s+|over\s+)?to(?=\s.*\b(?:window|app)$)|bring\s+up|pull\s+up|focus(?:\s+on)?)\s+(.+)$/i;
+    const FRONT = /^bring\s+(.+?)\s+(?:up|forward|(?:back\s+)?to\s+the\s+front|into\s+focus)$/i;
+    const named = (SWITCH.exec(t) ?? FRONT.exec(t))?.[1]?.trim();
+    if (named && named.length <= MAX_OPEN_CHARS && !STEPS.test(named) && OPEN_NAME.test(named)
+      && !/^(?:it|that|this|them|there|here|one|something|anything|everything|me|the\s+other\s+one|that\s+one|this\s+one)$/i.test(named)
+      && !/\b(?:mode|tab|tabs|page|account|profile|user|model|voice|language|theme|view|channel|server|chat|conversation|thread|branch|line|slide|sheet|cell|section|chapter|step|track|song|video|episode)\b/i.test(named.replace(/\s+(?:window|app)$/i, ''))) {
+      return { switchTo: named, label: `switched to ${named.replace(/^(?:the|my)\s+/i, '')}`, browserOnly: false, aside: 'screen' };
+    }
   }
   // Play, pause, next song…: keys picked for the front window at run time (mediaSteps). A bare "stop" is Engine's
   // own stop, and "play Despacito" is a search: neither is one of these.
@@ -200,6 +219,7 @@ export function instantCommand(text, { platform = process.platform, last = null,
   if (/^(?:skip|jump)\s+(?:ahead|forward)(?:\s+(?:10|ten)\s+seconds)?$|^fast[\s-]+forward$/i.test(t)) return media('ahead', 'ahead');
   if (/^(?:rewind|(?:skip|go|jump)\s+back(?:wards?)?\s+(?:10|ten)\s+seconds|skip\s+back(?:wards?)?)$/i.test(t)) return media('back', 'back');
   if ((m = /^zoom\s+(in|out)$/i.exec(t))) return key(m[1].toLowerCase() === 'in' ? 'cmd+=' : 'cmd+-', `zoomed ${m[1].toLowerCase()}`);
+  if (/^(?:reset\s+(?:the\s+)?zoom|zoom\s+(?:reset|back(?:\s+to\s+normal)?|to\s+(?:100|a\s+hundred|one\s+hundred)(?:\s*%|\s+percent)?)|(?:normal|actual)\s+(?:zoom|size))$/i.test(t)) return key('cmd+0', 'reset the zoom');
   if (/^undo(?:\s+(?:that|it|this))?$/i.test(t)) return key('cmd+z', 'undid the last change');
   // Browser shortcuts: these keys mean other things in other apps (ctrl+r is Reply in Outlook), so browsers only.
   if (/^(?:go\s+)?back(?:\s+a\s+page)?$/i.test(t)) return key(mac ? 'cmd+[' : 'alt+left', 'went back a page', true);
@@ -239,4 +259,26 @@ export function instantCommand(text, { platform = process.platform, last = null,
     return { open: name, label: `opened ${name}`, browserOnly: false };
   }
   return null;
+}
+
+// The media keys Windows handles itself, whatever is in front: they type nothing and move nothing on screen.
+const SYSTEM_MEDIA_KEYS = new Set(['playpause', 'nexttrack', 'prevtrack']);
+/**
+ * Whether an instant command may run right now, beside the request that's running, instead of waiting its turn
+ * behind it (2026-12-18 logs: 30 of 96 requests waited over 1.5 s to start, the worst 23.8 s; "pause" sat behind a
+ * long answer). cmd: the command with its steps settled (a media command's keys are picked for the front window).
+ * running: { command, acting }: the request the queue is on is a command itself (it acts on the screen), and a
+ * hands action is in flight right now.
+ *  - The system media keys: always. They can't collide with anything.
+ *  - 'screen' commands (scroll, a window's place, which window is in front) and a video's own keys: only while a
+ *    question is being answered and nothing is acting. Beside a command they would move the screen under it.
+ *  - Everything else (clicks, typed keys, opening apps, closing tabs) waits its turn as before.
+ */
+export function asideOk(cmd, running) {
+  if (!cmd || !running) return false;
+  const keys = (cmd.steps ?? []).map((s) => (s.do === 'key' ? s.key : null));
+  if (cmd.media && keys.length === 1 && SYSTEM_MEDIA_KEYS.has(keys[0])) return true;
+  if (running.command || running.acting) return false;
+  if (cmd.media) return (cmd.steps ?? []).length <= 1; // a YouTube key, or nothing to press (already playing)
+  return cmd.aside === 'screen';
 }

@@ -1,5 +1,5 @@
 // Side calls next to the conversation: folding old turns into a summary, the memory pass that learns
-// lasting facts about the user, and the skill pass that keeps a how-to from a request that took many steps. One tool-less turn each, on the cheaper summary model, on this computer's
+// lasting facts about the user, and the skill pass that keeps a how-to from a request that took many steps. One tool-less turn each, on the small quick model (sideModelFor), on this computer's
 // own sign-in. What comes back is redacted and checked before anything is stored.
 import { Agent } from '@kenkaiiii/gg-agent';
 import { REDACTION_MARKER, environmentSecrets, redactText } from '@kenkaiiii/gg-ai';
@@ -18,6 +18,20 @@ export function summaryModelFor(provider, model) {
   return cur && TIER[cur.costTier] !== undefined && TIER[s.costTier] !== undefined && TIER[cur.costTier] < TIER[s.costTier] ? model : s.id;
 }
 
+// The small quick model of a provider, where gg-core's summary pick is a bigger one (Sonnet for every Claude model).
+const QUICK = { anthropic: 'claude-haiku-5-5' };
+/**
+ * The model side jobs try first: the provider's small quick one when it costs less than the summary model, else the
+ * summary model. On Claude that's Haiku 5.5: a fold took 7.5 s and a "for me?" check 1.8 s on Sonnet (2026-12-18
+ * logs), each in a Claude Code process started for it. ENGINE_SIDE_MODEL picks another (of the same provider).
+ */
+export function sideModelFor(provider, model, quick = process.env.ENGINE_SIDE_MODEL || QUICK[provider]) {
+  const s = summaryModelFor(provider, model);
+  const q = quick ? getModel(quick) : null, cur = getModel(s);
+  if (!q || q.provider !== provider || TIER[q.costTier] === undefined || TIER[cur?.costTier] === undefined) return s;
+  return TIER[q.costTier] < TIER[cur.costTier] ? q.id : s;
+}
+
 const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 /** The model's lowest thinking level, but never above the chat's (`cap`; null: thinking off). Some models list
  *  only one level in gg-core (high on Gemini), while the chat already runs them at low. */
@@ -28,11 +42,11 @@ export function sideThinking(provider, model, cap) {
   return LEVELS.indexOf(cap) < LEVELS.indexOf(lowest) ? cap : lowest;
 }
 
-async function once({ system, text, provider, model, cc, credsFor, cwd, signal, chatThinking }) {
+async function once({ system, text, provider, model, cc, credsFor, cwd, signal, chatThinking, keepWarm = false }) {
   const thinking = sideThinking(provider, model, chatThinking);
   const common = { model, system, tools: [], maxTurns: 1, thinking, signal };
   const agent = cc
-    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd })
+    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd, keepWarm })
     : new Agent({
       ...common, provider,
       resolveCredentials: async () => { const c = await credsFor(model); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
@@ -49,12 +63,14 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
 
 /**
  * One tool-less turn on the given model, streamed: onText(delta) with each piece as it arrives. content: text, or
- * text and images. Thinking off (it's for fast steps). Resolves the whole text. Used by streamact.mjs.
+ * text and images. Thinking off (it's for fast steps). Resolves the whole text. Used by streamact.mjs and the operator.
+ * onProcess({ warm, ms }) (Claude Code route): whether a process started ahead took the call, and how long until it
+ * answered at all.
  */
-export async function streamOnce({ system, content, provider, model, cc, credsFor, cwd, signal, onText, keepWarm = false }) {
+export async function streamOnce({ system, content, provider, model, cc, credsFor, cwd, signal, onText, onProcess, keepWarm = false }) {
   const common = { model, system, tools: [], maxTurns: 1, thinking: undefined, signal };
   const agent = cc
-    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd, keepWarm })
+    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd, keepWarm, onProcess })
     : new Agent({
       ...common, provider,
       resolveCredentials: async () => { const c = await credsFor(model); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
@@ -77,19 +93,22 @@ export function warmStream({ system, model, cc, cwd }) {
 
 /**
  * One tool-less turn: { system, text, provider, model (the current one), cc (Claude Code route or null),
- * credsFor(modelId), cwd, signal, chatThinking (the chat's level, null when off) }. Runs on the summary model, then once more on the current model if that fails.
- * Resolves { text, model }.
+ * credsFor(modelId), cwd, signal, chatThinking (the chat's level, null when off), keepWarm (Claude Code route: take a
+ * process started ahead with warmStream and leave one for the next call) }. Runs on the quick side model, then the
+ * summary model, then the current model, each only if the one before failed. Resolves { text, model }.
  */
 export async function oneShot(o) {
   const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(o.signal ? [o.signal] : [])]);
-  const first = summaryModelFor(o.provider, o.model);
-  try {
-    return { text: await (o.run ?? once)({ ...o, model: first, signal }), model: first };
-  } catch (e) {
-    if (first === o.model || signal.aborted) throw e;
-    console.error(`[brain] ${first} failed (${String(e?.message ?? e).slice(0, 120)}); retrying on ${o.model}`);
-    return { text: await (o.run ?? once)({ ...o, signal }), model: o.model };
+  const models = [...new Set([sideModelFor(o.provider, o.model), summaryModelFor(o.provider, o.model), o.model])];
+  for (const [i, model] of models.entries()) {
+    try {
+      return { text: await (o.run ?? once)({ ...o, model, signal }), model };
+    } catch (e) {
+      if (i === models.length - 1 || signal.aborted) throw e;
+      console.error(`[brain] ${model} failed (${String(e?.message ?? e).slice(0, 120)}); retrying on ${models[i + 1]}`);
+    }
   }
+  throw new Error('no model to run on'); // not reached: models is never empty
 }
 
 // ---------- prompts ----------

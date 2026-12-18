@@ -470,6 +470,29 @@ pub fn bring_to_front(w: &Win) -> bool {
     front_pid() == Some(w.pid)
 }
 
+/// Brings this very window forward, not just its app, and waits until Windows reports it in front (up to ~1.2 s).
+/// A browser's windows share one process, so bring_to_front (which stops once the app is in front) left "switch to
+/// the YouTube window" where it was whenever another window of the same browser was in front.
+pub fn raise_window(w: &Win) -> bool {
+    let h = hwnd(w.id);
+    if front_hwnd() == h {
+        return true;
+    }
+    for _ in 0..3 {
+        force_front(h);
+        for _ in 0..8 {
+            sleep(Duration::from_millis(50));
+            if front_hwnd() == h {
+                sleep(Duration::from_millis(100));
+                return true;
+            }
+        }
+    }
+    // An app may keep another of its windows in front of this one (a dialog it owns): then its app being in front
+    // is as far as this goes, as before.
+    front_hwnd() == h || front_pid() == Some(w.pid)
+}
+
 /// The topmost window (not Engine) under a screen point.
 pub fn window_at(x: f64, y: f64) -> Option<Win> {
     windows().into_iter().find(|w| w.r.contains(x, y))
