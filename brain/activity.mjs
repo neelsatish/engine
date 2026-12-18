@@ -35,6 +35,10 @@ export function describe(name, args = {}) {
     case 'connection_tools': return [`Checking ${short(args.server)}`, `Checked ${short(args.server)}`];
     case 'use_connection': return [`Using ${short(args.server)}`, `Used ${short(args.server)}`];
     case 'google_connect': return ['Connecting Google', 'Connected Google'];
+    case 'claude_project': {
+      const where = short(args.to || args.name || 'main thread');
+      return args.action === 'send' ? [`Messaging ${where}`, `Messaged ${where}`] : args.action === 'connect' ? [`Connecting ${where}`, `Connected ${where}`] : ['Checking Claude projects', 'Checked Claude projects'];
+    }
     case 'google_doc': case 'google_sheet': {
       const what = name === 'google_doc' ? 'the doc' : 'the sheet';
       return args.action === 'read' || args.action === 'tabs' ? [`Reading ${what}`, `Read ${what}`] : args.action === 'create' ? [`Making ${what}`, `Made ${what}`] : [`Editing ${what}`, `Edited ${what}`];
