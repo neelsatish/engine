@@ -146,7 +146,8 @@ const DEFAULTS = {
   backups: false, // the master switch for backup models when one is at its limit or unavailable
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
-  notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
+  notch: 'dock', // where I appear: 'dock' (a small card above the pill bar, default), 'off' (beside the cursor), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
+  minimalUi: 0, // 1 once the minimal look (the dock card) has been switched on for a setup made before it
   onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, look: DEFAULT_LOOK,
   voiceMode: DEFAULT_VOICE_MODE, // how I talk: 'classic' (speech to text, the brain, text to speech) or 'live' (a Gemini Live call)
   liveVoice: null, // the Gemini Live voice (a prebuilt one); null follows the look's Gemini voice
@@ -205,6 +206,9 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
   delete config.size;
   // Before the Second brain page: the setting was the root folder alone. Its locations are found in it, once.
   if (typeof config.secondBrain === 'string') { config.secondBrain = migrateBrain(config.secondBrain); brainMigrated = true; }
+  // The minimal look (Neel, 2026-12-18: "minimal, like Skydive"): a setup that showed everything beside the cursor
+  // moves to the dock card, once. Picking "Beside the cursor" again afterwards sticks.
+  if (config.minimalUi !== 1) { if (config.notch === 'off') config.notch = 'dock'; config.minimalUi = 1; brainMigrated = true; }
 }
 // The second brain's locations in use (null when off or its root is gone): the saved ones, and each one left unset
 // found in root again (each new chat looks again; a saved one is never replaced). File tools, prompt and skills follow it.
@@ -2700,7 +2704,7 @@ screenFeed.onFrame(async (f) => {
 const voiceConfig = () => {
   send({ type: 'voice_config', enabled: VOICE_OK && (liveTalk() || (config.voice && voiceReady())), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !!config.wakeWord, wakeName: wakeName(config), lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
-  send({ type: 'pill', on: notchMode() === 'off' });
+  send({ type: 'pill', on: notchMode() === 'off' || notchMode() === 'dock' });
 };
 
 // Progress goes to the setup guide often and to the tray menu now and then.
@@ -3015,7 +3019,7 @@ async function onMenu(id, via) {
     config.lite = !config.lite; saveConfig(); agentStale = true; menu();
     say(config.lite ? 'Lite mode on. I\'ll stick to talking, your list, opening things and web search.' : 'Lite mode off. Everything\'s back on.', 'happy');
   }
-  else if (id === 'notch_off' || id === 'notch_drop' || (id === 'notch_spread' && notchScreen)) { config.notch = id.slice(6); saveConfig(); notchUi(); voiceConfig(); menu(); }
+  else if (id === 'notch_off' || id === 'notch_dock' || id === 'notch_drop' || (id === 'notch_spread' && notchScreen)) { config.notch = id.slice(6); saveConfig(); notchUi(); voiceConfig(); menu(); }
   else if (id === 'actions') {
     config.allowActions = !config.allowActions; agents.setAllow(config.allowActions); saveConfig(); menu(); // live section picks this up
     say(config.allowActions ? 'File edits and commands are on. I promise to be careful.' : 'File edits and commands are off. Hands to myself!', config.allowActions ? 'determined' : 'happy');

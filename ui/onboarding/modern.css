@@ -148,3 +148,57 @@ kbd, .kbd { font-family: var(--code); }
 .body select { padding-inline-end: 30px;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5' fill='none' stroke='%23c3c4ff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
 .body select option { background: #1a1530; }
+
+/* ---------- minimal (Neel, 2026-12-18: "keep it minimal, like Skydive, but make it nice") ----------
+   Quiet graphite surfaces with the purple kept for what matters (the current page, the switches, the ask field's
+   focus), a slim header, and a home page that's one ask field, a row of small extras and what happened lately. */
+:root {
+  --bg: #131219; --panel: #17161f; --raised: #23212e; --pane: #0f0e14;
+  --line: rgba(255, 255, 255, .06); --line-hi: rgba(255, 255, 255, .1); --line-hot: rgba(185, 187, 255, .4);
+  --ink-2: #c8c6d4; --ink-3: #8b889c;
+}
+body { background: var(--bg); }
+.frame { background: var(--bg); border-color: rgba(255, 255, 255, .08); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04), 0 24px 60px rgba(0, 0, 0, .45); }
+.head { gap: 10px; padding: 10px var(--gut) 8px; }
+.avatar { display: none !important; } /* the pixel character stays on the desktop; the header is just the name and its status */
+.head-text h1.sr-only { font: 600 16px/1.2 var(--display); letter-spacing: -.005em; background: none; color: #fff; }
+.by, .head-text .by { margin-top: 2px; font-size: 12px; color: var(--ink-3); }
+.window-controls { align-self: center; }
+.window-button { min-width: 28px; min-height: 28px; border-color: transparent; background: transparent; color: var(--ink-3); font-size: 12.5px; }
+.window-button:hover, .app-menu[open] > summary { background: rgba(255, 255, 255, .07); border-color: transparent; color: var(--ink); }
+.close-panel { font-size: 17px; }
+.side { padding-top: 10px; }
+.nav-label { margin-top: 2px; font-size: 10.5px; letter-spacing: .08em; color: rgba(139, 136, 156, .75); }
+.navi { min-height: 30px; color: var(--ink-3); }
+.navi:hover { color: var(--ink); --fill: rgba(255, 255, 255, .04); }
+.navi[aria-current="page"] { color: #fff; --fill: rgba(255, 255, 255, .07); }
+.btn.ghost { --fill: rgba(255, 255, 255, .05); --bc: transparent; }
+.btn.ghost:hover { --fill: rgba(255, 255, 255, .09); --bc: transparent; }
+.provider-health { background: rgba(242, 164, 181, .06); border-color: rgba(242, 164, 181, .22); }
+#pane-home { --group: 12px; }
+#pane-home .group.paged { border-top: 0; padding-top: 4px; }
+.engine-home { gap: 10px; padding-top: 2px; }
+/* The ask field: a pill like the one on screen, not a form field; a click opens the real one on the desktop. */
+.ask-field { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 0 8px 0 18px; box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, .09); border-radius: 23px; cursor: text; text-align: start;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .025)); color: var(--ink-3);
+  font: 400 14px/1.2 var(--sans); box-shadow: 0 6px 18px rgba(0, 0, 0, .22);
+  transition: border-color .18s var(--ease), background-color .18s var(--ease), box-shadow .18s var(--ease); }
+.ask-field:hover { border-color: var(--line-hot); box-shadow: 0 6px 18px rgba(0, 0, 0, .22), 0 0 0 3px rgba(142, 144, 245, .12); }
+.ask-field:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
+.ask-field:disabled { cursor: default; opacity: .55; }
+.ask-ph { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-field .keycaps kbd { padding: 3px 7px; border: 0; background: rgba(255, 255, 255, .07); color: var(--ink-3); font-size: 11px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.body .btn.chip { --notch: inset(0 round 999px); --fill: rgba(255, 255, 255, .05); --bc: transparent; padding: 6px 12px;
+  color: var(--ink-2); font: 500 12.5px/1.2 var(--sans); }
+.body .btn.chip:hover { --fill: rgba(255, 255, 255, .09); color: #fff; }
+.body .btn.chip:disabled { color: var(--ink-3); --fill: rgba(255, 255, 255, .03); }
+.item { border-bottom-color: rgba(255, 255, 255, .05); }
+/* Choices (Where I appear, Speed, ...): a segmented pill in the reading font, the picked one lifted. */
+.picks { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 12px; background: rgba(255, 255, 255, .04); }
+.picks > .chord { --notch: inset(0 round 9px); --bc: transparent; --fill: transparent; padding: 0; }
+.picks > .chord > .cap { --notch: none; --bc: transparent; --fill: transparent; padding: 6px 12px; font: 500 12.5px/1.2 var(--sans); color: var(--ink-3); }
+.picks > .chord:hover > .cap { color: var(--ink); }
+.picks > .chord[aria-checked="true"] { --fill: rgba(255, 255, 255, .1); }
+.picks > .chord[aria-checked="true"] > .cap { color: #fff; }

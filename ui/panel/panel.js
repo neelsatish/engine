@@ -370,23 +370,25 @@
       h.using ? el('p', {}, 'Using backup ', el('b', {}, pick(h.using)))
         : el('p', {}, h.backup ? ['Ready backup ', el('b', {}, pick(h.backup))] : state.fallbacks?.on ? 'No backup ready' : 'Backups off'));
   }
+  // Minimal (Neel, 2026-12-18: "like Skydive"): one ask field, a row of small extras, what happened lately. The
+  // provider card only shows when something needs looking at; the header already says the model when all is well.
+  const healthy = (h) => h.connected && h.ready && !h.limit && !h.using;
   function home() {
     const mac = state.os === 'mac';
-    const panelKeys = state.shortcuts?.keys.find(({ id }) => id === 'panel')?.words;
+    const busy = state.actionLog?.active ?? state.busy;
     return [
-      state.providerHealth ? healthCard(state.providerHealth) : null,
-      el('section', { className: 'engine-home', 'aria-labelledby': 'commands-heading' },
-        el('h2', { id: 'commands-heading', textContent: 'Quick actions' }),
-        el('div', { className: 'actions' },
-          // askKeys: the type-to-ask shortcut (a tap of two modifier keys), so it can be learnt from the button.
-          btn('Ask Engine', () => act('ask', true), { kind: 'primary', k: 'ask', wide: true, disabled: state.busy,
-            aria: state.askKeys ? `Ask ${state.name}, or tap ${state.askKeys} anywhere` : `Ask ${state.name}`, title: state.askKeys ? `Or tap ${state.askKeys} anywhere` : null }),
-          btn('Show list', () => act('list', true), { k: 'list' }),
-          state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
-          (state.actionLog?.active ?? state.busy) ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
-          mac ? null : btn('Show cursor', () => act('show', true), { k: 'show' })),
-        panelKeys ? el('button', { className: 'panel-shortcut', type: 'button', 'data-k': 'panel-shortcut', on: { click: () => show('shortcuts', true) } },
-          'Open panel', el('span', { className: 'keycaps' }, panelKeys.split('+').map((key) => el('kbd', {}, key)))) : null),
+      state.providerHealth && !healthy(state.providerHealth) ? healthCard(state.providerHealth) : null,
+      el('section', { className: 'engine-home', 'aria-label': 'Ask' },
+        // askKeys: the type-to-ask shortcut (a tap of two modifier keys), so it can be learnt from the field.
+        el('button', { className: 'ask-field', type: 'button', 'data-k': 'ask', disabled: state.busy, on: { click: () => act('ask', true) },
+          'aria-label': state.askKeys ? `Ask ${state.name}, or tap ${state.askKeys} anywhere` : `Ask ${state.name}` },
+          el('span', { className: 'ask-ph', textContent: `Ask ${state.name || 'Engine'} anything…` }),
+          state.askKeys ? el('span', { className: 'keycaps', 'aria-hidden': 'true' }, state.askKeys.split(/\s*\+\s*|\s+/).filter(Boolean).map((key) => el('kbd', {}, key))) : null),
+        el('div', { className: 'chips' },
+          btn('Show list', () => act('list', true), { k: 'list', kind: 'chip' }),
+          state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap', kind: 'chip' }) : null,
+          busy ? btn('Stop', () => act('stop'), { k: 'stop', kind: 'chip' }) : btn('New chat', () => act('new'), { k: 'new', kind: 'chip', disabled: !state.canNew, aria: 'Start a new conversation' }),
+          mac ? null : btn('Show cursor', () => act('show', true), { k: 'show', kind: 'chip' }))),
       recentList(),
     ].flat();
   }
@@ -759,7 +761,15 @@
         toggle('Its models can see images', 'Most servers don\'t say, so tell me.', a.images, () => { a.images = !a.images; render(`img:${ADD}`); }, `img:${ADD}`)) : null);
   }
   function appearancePage() {
-    return [group('Cursor icon', null, null, lookTiles())];
+    return [
+      state.notch != null ? group('Where I appear', 'Where answers and Allow prompts show.', null,
+        picks('Where I appear', [['dock', 'Minimal'], ['off', 'Beside the cursor'], ['drop', 'Capsule'], ...(state.notchReal ? [['spread', 'Notch']] : [])], state.notch, (x) => act(`notch_${x}`), 'notch',
+          { dock: 'Nothing on screen until there’s something to read, then a small card above the pill bar.', off: 'Everything beside your cursor, with the pixel Sidekick.', spread: 'Everything in the notch, widening sideways.', drop: state.notchReal ? 'Everything in a capsule that drops from the notch.' : 'Everything in a capsule at the top of the screen.' })) : null,
+      state.speed || state.gameMode != null ? group('On screen', null, null,
+        state.speed ? toggle('Answers by my cursor', 'Show what I say beside my cursor.', state.speed.captions, () => act('captions'), 'captions') : null,
+        state.gameMode != null ? toggle('Game mode', 'In a fullscreen game, I move to a panel at the edge of the screen.', state.gameMode, () => act('gamemode'), 'gamemode') : null) : null,
+      group('Cursor icon', null, null, lookTiles()),
+    ];
   }
   // Keep the cursor previews alive between panel updates.
   const tiles = new Map();
@@ -882,6 +892,7 @@
           ? (v.download.status === 'downloading' ? `Downloading the voice model… ${v.download.pct}%` : v.download.status === 'error' ? 'The download failed' : `Needs a ${v.download.size} download`)
           : v.keys ? `Hold ${v.keys} to talk` : 'Press your talk shortcut to talk', v.on, () => act('voice'), 'voice'),
         v.download && v.download.status !== 'downloading' ? el('div', { className: 'links' }, link(v.download.status === 'error' ? 'Retry the download' : `Download (${v.download.size})`, () => act('voicedl'), { k: 'voicedl' })) : null,
+        state.speed?.continuous != null ? toggle('Continuous mode', 'Press the talk keys once and I keep listening: ask for one thing after another. Double-tap or say "stop listening" to end.', state.speed.continuous, () => act('continuous'), 'continuous') : null,
         micPicker(v),
         v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,
         v.mac && v.on ? speakPicker(v) : null)
@@ -980,30 +991,30 @@
     if (g.status === 'error') return `Couldn't start: ${g.error ?? 'unknown problem'}`;
     return `On${g.backend ? ` (${g.backend})` : ''}${g.gb ? `, using ${g.gb} GB of graphics memory` : ''}${g.ms != null ? `. Last click found in ${g.ms} ms` : ''}. Say "GPU mode off" before gaming.`;
   }
-  function generalPage() {
+  // Settings, one page per question (Neel, 2026-12-18: "properly structure the settings menus"):
+  // Actions = how I work on your screen and what I may do; Appearance = what you see of me; General = the app itself.
+  function actionsPage() {
     return [
-      group('General', 'What I may do, and when I start.', null,
-        toggle('Sound effects', null, state.sound, () => act('sound'), 'sound'),
-        state.notch != null ? group('Where I appear', 'Beside your cursor, or from the top of the screen.', null,
-          picks('Where I appear', [['off', 'Beside the cursor'], ['drop', 'Capsule'], ...(state.notchReal ? [['spread', 'Notch']] : [])], state.notch, (x) => act(`notch_${x}`), 'notch',
-            { off: 'Everything beside your cursor, as usual.', spread: 'Everything in the notch, widening sideways.', drop: state.notchReal ? 'Everything in a capsule that drops from the notch.' : 'Everything in a capsule at the top of the screen.' })) : null,
-        state.gameMode != null ? toggle('Game mode', 'In a fullscreen game, I move to a panel at the edge of the screen.', state.gameMode, () => act('gamemode'), 'gamemode') : null,
+      state.speed ? group('On your screen', 'How fast I work, and how I find what to click.', null,
+        picks('Action pace', [['quick', 'Quick'], ['normal', 'Normal'], ['easy', 'Easy to follow']], state.speed.pace, (x) => act(`pace_${x}`), 'pace',
+          { quick: 'Each step goes the moment it is ready; my cursor jumps.', normal: 'My cursor gets to each spot as I click it.', easy: 'Slower, so you can watch every step.' }),
+        state.speed.gpu ? toggle('GPU mode', gpuHint(state.speed.gpu), state.speed.gpu.on, () => act('gpupointer'), 'gpupointer') : null) : null,
+      group('Permissions', 'What I may do without you.', null,
+        state.speed ? toggle('Count down before risky clicks', 'Send, delete or pay waits 3 seconds so you can stop it.', state.speed.countdown, () => act('countdown'), 'countdown') : null,
         toggle('Allow file edits and commands', 'Change files and run commands', state.actions, () => act('actions'), 'actions'),
         state.actions ? toggle('Skip Allow prompts', 'Go ahead without asking first. Blocked steps stay blocked.', state.skipAllow, () => act('skipallow'), 'skipallow') : null,
-        state.learnSkills != null ? toggle('Learn skills', 'After a long task that worked, I keep the how-to for next time.', state.learnSkills, () => act('learnskills'), 'learnskills') : null,
+        state.learnSkills != null ? toggle('Learn skills', 'After a long task that worked, I keep the how-to for next time.', state.learnSkills, () => act('learnskills'), 'learnskills') : null),
+    ];
+  }
+  function generalPage() {
+    return [
+      group('General', 'The app itself.', null,
         state.login ? toggle('Open at login', null, state.login.on, () => act('login'), 'login') : null,
+        toggle('Sound effects', null, state.sound, () => act('sound'), 'sound'),
         state.sync ? el('div', { className: 'setting' },
           el('span', {}, 'Sync memory', el('small', { title: state.sync.dir, textContent: !state.sync.dir ? 'Share reminders and memory with your other computer' : state.sync.error ? `Not syncing: ${state.sync.error}` : `Via ${state.sync.dir.split(/[\\/]/).filter(Boolean).pop()}${state.sync.at ? ` · ${new Date(state.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}` })),
           state.sync.dir ? [state.sync.paused ? link('Sync anyway', () => act('syncallow'), { k: 'syncallow', danger: true, aria: 'Sync anyway, removing those items on every computer' }) : null,
             link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' })) : null),
-      // Speed: how quickly Engine acts on screen, and what it waits for.
-      state.speed ? group('Speed', 'How fast I work on your screen.', null,
-        picks('Action pace', [['quick', 'Quick'], ['normal', 'Normal'], ['easy', 'Easy to follow']], state.speed.pace, (x) => act(`pace_${x}`), 'pace',
-          { quick: 'Each step goes the moment it is ready; my cursor jumps.', normal: 'My cursor gets to each spot as I click it.', easy: 'Slower, so you can watch every step.' }),
-        toggle('Count down before risky clicks', 'Send, delete or pay waits 3 seconds so you can stop it.', state.speed.countdown, () => act('countdown'), 'countdown'),
-        toggle('Answers by my cursor', 'Show what I say beside my cursor.', state.speed.captions, () => act('captions'), 'captions'),
-        state.speed.continuous != null ? toggle('Continuous mode', 'Press the talk keys once and I keep listening: ask for one thing after another. Double-tap or say "stop listening" to end.', state.speed.continuous, () => act('continuous'), 'continuous') : null,
-        state.speed.gpu ? toggle('GPU mode', gpuHint(state.speed.gpu), state.speed.gpu.on, () => act('gpupointer'), 'gpupointer') : null) : null,
       // Help (it was on the About page): the setup guide, the logs and a diagnostics file to send.
       group('Help', null, null,
         el('div', { className: 'links' },
@@ -1134,7 +1145,7 @@
     ];
   }
   // ---------------------------------------------------------------- render
-  const PANES = { home, activity: activityPage, memory, abilities: abilitiesPage, secondbrain: secondBrainPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage };
+  const PANES = { home, activity: activityPage, memory, abilities: abilitiesPage, secondbrain: secondBrainPage, model: modelPage, actions: actionsPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
@@ -1385,7 +1396,8 @@
       // Effort per slot: '' is automatic (low); computer use is set to High, and backup 1 (Gemini, which only thinks at High) too.
       efforts: { default: '', computer: 'high', code: '', agents: '', draw: '', web: '', backup1: 'high', backup2: '' },
       voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Engine', download: null }, askKeys: '⌥⌘', brief: { on: true, todoist: false, canTodoist: true }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, secondBrain: { saved: null, using: null, missing: false, found: [], home: '/Users/you' }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] },
-      sound: true, notch: q.has('notch') || q.has('capsule') ? 'drop' : null, notchReal: q.has('notch'), actions: false, skipAllow: false, login: { on: true },
+      speed: { pace: 'normal', countdown: true, captions: true, continuous: false, gpu: { on: false, size: 900 } }, gameMode: true,
+      sound: true, notch: q.has('notch') || q.has('capsule') ? 'drop' : 'dock', notchReal: q.has('notch'), actions: false, skipAllow: false, login: { on: true },
       update: { available: new URLSearchParams(location.search).has('update') && new URLSearchParams(location.search).get('update') !== 'failed' ? '0.9.1' : null, installing: false, checking: false, result: null },
     };
     if (q.has('busy')) Object.assign(s, { busy: true, status: { state: 'busy', text: 'Reading notes.md' } });
