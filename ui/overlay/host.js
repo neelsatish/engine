@@ -504,7 +504,9 @@
       heardText = true;
       if (notchOn()) { N().heard(m.text); N().think(); }
       // Keep what was heard on screen until the agent starts thinking.
-      if (listen) { listen.set(m.text).processing(); heard = listen; listen = null; }
+      // The pill goes once you stop talking (it only shows while you talk); the Sidekick's bubble stays a moment.
+      if (listen?.pill) { listen.close(); listen = null; }
+      else if (listen) { listen.set(m.text).processing(); heard = listen; listen = null; }
       Engine.sfx?.play('heard');
     } else if (m.type === 'state' && m.state === 'idle') {
       // Nothing was heard (or it was cancelled): no answer is coming for that talk.
