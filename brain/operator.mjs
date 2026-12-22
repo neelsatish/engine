@@ -231,8 +231,8 @@ export function wholeCommand(words, step) {
  *  recent (optional): the last few commands and what was done, [{ words, did }], oldest first.
  * Resolves { outcome: 'done' | 'handoff' | 'stopped', did: [labels], error, looks, first, ahead }.
  */
-export async function runOperator({ look, stream, run, createLineRunner, signal, user, words, log = () => {}, ahead = null, recent = [], firstWithin = OP_FIRST_MS }) {
-  const t0 = Date.now(), did = [];
+export async function runOperator({ look, stream, run, createLineRunner, signal, user, words, log = () => {}, ahead = null, recent = [], firstWithin = OP_FIRST_MS, now = () => Math.round(performance.now()) }) {
+  const t0 = now(), did = [];
   let error = null, first = null;
   let before = null, lastRan = []; // what the look before this one showed, and the lines it ran
   let moving = false; // the last look ran something new and nothing failed
@@ -240,34 +240,35 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     if (signal?.aborted) return { outcome: 'stopped', did, error, looks: n - 1, first };
     if (n > OP_TURNS && !moving) return { outcome: 'handoff', did, error, looks: n - 1, first };
     const early = n === 1 ? ahead : null;
-    const tSeen = Date.now();
+    const tSeen = now();
     const seen = early ? null : await look({ settle: did.length > 0 || !!error });
-    const seenMs = early ? null : Date.now() - tSeen;
+    const seenMs = early ? null : now() - tSeen;
     const steps = []; // the steps this look ran, in order
-    let lines = 0, repeated = null, actMs = 0, firstText = null, proc = null;
+    let lines = 0, repeated = null, actMs = 0, firstText = null, firstRecord = null, proc = null;
     // The same once-only command again as this look's first line (ctrl+w, switch "YouTube"): it already ran, so
     // that's the model losing track, not a second go. The run ends as done instead of closing another tab.
     const parse = (line) => {
       const p = parseOpLine(line);
       if (!p) return p;
       if (p.step && lines === 0 && !early && lastRan.includes(opLabel(p.step)) && onceOnly(p.step)) { repeated = opLabel(p.step); lines++; return { done: true }; }
+      if (p.step) firstRecord ??= now() - tLook;
       lines++;
       return p;
     };
     const runner = createLineRunner({
       parse, maxSteps: OP_LINES, signal, label: opLabel,
       run: async (step) => {
-        first ??= Date.now() - t0;
-        const ta = Date.now();
-        try { const r = await run(step, signal); steps.push(step); return r; } finally { actMs += Date.now() - ta; }
+        first ??= now() - t0;
+        const ta = now();
+        try { const r = await run(step, signal); steps.push(step); return r; } finally { actMs += now() - ta; }
       },
     });
-    const tLook = Date.now();
+    const tLook = now();
     // Silent too long: this look's call is cut (only it, not the run) and the assistant takes over.
     const quiet = new AbortController();
     let silent = false;
     const quietTimer = !early && firstWithin > 0 ? setTimeout(() => { silent = true; quiet.abort(); }, firstWithin) : null;
-    const onText = (d) => { firstText ??= Date.now() - tLook; clearTimeout(quietTimer); runner.push(d); };
+    const onText = (d) => { firstText ??= now() - tLook; clearTimeout(quietTimer); runner.push(d); };
     const strong = !early && n >= OP_STRONG_FROM && !!error;
     let failed = null;
     try {
@@ -280,7 +281,7 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     }
     catch (e) { failed = silent ? new Error(`no answer from the model in ${Math.round(firstWithin / 100) / 10} s`) : e; }
     finally { clearTimeout(quietTimer); }
-    const modelMs = Date.now() - tLook;
+    const modelMs = now() - tLook;
     if (failed || signal?.aborted) runner.cancel();
     const st = await runner.end({ complete: !failed && !signal?.aborted });
     did.push(...st.ran);
@@ -291,7 +292,7 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     // the model's first piece and its last. act: time inside the commands. warm, start: whether a ready process
     // took the call, and how long until it answered at all.
     log('operator_look', {
-      look: n, ms: Date.now() - tLook, ...(early ? { ahead: Date.now() - early.at } : { seen: seenMs }), firstText, model: modelMs, act: actMs,
+      look: n, ms: now() - tLook, ...(early ? { ahead: Date.now() - early.at } : { seen: seenMs }), firstText, firstRecord, model: modelMs, act: actMs,
       ...(proc ? { warm: !!proc.warm, start: proc.ms } : {}), ...(strong ? { strong: true } : {}), ...(silent ? { silent: true } : {}),
       ran: st.ran.length, lines: st.ran.slice(0, OP_LINES), done: !!st.done || whole, ...(repeated ? { repeated } : {}), ...(whole ? { whole: true } : {}),
       handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 160) : failed ? String(failed?.message ?? failed).slice(0, 160) : null,

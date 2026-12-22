@@ -1198,8 +1198,13 @@ let showOnly = false; // this request is a show-me one: act_in_app refuses
 // The request the queue is on right now: { command } (a command acts on the screen; a question is answered), then
 // which lane took it and how it ended, for its one 'command' line in the log.
 let nowRunning = null;
+// Process-local IDs only. A take may enqueue several requests, each with its own tool calls.
+let requestSeq = 0, takeSeq = 0, take = null;
+const tick = () => Math.round(performance.now());
+const runId = Math.floor(performance.timeOrigin).toString(36);
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
-  const askedAt = Date.now(), opts = { interrupt, image, note, byVoice, listenAfter, news, askedAt };
+  const trace = { request: `${runId}-${++requestSeq}`, ...(byVoice && take ? { take: take.id } : {}) };
+  const askedAt = tick(), opts = { interrupt, image, note, byVoice, listenAfter, news, askedAt, trace };
   if (!news && !String(text).startsWith('(')) usedNow(); // theirs, not a system turn: Engine is in use (auto-update waits)
   // An instant command that can't get in the way of the one request that's running goes now instead of waiting
   // behind it ("pause" used to sit behind a long answer; instant.mjs asideOk says which may). Anything else, or
@@ -1209,17 +1214,17 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
     if (c && (c.media || c.aside === 'screen')) {
       return runInstant(String(text), { aside: true }).catch((e) => { console.error('instant aside', e); return false; }).then((ok) => {
         if (!ok) return enqueueNow(text, opts);
-        logLine('command', { lane: 'instant', aside: true, outcome: 'done', ms: Date.now() - askedAt, waited: 0, command: true, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
+        logLine('command', { ...trace, lane: 'instant', aside: true, outcome: 'done', ms: tick() - askedAt, waited: 0, command: true, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
         return undefined;
       });
     }
   }
   return enqueueNow(text, opts);
 }
-function enqueueNow(text, { interrupt, image, note, byVoice, listenAfter, news, askedAt }) {
+function enqueueNow(text, { interrupt, image, note, byVoice, listenAfter, news, askedAt, trace }) {
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
-  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, askedAt)).catch((e) => console.error('prompt', e))
+  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, askedAt, trace)).catch((e) => console.error('prompt', e))
     .finally(() => { if (--queued === 0) maybeCompact(); });
   return running;
 }
@@ -1856,7 +1861,7 @@ async function runInstant(text, { aside = false } = {}) {
   if (cmd.browserOnly && !isBrowserFront(await frontData().catch(() => null))) return false;
   // Beside a running request: only now is it known what would be pressed (a media key, or a key for the front window).
   if (!mayGo()) return false;
-  const t0 = Date.now(), turn = aside ? null : startRequest(), ctx = { toolCallId: aside ? `instant-aside-${++asideNo}` : `instant-${turn}`, signal: AbortSignal.timeout(20_000) };
+  const instantAt = tick(), t0 = Date.now(), turn = aside ? null : startRequest(), ctx = { toolCallId: aside ? `instant-aside-${++asideNo}` : `instant-${turn}`, signal: AbortSignal.timeout(20_000) };
   // quick: the helper returns once the steps have run, without re-reading the window after them (nobody reads it
   // here; "scroll down" took 1.4 s with it). unpinned (aside): the window in front now, not the one the running
   // request read.
@@ -1881,7 +1886,7 @@ async function runInstant(text, { aside = false } = {}) {
   lastInstant = { cmd, at: Date.now() };
   instantDone.push(cmd.label);
   noteCommand(text, cmd.label);
-  logLine('instant', { turn, did: cmd.label, ms: Date.now() - t0, ...(aside ? { aside: true } : {}) });
+  logLine('instant', { ...(aside ? {} : nowRunning.trace), turn, did: cmd.label, ms: tick() - instantAt, ...(aside ? { aside: true } : {}) });
   activity.asked(text);
   show(sentence(cmd.label), 'Instant');
   menu();
@@ -2086,6 +2091,7 @@ async function googleFront() {
   return !!fromWindowTitle(f?.title);
 }
 async function runOperatorLane(text) {
+  const preflight = tick();
   if (operatorOff()) return false;
   if (!isCommand(text.split('\n')[0]) || wantsAgent(text)) return false;
   // A Google Doc or Sheet in front, with Google connected: the assistant edits it through the API (google.mjs), which
@@ -2095,7 +2101,9 @@ async function runOperatorLane(text) {
   if (wantsClaudeProject(text)) { logLine('operator_skip', { why: 'claude_project' }); return false; }
   // Blender in front: models are built by running Python in it (blender.mjs); clicking through its menus rarely works.
   if (isBlender(await within(frontData().catch(() => null), 300))) { logLine('operator_skip', { why: 'blender' }); return false; }
+  const routing = tick();
   const route = await operatorRoute().catch(() => null);
+  nowRunning.trace.route = tick() - routing;
   const act = tools.find((t) => t.name === 'act_in_app'), opener = tools.find((t) => t.name === 'open'), reader = tools.find((t) => t.name === 'read_window');
   if (!route || !act || !opener) return false;
   clearTimeout(aheadTimer);
@@ -2108,6 +2116,7 @@ async function runOperatorLane(text) {
   controller = ctl; busy = true; menu();
   const system = operatorSystem(userName, { pointer: gpuPointer.ready() });
   const strongRoute = await operatorStrongRoute(route).catch(() => null);
+  nowRunning.trace.preflight = tick() - preflight;
   let n = 0, res;
   // Which model is on it, shown on the pill and Engine's cursor (Neel, 2026-12-18: "I wanna know when he's using
   // opus or sonnet").
@@ -2127,7 +2136,7 @@ async function runOperatorLane(text) {
             : await act.execute({ target: 'front', steps: [step], quick: true }, ctx);
         return typeof r === 'string' ? r : '';
       },
-      log: (k, d) => logLine(k, { turn, ...d }),
+      log: (k, d) => logLine(k, { request: nowRunning.trace.request, turn, ...d }),
     });
   } catch (e) { res = { outcome: 'handoff', did: [], error: String(e?.message ?? e), looks: 0, first: null }; }
   busy = false; if (controller === ctl) controller = null;
@@ -2148,15 +2157,15 @@ async function runOperatorLane(text) {
 // One request, start to end, with its one line in the log: which lane took it (instant, operator, assistant), how
 // it ended, how long it waited its turn and how long it took in all from when it was asked (the last word, or
 // Enter). Until now that had to be pieced together from five kinds of line.
-async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, askedAt = Date.now()) {
-  const t0 = Date.now(), system = !!news || String(text).startsWith('(');
-  const run = { command: !system && isCommand(String(text).split('\n')[0]), lane: 'assistant', outcome: 'done', from: null };
+async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, askedAt, trace) {
+  const t0 = tick(), system = !!news || String(text).startsWith('(');
+  const run = { trace, askedAt, command: !system && isCommand(String(text).split('\n')[0]), lane: 'assistant', outcome: 'done', from: null };
   nowRunning = run;
   try { return await promptNow(text, image, note, byVoice, news, listenAfter); }
   catch (e) { run.outcome = 'failed'; throw e; }
   finally {
     if (nowRunning === run) nowRunning = null;
-    if (!system) logLine('command', { lane: run.lane, ...(run.from ? { from: run.from } : {}), outcome: run.outcome, ms: Date.now() - askedAt, waited: t0 - askedAt, command: run.command, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
+    if (!system) logLine('command', { ...trace, lane: run.lane, ...(run.from ? { from: run.from } : {}), outcome: run.outcome, ms: tick() - askedAt, waited: t0 - askedAt, command: run.command, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
   }
 }
 async function promptNow(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
@@ -2173,10 +2182,12 @@ async function promptNow(text, image = null, note = '', byVoice = false, news = 
   if (retrying) { retryInfo = retrying; if (session?.messages?.at(-1)?.role === 'user') session.messages.pop(); agent = null; }
   const handoff = routeForTurn(turnWords || '(system)');
   if (retrying) retryInfo = null;
+  const preparing = tick();
   const notReady = await readyAgent();
+  nowRunning.trace.prepare = tick() - preparing;
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
-  if (notReady) return say(notReady, 'concerned');
+  if (notReady) { nowRunning.outcome = 'unavailable'; return say(notReady, 'concerned'); }
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
   holdWake(true);
@@ -3106,6 +3117,9 @@ let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 let wordsAt = 0; // when the last spoken words arrived, to time how long they wait before their request starts
 function onVoice(m) {
+  if (m.type === 'voice_state' && m.state === 'listening') take = { id: ++takeSeq, at: tick(), partials: 0 };
+  if (take && m.type === 'voice_partial') { take.first ??= tick() - take.at; take.partials++; }
+  if (take && m.type === 'voice_state' && m.state === 'processing') take.release = tick() - take.at;
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
   // Talking over it stops it; a listening session's takes don't (they're often more to do, or chat that isn't for it).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'session') { sessionTake = true; early.listening(); warmUp(); micUsers().catch(() => {}); }
@@ -3118,7 +3132,7 @@ function onVoice(m) {
   else if (m.type === 'voice' && m.text?.trim()) {
     m = { ...m, text: fixName(m.text) }; // "Enjin", "Anjin", "Hi Anton": the recogniser's ways of hearing "Engine"
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
-    if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
+    if (typeof m.ms === 'number') logLine('voice_final', { ...(take ? { take: take.id, partials: take.partials, firstPartial: take.first, release: take.release, final: tick() - take.at } : {}), ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
     wordsAt = Date.now();
     usedNow();
     // Dictation mode: what's said is typed where the cursor is (onDictated), not taken as a request.
@@ -3476,7 +3490,7 @@ async function onHighlight(area) {
 // Words said while the talk or highlight keys were held, maybe with an area circled with the highlight keys.
 // Commands started while they were still talking (voicecmd.mjs): each runs as its own request, in order.
 const early = createEarlyVoice({
-  start: (t) => { logLine('voice_early', { chars: t.length }); enqueue(t, { byVoice: true }); },
+  start: (t) => { logLine('voice_early', { take: take?.id, commit: take && tick() - take.at, chars: t.length }); enqueue(t, { byVoice: true }); },
   preview: (t) => speculate(t),
   // Not for a listening session's take while another app has the mic (a call): the words may be for the people
   // there, so nothing starts until the whole take is in and was said to Engine by name (onSessionSpoken). Holding
