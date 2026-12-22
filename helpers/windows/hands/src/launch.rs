@@ -174,3 +174,40 @@ pub fn open(target: &str) -> serde_json::Value {
         None => json!({ "ok": false, "missing": true, "error": format!("no shortcut named {t}") }),
     }
 }
+
+/// The local lane accepts only these fixed targets. Never search PATH, Start links or near names.
+pub fn open_known(target: &str) -> serde_json::Value {
+    use crate::{act, logic, win, CANCEL};
+    use serde_json::json;
+    let blocked = || CANCEL.load(std::sync::atomic::Ordering::SeqCst) || act::input_held();
+    let refuse = || json!({ "ok": false, "refused": true });
+    let file = match target {
+        "ms-settings:display" => target,
+        "Calculator" => {
+            let Some(root) = known(&FOLDERID_ProgramFiles) else { return refuse() };
+            let mut matches = win::windows_and_minimised().into_iter().map(|(w, _)| w).filter(|w| {
+                w.exe.eq_ignore_ascii_case("CalculatorApp") || w.exe.eq_ignore_ascii_case("Calculator")
+            });
+            if let Some(w) = matches.next() {
+                if matches.next().is_some() || logic::hands_off(&w.exe).is_some() {
+                    return refuse();
+                }
+                let Some(path) = win::exe_path(w.pid) else { return refuse() };
+                let id = format!("window:{}", w.id);
+                let current = win::resolve(&id).or_else(|| win::minimised(&id));
+                if !logic::calculator_path(&path, &root.to_string_lossy()) || !current.is_some_and(|v| v.pid == w.pid) || blocked() {
+                    return refuse();
+                }
+                let h = win::hwnd(w.id);
+                let front = win::front_hwnd() == h || win::try_front(h);
+                return json!({ "ok": front, "front": front });
+            }
+            r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        }
+        _ => return refuse(),
+    };
+    if blocked() {
+        return refuse();
+    }
+    json!({ "ok": shell_open(file).is_ok() })
+}

@@ -452,6 +452,14 @@ fn alt_tap() {
 /// Asks Windows to put a window in front. A background process may not take the foreground, so it borrows the
 /// front app's input queue for the call, then (if that wasn't enough) taps Alt, which Windows counts as the user's.
 pub fn force_front(h: HWND) {
+    if !try_front(h) {
+        alt_tap();
+        let _ = unsafe { SetForegroundWindow(h) };
+    }
+}
+
+/// One request for the foreground without synthesising any keys.
+pub fn try_front(h: HWND) -> bool {
     unsafe {
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
@@ -464,10 +472,7 @@ pub fn force_front(h: HWND) {
         if attached {
             let _ = AttachThreadInput(me, them, false);
         }
-        if !ok || GetForegroundWindow() != h {
-            alt_tap();
-            let _ = SetForegroundWindow(h);
-        }
+        ok && GetForegroundWindow() == h
     }
 }
 

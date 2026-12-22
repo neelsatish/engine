@@ -238,7 +238,7 @@ const USER_QUIET_MS: u32 = 300;
 
 /// A key or mouse button physically down right now (held talk keys included): real input sent now would mix with
 /// it (a click with Ctrl+Alt held is a different click), so it waits.
-fn input_held() -> bool {
+pub(crate) fn input_held() -> bool {
     held_name().is_some()
 }
 

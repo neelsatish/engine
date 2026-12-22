@@ -48,6 +48,7 @@ async function setup() {
   child.spawn = child.execFileSync = child.fork = () => { throw new Error('no processes'); };
   child.execFile = (cmd, args, opts, cb) => {
     const [kind, target] = args;
+    if (cmd === 'codex.exe' && kind === '--version') { cb(new Error('offline'), '', ''); return {}; }
     calls.push({ cmd, kind, target, at: performance.now() });
     assert.equal(cmd, 'fake-hands');
     Promise.resolve(answer(kind)).then((r) => cb(null, JSON.stringify(r), ''));
@@ -87,9 +88,37 @@ async function measure(n) {
   process.stderr.write(JSON.stringify({ metric: 'Ask/listening to fake hands dispatch (ms)', rows }) + '\n');
 }
 
+async function localOnly() {
+  lag = -1;
+  offset += 3000;
+  const before = auth;
+  const check = async (text, target, reply) => {
+    const count = opens().length;
+    answer = () => reply;
+    await typed(text);
+    await until(() => opens().length > count);
+    assert.deepEqual(opens().slice(count).map((c) => [c.kind, c.target]), [['open-known', target]]);
+  };
+  await check('Open Calculator', 'Calculator', { ok: true, front: true });
+  await check('open display settings', 'ms-settings:display', { ok: true });
+  await check('launch calc', 'Calculator', { ok: false, refused: true });
+  await check('open Calculator', 'Calculator', { ok: false, missing: true });
+  await check('open Calculator', 'Calculator', null); // lost reply
+  const count = opens().length;
+  send({ type: 'set_actions', on: false });
+  await typed('open Calculator');
+  await wait(20);
+  assert.equal(opens().length, count);
+  assert.equal(auth, before);
+  assert.equal(network, 0);
+  assert.ok(calls.every((c) => c.cmd === 'fake-hands' && !['capture', 'ui', 'act'].includes(c.kind)), JSON.stringify(calls));
+  send({ type: 'set_actions', on: true });
+}
+
 try {
   await setup();
-  await measure(Number(process.argv[2] || 1));
+  if (process.argv[2]) await measure(Number(process.argv[2]));
+  else await localOnly();
   process.exitCode = 0;
 } catch (e) { process.stderr.write(String(e.stack) + '\n'); process.exitCode = 1; }
 finally {

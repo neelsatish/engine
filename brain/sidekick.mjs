@@ -81,7 +81,7 @@ import { createClaudeProjectTools, createClaudeProjects, wantsClaudeProject } fr
 import { createBlender, createBlenderTools, isBlender } from './blender.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
-import { SESSION_MEDIA, asideOk, instantCommand, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText } from './instant.mjs';
+import { SESSION_MEDIA, asideOk, instantCommand, prepareWindowsOpen, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText } from './instant.mjs';
 import { createGpuPointer, firstSize as gpuSize } from './gpupoint.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
@@ -1204,7 +1204,10 @@ const tick = () => Math.round(performance.now());
 const runId = Math.floor(performance.timeOrigin).toString(36);
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
   const trace = { request: `${runId}-${++requestSeq}`, ...(byVoice && take ? { take: take.id } : {}) };
-  const askedAt = tick(), opts = { interrupt, image, note, byVoice, listenAfter, news, askedAt, trace };
+  const askedAt = tick();
+  const local = !image && !note && !news && !retryInfo && prepareOpen(text);
+  if (local) dropAhead();
+  const opts = { interrupt, image, note, byVoice, listenAfter, news, askedAt, trace, local };
   if (!news && !String(text).startsWith('(')) usedNow(); // theirs, not a system turn: Engine is in use (auto-update waits)
   // An instant command that can't get in the way of the one request that's running goes now instead of waiting
   // behind it ("pause" used to sit behind a long answer; instant.mjs asideOk says which may). Anything else, or
@@ -1221,11 +1224,11 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
   }
   return enqueueNow(text, opts);
 }
-function enqueueNow(text, { interrupt, image, note, byVoice, listenAfter, news, askedAt, trace }) {
+function enqueueNow(text, { interrupt, image, note, byVoice, listenAfter, news, askedAt, trace, local }) {
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
-  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, askedAt, trace)).catch((e) => console.error('prompt', e))
-    .finally(() => { if (--queued === 0) maybeCompact(); });
+  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, askedAt, trace, local)).catch((e) => console.error('prompt', e))
+    .finally(() => { if (--queued === 0 && !local) maybeCompact(); });
   return running;
 }
 // The setup guide's showcase: a fixed drawing of what it can do, while the guide steps aside. The guide follows
@@ -1558,6 +1561,9 @@ async function readyAgent() {
 // About to be asked (talk keys down, the ask bubble open): Claude Code starts now instead of after the words
 // arrive. Queued like a request, so it never swaps the agent under one that's running.
 function warmUp() {
+  // An open Ask bar or mic says nothing about whether a model will be needed.
+  // Defer preparation to the chosen lane. Never run readyAgent concurrently (it swaps agent).
+  if (localFirst) return;
   running = running.then(async () => { if (!busy && !(await readyAgent())) { agent?.warm?.(); warmCache().catch(() => {}); } }).catch(() => {});
   warmOperator();
 }
@@ -1663,7 +1669,8 @@ async function runInstant(text, { aside = false } = {}) {
     logLine('instant', { turn: null, did: dictate === 'start' ? 'started dictating' : 'stopped dictating' });
     return true;
   }
-  let cmd = instantCommand(text, { last: lastInstant, numbers: numbersUp() });
+  const local = !aside && nowRunning.local;
+  let cmd = local || instantCommand(text, { last: lastInstant, numbers: numbersUp() });
   // "The other one" is about the command just before it: anything else said in between ends that.
   const pickBefore = lastPick;
   if (!cmd?.other) lastPick = null;
@@ -1678,6 +1685,48 @@ async function runInstant(text, { aside = false } = {}) {
   };
   const sentence = (label) => `${label[0].toUpperCase()}${label.slice(1)}.`;
   const mayGo = () => cmd.sent || !aside || asideOk(cmd, { command: !!nowRunning?.command, acting: handsActing() });
+  // The broad grammar strips question marks and ellipses. Don't let it reopen a
+  // destination that the strict grammar left pending for clarification.
+  if (!local && cmd.open && prepareOpen('open ' + cmd.open)) {
+    nowRunning.outcome = 'refused';
+    show('Please give me the full command.');
+    return true;
+  }
+  if (local) {
+    const run = nowRunning;
+    const occupied = () => handsActing() || liveCall.busy() || agents.list().some((a) => a.type === 'operator' && ['working', 'waiting'].includes(a.state));
+    if (!config.allowActions || !HANDS_OK || occupied()) {
+      run.outcome = 'refused';
+      show(!config.allowActions ? 'Actions are switched off.' : 'I couldn’t safely open that right now.');
+      return true;
+    }
+    const turn = startRequest(), at = tick(), action = 'instant-' + turn;
+    const ctl = controller = new AbortController();
+    busy = true; menu();
+    try {
+      const result = await tools.find((t) => t.name === 'open').execute({ target: local.open }, {
+        toolCallId: action, signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(10_000)]),
+        knownOpen: () => {
+          if (occupied()) throw Object.assign(new Error('Screen in use.'), { refused: true });
+          run.trace.dispatch = tick() - run.askedAt;
+        },
+      });
+      if (ctl.signal.aborted) return true;
+      const label = result === 'front' ? local.label + ' is in front' : 'Asked Windows to open ' + local.label;
+      run.outcome = result === 'front' ? 'done' : 'dispatched';
+      noteCommand(text, label);
+      activity.asked(text);
+      show(label + '.', 'Instant');
+    } catch (err) {
+      run.outcome = err.refused || run.trace.dispatch == null ? 'refused' : 'unknown';
+      if (!ctl.signal.aborted) show(run.outcome === 'refused' ? 'I couldn’t safely open that.' : 'I couldn’t confirm whether it opened.');
+    } finally {
+      if (ctl.signal.aborted) run.outcome = run.trace.dispatch == null ? 'stopped' : 'unknown';
+      logLine('instant', { ...run.trace, action, outcome: run.outcome, ms: tick() - at });
+      busy = false; controller = null; menu();
+    }
+    return true;
+  }
   // "Undo that file change": the file write_file last overwrote goes back to how it was (filebackup.mjs). The same
   // checks as any write, and the Allow switch; nothing to put back is said, never sent to a model to guess at.
   if (cmd.undoFile) {
@@ -2047,20 +2096,24 @@ const recentNow = () => recentCommands.filter((r) => Date.now() - r.at < RECENT_
 // ENGINE_OPERATOR_AHEAD=0 turns it off.
 const AHEAD_MS = 20_000;
 let ahead = null;
-function dropAhead() { ahead?.abort(); ahead = null; }
+function dropAhead() {
+  clearTimeout(aheadTimer);
+  if (ahead) { ahead.abort(); ahead = null; logLine('ahead_dropped', {}); }
+}
 // Words still growing ("click the", "click the play", "click the play button") would each start a look and a model
 // call: only once they've held for AHEAD_SETTLE_MS does one start.
 const AHEAD_SETTLE_MS = 300;
 let aheadTimer = null;
 function speculate(words) {
   clearTimeout(aheadTimer);
+  if (localFirst && (prepareOpen(words) || /\b(?:open|launch)\b/i.test(words))) return dropAhead();
   aheadTimer = setTimeout(() => speculateNow(words), AHEAD_SETTLE_MS);
 }
 function speculateNow(words) {
   if (operatorOff() || config.operatorAhead === false || process.env.ENGINE_OPERATOR_AHEAD === '0') return;
   // Only while nothing else runs: a look taken now would be from before that request's clicks, and must not swap
   // the window or screenshot that request is acting on.
-  if (busy || !isCommand(words) || wantsAgent(words)) return;
+  if (busy || queued || !isCommand(words) || wantsAgent(words)) return;
   if (ahead && sameWords(ahead.words, words) && !ahead.failed) return;
   dropAhead();
   logLine('operator_ahead', { chars: words.length });
@@ -2068,6 +2121,7 @@ function speculateNow(words) {
     words,
     start: async (onText, signal, saw) => {
       const route = await operatorRoute();
+      signal.throwIfAborted();
       if (!route) throw new Error('no model for the operator');
       const seen = await operatorLook(0, { words });
       saw({ front: seen.front, controls: seen.controls });
@@ -2081,7 +2135,7 @@ function takeAhead(text) {
   if (!ahead) return null;
   if (Date.now() - ahead.at > AHEAD_MS || ahead.failed) { dropAhead(); return null; }
   if (!sameWords(ahead.words, text)) return null; // maybe for a later part of what they said: left for it
-  const a = ahead; ahead = null;
+  const a = ahead; ahead = null; logLine('ahead_reused', {});
   return a;
 }
 // Whether a Google Doc or Sheet is in front and Google is connected (asks the helper only when connected).
@@ -2115,6 +2169,7 @@ async function runOperatorLane(text) {
   const ctl = new AbortController();
   controller = ctl; busy = true; menu();
   const system = operatorSystem(userName, { pointer: gpuPointer.ready() });
+  if (localFirst && !pre && route.cc) { try { warmStream({ ...route, system }); } catch { /* optional */ } }
   const strongRoute = await operatorStrongRoute(route).catch(() => null);
   nowRunning.trace.preflight = tick() - preflight;
   let n = 0, res;
@@ -2157,9 +2212,9 @@ async function runOperatorLane(text) {
 // One request, start to end, with its one line in the log: which lane took it (instant, operator, assistant), how
 // it ended, how long it waited its turn and how long it took in all from when it was asked (the last word, or
 // Enter). Until now that had to be pieced together from five kinds of line.
-async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, askedAt, trace) {
+async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, askedAt, trace, local) {
   const t0 = tick(), system = !!news || String(text).startsWith('(');
-  const run = { trace, askedAt, command: !system && isCommand(String(text).split('\n')[0]), lane: 'assistant', outcome: 'done', from: null };
+  const run = { trace, askedAt, local, command: !system && isCommand(String(text).split('\n')[0]), lane: 'assistant', outcome: 'done', from: null };
   nowRunning = run;
   try { return await promptNow(text, image, note, byVoice, news, listenAfter); }
   catch (e) { run.outcome = 'failed'; throw e; }
@@ -2195,6 +2250,7 @@ async function promptNow(text, image = null, note = '', byVoice = false, news = 
   menu();
   controller = new AbortController();
   agent.setSignal(controller.signal);
+  if (localFirst) { try { agent.warm?.(); } catch { /* optional */ } }
   // "Send an agent to…": the agents' corner hatches one instead of the thought cloud while the brief is written.
   const agentish = !news && wantsAgent(text);
   turnImage = image;
@@ -2804,6 +2860,9 @@ if (config.syncDir) setTimeout(() => syncPass(), 5000);
 // window's bounds go to the overlay every few seconds (from the hands helper; nothing kept or logged). Not on Linux.
 let gameTicking = false;
 const WIN = process.platform === 'win32';
+// Rollback switch. Classic's existing queue still owns foreground changes.
+const localFirst = WIN && process.env.ENGINE_LOCAL_FIRST !== '0';
+const prepareOpen = (text) => localFirst && !config.lite && process.env.ENGINE_INSTANT !== '0' && process.env.ENGINE_NATIVE_OPEN !== '0' ? prepareWindowsOpen(text) : null;
 async function gameModeTick() {
   if (gameTicking) return;
   gameTicking = true;
@@ -3125,10 +3184,10 @@ function onVoice(m) {
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'session') { sessionTake = true; early.listening(); warmUp(); micUsers().catch(() => {}); }
   // Talking again while it works no longer cuts the work off (Neel: things should go through as he speaks): only its
   // voice stops. What's said then runs after it, unless it's a stop or a change of mind (onTalked).
-  else if (m.type === 'voice_state' && m.state === 'listening') { sessionTake = false; early.listening(); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
+  else if (m.type === 'voice_state' && m.state === 'listening') { sessionTake = false; early.listening(); speech.stop(); warmUp(); if (!localFirst && VOICE_ON()) speech.prewarm(); }
   else if (m.type === 'voice_session') onSession(m.on === true);
   else if (m.type === 'voice_partial' && typeof m.text === 'string') { if (!dictation) early.partial(fixName(m.text)); } // dictated words are typed, never started as commands
-  else if (m.type === 'voice_state' && m.state === 'processing') { frontSoon = { at: Date.now(), p: whereNow() }; early.released(); }
+  else if (m.type === 'voice_state' && m.state === 'processing') { if (!localFirst) frontSoon = { at: Date.now(), p: whereNow() }; early.released(); }
   else if (m.type === 'voice' && m.text?.trim()) {
     m = { ...m, text: fixName(m.text) }; // "Enjin", "Anjin", "Hi Anton": the recogniser's ways of hearing "Engine"
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
@@ -3208,8 +3267,8 @@ function shellAnswer(m) {
 let barAsk = null;
 async function typeToAsk({ interrupt = false, value = '' } = {}) {
   warmUp();
-  if (VOICE_ON()) speech.prewarm(); // the reply may be spoken: its socket opens while they type
-  frontSoon = { at: Date.now(), p: whereNow() }; // and the front window, as for talking
+  if (!localFirst && VOICE_ON()) speech.prewarm(); // the reply may be spoken: its socket opens while they type
+  if (!localFirst) frontSoon = { at: Date.now(), p: whereNow() }; // and the front window, as for talking
   const ctl = barAsk = new AbortController();
   const text = await ask({ placeholder: 'Ask me anything…', bar: true, ...(value ? { value } : {}) }, ctl.signal);
   if (barAsk === ctl) barAsk = null;

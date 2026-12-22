@@ -1164,3 +1164,22 @@ mod tests {
         assert!(bad.is_empty(), "failed: {bad:?}");
     }
 }
+
+/// Only Windows Calculator's packaged executable, never a window title or a shortcut with a similar name.
+pub fn calculator_path(path: &str, program_files: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    let root = format!(r"{}\windowsapps\microsoft.windowscalculator_", program_files.to_ascii_lowercase());
+    let Some(rest) = path.strip_prefix(&root) else { return false };
+    let Some((package, file)) = rest.split_once('\\') else { return false };
+    package.ends_with("_8wekyb3d8bbwe") && matches!(file, "calculatorapp.exe" | "calculator.exe")
+}
+
+#[test]
+fn calculator_identity() {
+    let root = r"C:\Program Files";
+    let calc = r"C:\Program Files\WindowsApps\Microsoft.WindowsCalculator_11.0_x64__8wekyb3d8bbwe\CalculatorApp.exe";
+    assert!(calculator_path(calc, root));
+    for other in [calc.replace("8wekyb3d8bbwe", "other"), calc.replace("CalculatorApp", "Other"), calc.replace("Program Files", "Downloads")] {
+        assert!(!calculator_path(&other, root));
+    }
+}
