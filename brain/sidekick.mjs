@@ -1235,10 +1235,8 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
 function enqueueNow(text, { interrupt, image, note, byVoice, listenAfter, news, askedAt, trace, local, signal }) {
   if (interrupt && busy) interruptQuietly('new request');
   if (++queued === 1) menu();
-  running = running.then(() => {
-    if (!signal.aborted) return prompt(text, image, note, byVoice, news, listenAfter, askedAt, trace, local);
-    logLine('command', { ...trace, lane: 'queue', outcome: 'stopped', waited: tick() - askedAt, ms: tick() - askedAt });
-  }).catch((e) => console.error('prompt', e))
+  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, askedAt, trace, local, signal))
+    .catch((e) => console.error('prompt', e))
     .finally(() => {
       if (--queued) return;
       menu();
@@ -2231,9 +2229,13 @@ async function runOperatorLane(text) {
 // One request, start to end, with its one line in the log: which lane took it (instant, operator, assistant), how
 // it ended, how long it waited its turn and how long it took in all from when it was asked (the last word, or
 // Enter). Until now that had to be pieced together from five kinds of line.
-async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, askedAt, trace, local) {
+async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, askedAt, trace, local, signal) {
   const t0 = tick(), system = !!news || String(text).startsWith('(');
-  const run = { trace, askedAt, local, signal: generation.signal, command: !system && isCommand(String(text).split('\n')[0]), lane: 'assistant', outcome: 'done', from: null };
+  if (signal.aborted) {
+    logLine('command', { ...trace, lane: 'queue', outcome: 'stopped', waited: t0 - askedAt, ms: t0 - askedAt });
+    return;
+  }
+  const run = { trace, askedAt, local, signal, command: !system && isCommand(String(text).split('\n')[0]), lane: 'assistant', outcome: 'done', from: null };
   nowRunning = run;
   try { return await promptNow(text, image, note, byVoice, news, listenAfter); }
   catch (e) { if (run.signal.aborted) { run.outcome = 'stopped'; return; } run.outcome = 'failed'; throw e; }
