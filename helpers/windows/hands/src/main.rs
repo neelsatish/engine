@@ -155,8 +155,13 @@ fn serve() -> ! {
                 CANCEL.store(true, Ordering::SeqCst);
             } else if line.trim().starts_with("frames") {
                 feed::command(&line);
-            } else if !line.trim().is_empty() && tx.send(line).is_err() {
-                break;
+            } else if !line.trim().is_empty() {
+                // handserve sends one command at a time. Reset before handing it
+                // off so a following cancel survives even if the worker is late.
+                CANCEL.store(false, Ordering::SeqCst);
+                if tx.send(line).is_err() {
+                    break;
+                }
             }
         }
     });
@@ -178,7 +183,6 @@ fn serve() -> ! {
             let _ = o.flush();
             continue;
         }
-        CANCEL.store(false, Ordering::SeqCst);
         act::reset();
         win::forget_names();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| windows_main(&cmd, &args)));
@@ -404,6 +408,7 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             let (exact, rest): (Vec<Value>, Vec<Value>) = all.into_iter().partition(|m| logic::text_fold(m["text"].as_str().unwrap_or("").trim()) == ql);
             out(json!({ "ok": true, "matches": exact.into_iter().chain(rest).take(8).collect::<Vec<_>>() }))
         }
+        "open-known" => out(launch::open_known(arg(1).unwrap_or(""))),
         "open" => out(launch::open(arg(1).unwrap_or(""))),
         // Brings one window (window:<id>, or an app's main window) to the front: "switch to the YouTube window".
         // raise window:<id> tab <title>: that tab of a browser window first (`tabs` lists them). A window that's

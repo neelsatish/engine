@@ -194,7 +194,9 @@ const runHands = async (args, { quiet = false, ...opts } = {}) => {
   const t = Date.now();
   // The running helper's answer, or null when it can't take this one (busy with an action, or gone while this
   // waited its turn): then a helper of its own, as before.
+  opts.signal?.throwIfAborted();
   const mine = await (HANDS_SERVE?.run(args, opts) ?? null);
+  opts.signal?.throwIfAborted();
   const r = mine ?? await (HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], opts) : run(HANDS, args, opts));
   const ms = Date.now() - t;
   if (!(quiet && mine && !r.err && ms < QUIET_UNDER_MS)) handsLog('hands', { cmd: String(args[0]), ms, served: !!mine, ...(r.err ? { failed: true } : {}) });
@@ -1435,7 +1437,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
       parameters: z.object({ target: z.string(), app: z.string().optional(), done: doneArg }),
       // heard (internal, never in the schema): the name as it was said, when this call is the retry under the
       // installed name it sounds like.
-      execute: async function openIt({ target, app, done: last = false, heard = null }) {
+      execute: async function openIt({ target, app, done: last = false, heard = null }, ctx) {
         let t = String(target).trim(), site = null;
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
@@ -1447,6 +1449,20 @@ A drawing stays until the user clears it or the window changes; your next drawin
         allowed(checkOpen(t, HOME, { executable: isFile }));
         agentChangesScreen();
         lastRead = null; // an app or page comes to the front: act_in_app's "front" isn't the window read before any more
+        // Private call context, never a model argument. The helper accepts the same two
+        // fixed destinations only. A lost answer is not permission to launch a second time.
+        if (ctx?.knownOpen) {
+          if (!allowActions() || process.platform !== 'win32' || !HANDS) throw new Error(actionsOff);
+          ctx.signal.throwIfAborted();
+          ctx.knownOpen();
+          const r = await runHands(['open-known', t], { signal: ctx.signal, timeout: 8000 });
+          if (r.err) throw r.err;
+          const result = JSON.parse(r.stdout.trim().split('\n').pop());
+          if (result?.refused) throw Object.assign(new Error('Opening refused.'), { refused: true });
+          if (result?.ok !== true) throw new Error('Launch unconfirmed.');
+          if (lastShot) lastShot.used = true;
+          return result.front === true ? 'front' : 'dispatched';
+        }
         // mailto: has no //, but it's a link too (it used to be taken for an app name and fail).
         const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^mailto:/i.test(t), isPath = /^[~/.]/.test(t) || /^[a-z]:\\/i.test(t);
         let r;

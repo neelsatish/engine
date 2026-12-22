@@ -1,7 +1,7 @@
 // Instant commands (instant.mjs): the phrases that run without a model, and the ones that must still go to it.
 // Run: npm test
 import assert from 'node:assert/strict';
-import { MAX_NUMBER, REPEAT_MS, SESSION_MEDIA, asideOk, cleanPhrase, instantCommand, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText, parseKeys, spokenNumber } from '../instant.mjs';
+import { MAX_NUMBER, REPEAT_MS, SESSION_MEDIA, asideOk, cleanPhrase, instantCommand, prepareWindowsOpen, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText, parseKeys, spokenNumber } from '../instant.mjs';
 
 const win = (text, o = {}) => instantCommand(text, { platform: 'win32', ...o });
 const mac = (text, o = {}) => instantCommand(text, { platform: 'darwin', ...o });
@@ -259,3 +259,17 @@ for (const p of ['close this tab', 'open Spotify', 'press enter', 'undo', 'go ba
 }
 
 console.log('instant: ok');
+
+
+// Exact Windows destinations are a subset, not every instant command.
+for (const t of ['Open Calculator', 'Engine, launch the Windows calculator.', 'open calc', 'please open the calculator app']) {
+  assert.equal(prepareWindowsOpen(t)?.open, 'Calculator', t);
+}
+for (const t of ['Open Display settings', 'open Settings and go to Display']) {
+  assert.equal(prepareWindowsOpen(t)?.open, 'ms-settings:display', t);
+}
+for (const t of ["don't open Calculator", '"Open Calculator"', 'open calc?', 'open Calculator...', 'open Calculator and',
+  'open Calculator, no, Discord', 'if so open Calculator', 'open calc.exe', 'open calc & whoami', 'open ms-settings:privacy',
+  'open Settings and change the display', 'open Calculator and multiply 247 by 36', 'what is 247 times 36',
+  'open Calculator then Discord then Opera', 'open Chrome and open a new tab', 'show me where I change the refresh rate',
+  'press 7', 'click 7', 'open YouTube', 'click reply']) assert.equal(prepareWindowsOpen(t), null, t);

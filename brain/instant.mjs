@@ -381,3 +381,13 @@ export function asideOk(cmd, running) {
   if (cmd.media) return (cmd.steps ?? []).length <= 1; // a YouTube key, or nothing to press (already playing)
   return cmd.aside === 'screen';
 }
+
+// The entire utterance must name one fixed destination. Unlike instantCommand, this needs
+// no screen, GPU, fuzzy name search or web fallback. Keep in sync with launch::open_known.
+export function prepareWindowsOpen(text) {
+  if (/[?…]|[.]{2,}/.test(text)) return null;
+  const t = cleanPhrase(text);
+  if (/^(?:open(?: up)?|launch) (?:the )?(?:windows )?(?:calc|calculator)(?: app)?$/i.test(t)) return { open: 'Calculator', label: 'Calculator' };
+  if (/^open (?:display settings|settings (?:and go to )?display)$/i.test(t)) return { open: 'ms-settings:display', label: 'Display settings' };
+  return null;
+}

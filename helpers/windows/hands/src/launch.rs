@@ -133,6 +133,12 @@ pub fn names() -> Vec<String> {
 /// ShellExecuteEx on a thread of its own with a single-threaded apartment, as the shell wants (this helper's own
 /// thread is multi-threaded for UI Automation). Err carries Windows' message.
 fn shell_open(file: &str) -> Result<(), String> {
+    guarded_open(file, || false).unwrap_or_else(|| Err("open cancelled".into()))
+}
+
+// Starting the COM thread can take time. Recheck Stop and physical input on that
+// thread immediately before the OS call. None means no dispatch was attempted.
+fn guarded_open(file: &str, blocked: fn() -> bool) -> Option<Result<(), String>> {
     let file = file.to_string();
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -144,12 +150,12 @@ fn shell_open(file: &str) -> Result<(), String> {
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
-        let r = ShellExecuteExW(&mut info).map_err(|e| e.message().to_string());
+        let r = (!blocked()).then(|| ShellExecuteExW(&mut info).map_err(|e| e.message().to_string()));
         CoUninitialize();
         r
     })
     .join()
-    .unwrap_or_else(|_| Err("open failed".into()))
+    .unwrap_or_else(|_| Some(Err("open failed".into())))
 }
 
 /// { ok, how: "direct" | "shortcut" } or { ok: false, missing: true } (the sidecar then asks WIN_OPEN).
@@ -173,4 +179,49 @@ pub fn open(target: &str) -> serde_json::Value {
         },
         None => json!({ "ok": false, "missing": true, "error": format!("no shortcut named {t}") }),
     }
+}
+
+/// The local lane accepts only these fixed targets. Never search PATH, Start links or near names.
+pub fn open_known(target: &str) -> serde_json::Value {
+    use crate::{act, logic, win, CANCEL};
+    use serde_json::json;
+    let blocked = || CANCEL.load(std::sync::atomic::Ordering::SeqCst) || act::input_held();
+    let refuse = || json!({ "ok": false, "refused": true });
+    let file = match target {
+        "ms-settings:display" => target,
+        "Calculator" => {
+            let Some(root) = known(&FOLDERID_ProgramFiles) else { return refuse() };
+            let mut matches = win::windows_and_minimised().into_iter().map(|(w, _)| w).filter(|w| {
+                w.exe.eq_ignore_ascii_case("CalculatorApp") || w.exe.eq_ignore_ascii_case("Calculator")
+            });
+            if let Some(w) = matches.next() {
+                if matches.next().is_some() || logic::hands_off(&w.exe).is_some() {
+                    return refuse();
+                }
+                let Some(path) = win::exe_path(w.pid) else { return refuse() };
+                let id = format!("window:{}", w.id);
+                let current = win::resolve(&id).or_else(|| win::minimised(&id));
+                if !logic::calculator_path(&path, &root.to_string_lossy()) || !current.is_some_and(|v| v.pid == w.pid) || blocked() {
+                    return refuse();
+                }
+                let h = win::hwnd(w.id);
+                let front = (win::front_hwnd() == h || win::try_front(h, blocked)) && win::front_pid() == Some(w.pid);
+                return json!({ "ok": front, "front": front });
+            }
+            r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        }
+        _ => return refuse(),
+    };
+    if blocked() {
+        return refuse();
+    }
+    match guarded_open(file, blocked) {
+        Some(result) => json!({ "ok": result.is_ok() }),
+        None => refuse(),
+    }
+}
+
+#[test]
+fn stopped_before_shell_dispatch() {
+    assert!(guarded_open("", || true).is_none());
 }
