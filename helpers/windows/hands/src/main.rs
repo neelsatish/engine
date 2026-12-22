@@ -155,8 +155,13 @@ fn serve() -> ! {
                 CANCEL.store(true, Ordering::SeqCst);
             } else if line.trim().starts_with("frames") {
                 feed::command(&line);
-            } else if !line.trim().is_empty() && tx.send(line).is_err() {
-                break;
+            } else if !line.trim().is_empty() {
+                // handserve sends one command at a time. Reset before handing it
+                // off so a following cancel survives even if the worker is late.
+                CANCEL.store(false, Ordering::SeqCst);
+                if tx.send(line).is_err() {
+                    break;
+                }
             }
         }
     });
@@ -178,7 +183,6 @@ fn serve() -> ! {
             let _ = o.flush();
             continue;
         }
-        CANCEL.store(false, Ordering::SeqCst);
         act::reset();
         win::forget_names();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| windows_main(&cmd, &args)));

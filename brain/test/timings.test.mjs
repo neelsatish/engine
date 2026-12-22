@@ -32,4 +32,8 @@ assert.deepEqual(stages['instant command (no model)'], [9]);
 assert.match(timingTable(log), /p50.*p95/);
 assert.match(timingTable(log), /Slow run .*operator done take=3 ms=5077 waited=42\n  look=1 seen=20 firstText=0 firstRecord=5000/);
 assert.doesNotMatch(timingTable(log), /Calculator|invalid line/);
+const report = timingTable('x voice_final {"ms":300}\nx request_done {"calls":2,"in":124,"out":0,"prompt":"redact this"}');
+assert.match(report, /helper processing → final/);
+assert.match(report, /reported assistant tokens in × 124/);
+assert.doesNotMatch(report, /tokens out|redact this/);
 console.log('timings ok');

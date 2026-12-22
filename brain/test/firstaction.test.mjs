@@ -115,10 +115,63 @@ async function localOnly() {
   send({ type: 'set_actions', on: true });
 }
 
+async function voiceSafety() {
+  const before = auth;
+  let count = opens().length;
+  const calc = 'Open Calculator';
+  const next = async () => { count++; await until(() => opens().length === count); };
+  answer = () => ({ ok: true });
+  listen(); partial(calc); stop(); final(calc);
+  await wait(25);
+  assert.equal(opens().length, count, 'a late transcript after Stop cannot launch');
+  listen(); partial(calc); await wait(900);
+  assert.equal(opens().length, count, 'one stale partial is not stable evidence');
+  partial('Open Calculator, no, Discord'); stop(); final(calc);
+  listen(); partial(calc); final('open display settings');
+  await next();
+  assert.equal(opens().at(-1).target, 'ms-settings:display', 'only the revised final runs');
+  let checked;
+  answer = (kind) => kind === 'mic' ? new Promise((resolve) => { checked = resolve; }) : { ok: true };
+  listen('session'); final('Engine, open Calculator', true);
+  await until(() => checked);
+  stop();
+  checked({ apps: [] });
+  await wait(30);
+  assert.equal(opens().length, count, 'Stop during a call guard lookup');
+  answer = () => ({ ok: true });
+  listen('session'); partial(calc); final(calc, true);
+  await wait(30);
+  assert.equal(opens().length, count, 'a checked listening session needs the name');
+  listen('session'); final('Engine, open Calculator', true);
+  await next();
+  // A new take may repeat the request. A duplicate final in that take cannot.
+  listen(); final(calc); final(calc);
+  await next();
+  await wait(25);
+  assert.equal(opens().length, count);
+  // Stop while one helper is busy. The second request may not take its turn.
+  let release;
+  answer = () => new Promise((resolve) => { release = resolve; });
+  listen(); final(calc);
+  await next();
+  listen(); final(calc);
+  await wait(20);
+  assert.equal(opens().length, count);
+  stop();
+  release({ ok: true, front: true });
+  await wait(25);
+  assert.equal(opens().length, count, 'Stop drops pending work');
+  assert.equal(auth, before);
+  assert.equal(network, 0);
+  answer = () => ({ ok: true });
+  listen(); final(calc);
+  await next();
+}
+
 try {
   await setup();
   if (process.argv[2]) await measure(Number(process.argv[2]));
-  else await localOnly();
+  else { await localOnly(); await voiceSafety(); }
   process.exitCode = 0;
 } catch (e) { process.stderr.write(String(e.stack) + '\n'); process.exitCode = 1; }
 finally {

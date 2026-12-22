@@ -1458,8 +1458,8 @@ A drawing stays until the user clears it or the window changes; your next drawin
           const r = await runHands(['open-known', t], { signal: ctx.signal, timeout: 8000 });
           if (r.err) throw r.err;
           const result = JSON.parse(r.stdout.trim().split('\n').pop());
-          if (result.refused) throw Object.assign(new Error('Opening refused.'), { refused: true });
-          if (result.ok !== true) throw new Error('Launch unconfirmed.');
+          if (result?.refused) throw Object.assign(new Error('Opening refused.'), { refused: true });
+          if (result?.ok !== true) throw new Error('Launch unconfirmed.');
           if (lastShot) lastShot.used = true;
           return result.front === true ? 'front' : 'dispatched';
         }
