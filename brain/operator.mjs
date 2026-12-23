@@ -354,13 +354,15 @@ export function windowsWith(list, words) {
  *  window that has every one of them as a whole word ("sol" is not in "console"): an instant "switch to X" must be
  *  sure, and anything less goes to the operator. */
 export function pickWindow(list, words, { all = false } = {}) {
-  const split = splitWords;
   const want = wantedWords(words);
+  if (!want.length) return null;
   let best = null, score = 0;
   for (const w of list ?? []) {
-    const hay = `${w.app ?? ''} ${w.title ?? ''}`.toLowerCase(), tokens = all ? new Set(split(hay)) : null;
+    const hay = `${w.app ?? ''} ${w.title ?? ''}`.toLowerCase(), tokens = all ? new Set(splitWords(hay)) : null;
     const n = want.filter((x) => (all ? tokens.has(x) : hay.includes(x))).length;
+    // The first full match wins every tie, even when partial matches are allowed.
+    if (n === want.length) return w;
     if (n > score) { best = w; score = n; }
   }
-  return all && score < want.length ? null : best;
+  return all ? null : best;
 }
