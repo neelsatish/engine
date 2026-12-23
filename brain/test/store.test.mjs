@@ -192,6 +192,16 @@ console.log('store tests: all passed');
   assert.match(JSON.stringify(prev), /"data":"p1"/, "the last request's screenshot is still there for a follow-up");
   const oldRead = f.find((m) => m.role === 'tool' && m.content[0].toolCallId === 'r1').content[0].content;
   assert.match(oldRead, /^Brave — Settings\n\[The full list of this window's controls was shown/, 'an old window read shrinks to its first line');
+  for (const [content, heading] of [
+    ['One line', 'One line'], ['\nHidden', ''], ['Title\r\nBody', 'Title\r'],
+    [[{ text: 'Bra' }, { text: 've\n' + 'control\n'.repeat(1000) }], 'Brave'],
+  ]) {
+    const pair = read('old');
+    pair[1].content[0].content = content;
+    const fitted = S5.fitContext([...pair, { role: 'user', content: 'next' }], { budgetTokens: 1e6 });
+    assert.equal(fitted[1].content[0].content, heading + oldRead.slice(oldRead.indexOf('\n')));
+    assert.equal(pair[1].content[0].content, content, 'the source read is intact');
+  }
   // The older part renders the same however many calls the current request makes: the cache prefix holds.
   const later = S5.fitContext([...msgs, ...shot('s5')], { budgetTokens: 1e6 });
   const upToQ2 = (x) => JSON.stringify(x.slice(0, x.findIndex((m) => m.content === 'q2') + 1));
