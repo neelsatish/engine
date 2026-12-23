@@ -332,6 +332,17 @@ console.log('store tests: all passed');
     assert.equal(S8.foldWhen(left, 48_000, undefined), null, 'no second fold right after the first');
     assert.ok(trigger - left > 20_000, 'well over 20K of new turns before the next fold');
   }
+  // A fractional keep threshold rounds the complete tail, never individual messages.
+  const mixed = Array.from({ length: 60 }, (_, i) => req(i, 8 + (i * 17) % 53)).flat();
+  mixed.splice(10, 0, { role: 'user', content: [{ type: 'image', data: 'abc' }] });
+  const starts = mixed.flatMap((m, i) => m.role === 'user' && typeof m.content === 'string' ? [i] : []);
+  for (const trigger of [101, 509, 1131, 2000, 4001, 12000]) {
+    const cut = starts.slice(1, -1).findLast((i) => S8.approxTokens(mixed.slice(i)) >= trigger / 4);
+    const ok = cut != null && S8.approxTokens(mixed.slice(0, cut)) >= trigger / 10;
+    const actual = S8.planFold(mixed, { trigger });
+    assert.equal(actual.ok, ok);
+    if (ok) assert.equal(actual.end, cut);
+  }
   // The folded raw turns are archived next to their session, privately.
   const ses = S8.newSession('anthropic', 'claude-haiku-5-5');
   await S8.archiveFolded(ses.id, conv.slice(0, plan.end));
