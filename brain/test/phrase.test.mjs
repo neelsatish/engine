@@ -31,8 +31,8 @@ for (const t of ['Thank you, that one is great', 'let me think about this one', 
 assert.deepEqual(doneParts('Go to the next tab and close it'), ['Go to the next tab']);
 
 // What goes the moment they fall quiet: moving around, nothing awkward to undo or still getting its words.
-for (const t of ['open Discord', 'scroll down', 'pause', 'can you play the video', 'go back to Opera']) assert.ok(eager(t), t);
-for (const t of ['play', 'close the tab', 'click send', 'press enter', 'type hello', 'search for cats', 'delete this']) assert.ok(!eager(t), t);
+for (const t of ['open Discord', 'scroll down', 'pause', 'can you play the video', 'go back to Opera', 'close this tab', 'pick the fourth one', 'open Calculator for me please']) assert.ok(eager(t), t);
+for (const t of ['play', 'close the window', 'go back', 'click send', 'press enter', 'type hello', 'search for cats', 'delete this']) assert.ok(!eager(t), t);
 
 const make = () => {
   const st = { ran: [], t: 0, due: null };
@@ -40,6 +40,33 @@ const make = () => {
   st.v.listening();
   return st;
 };
+// On a pause after these words: what starts, and what waits because more is plainly coming or it can't be taken back.
+const paused = (t, wait = false) => { const s = make(); s.v.partial(t); s.v.partial(t, { quiet: true }); if (wait) s.due?.(); return s; };
+for (const [t, want] of [
+  ['can you open up Calculator for me please', 'can you open up Calculator for me please'],
+  ['Go ahead and click the subscribe button', 'click the subscribe button'],
+  ["Yeah, sorry. Uh play the video again, please.", "Yeah, sorry. Uh play the video again, please."],
+  ["Nah, you're all good, dude. Switch back to the YouTube now.", "Nah, you're all good, dude. Switch back to the YouTube now."],
+]) assert.deepEqual(paused(t).ran, [want], t);
+for (const t of ['can you open', 'bring me', 'go ahead', 'switch back', 'can you make it', 'open another', 'uh can you open my existing', 'can you delete the two untitled', 'uh can you close all the duplicate', 'send the message', "Don't. Open Discord", 'What is this? Open Discord']) assert.deepEqual(paused(t, true).ran, [], t);
+{ // What can't be taken back goes once the keys are let go, without the closing read.
+  const s = paused('delete the file', true);
+  s.v.released();
+  assert.deepEqual(s.ran, ['delete the file']);
+}
+{ // They paused in the middle: the rest comes with the whole of it.
+  const s = paused('play a song');
+  assert.deepEqual(s.ran, ['play a song']);
+  const f = s.v.final('Play a song by Cavetown.');
+  assert.equal(f.rest, 'by Cavetown.');
+  assert.equal(f.cut, 'Play a song by Cavetown.');
+}
+{ // A new thing after a finished one isn't the rest of it.
+  const s = paused('open Discord');
+  const f = s.v.final('Open Discord. Scroll down.');
+  assert.equal(f.rest, 'Scroll down.');
+  assert.equal(f.cut, undefined);
+}
 { // Quiet: goes at once, and once only.
   const s = make();
   s.v.partial('Open Discord.');
@@ -55,10 +82,10 @@ const make = () => {
   const s = make();
   s.v.partial('Open the', { quiet: true });
   assert.deepEqual(s.ran, []);
-  s.v.partial('Close this tab.', { quiet: true });
+  s.v.partial('Close this window.', { quiet: true });
   assert.deepEqual(s.ran, []);
   s.due();
-  assert.deepEqual(s.ran, ['Close this tab.']);
+  assert.deepEqual(s.ran, ['Close this window.']);
 }
 assert.ok(isCommand('Can we open a new tab'));
 console.log('phrase: ok');

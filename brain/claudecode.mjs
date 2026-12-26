@@ -349,9 +349,9 @@ const isAbortLike = (err) => /abort/i.test(err instanceof Error ? err.message : 
 // ---------- warm spare ----------
 // Starting Claude Code costs ~0.7 s before the model is even asked (process, config, MCP handshake). A spare is
 // started ahead of the next request with the same options and taken by it; anything that differs (model, system
-// prompt, tools, session to resume) starts cold as before. Up to MAX_SPARES (the chat's and the operator's, which
-// differ, and the listening session's "for me?" check while that is in use), each let go after SPARE_IDLE_MS unused.
-const MAX_SPARES = 3;
+// prompt, tools, session to resume) starts cold as before. Up to MAX_SPARES (the chat's, the operator's two, and the
+// listening session's "for me?" check or the operator's stronger model), each let go after SPARE_IDLE_MS unused.
+const MAX_SPARES = 4;
 let spares = [];
 const sha = (x) => crypto.createHash('sha256').update(typeof x === 'string' ? x : JSON.stringify(x)).digest('hex').slice(0, 16);
 const spareKey = (o, resume) => sha([o.executable, o.cwd, o.model, sha(o.system ?? ''), (o.tools ?? []).map((t) => t.name), o.maxTurns ?? 0, o.thinking ?? null, resume ?? null, sha(o.env ?? {})]);
@@ -389,18 +389,21 @@ function sdkOptions(o, resume, link) {
   };
   return { bridge, abortController, options };
 }
-/** Starts a spare for a next request with these options, unless one is already waiting for exactly that. */
+/** Starts a spare for a next request with these options, unless one is already waiting for exactly that. o.spares: how
+ *  many to keep waiting (1). The operator keeps two: the look worked out ahead of words that then changed ("click the
+ *  subscribe", "click the subscribe button") took the only one, and the look for the real words started cold. */
 export function warmSpare(o, resume) {
-  const key = spareKey(o, resume);
-  const have = spares.find((x) => x.key === key);
-  if (have) { clearTimeout(have.timer); have.timer = setTimeout(() => dropSpare(have), SPARE_IDLE_MS); have.timer.unref?.(); return; }
-  while (spares.length >= MAX_SPARES) dropSpare(spares[0]);
-  const link = {}, made = sdkOptions(o, resume, link);
-  const warm = Promise.resolve().then(() => (o.startup ?? sdkStartup)({ options: made.options })).catch(() => null);
-  const s = { key, link, ...made, warm };
-  s.timer = setTimeout(() => dropSpare(s), SPARE_IDLE_MS);
-  s.timer.unref?.();
-  spares.push(s);
+  const key = spareKey(o, resume), same = spares.filter((x) => x.key === key);
+  for (const s of same) { clearTimeout(s.timer); s.timer = setTimeout(() => dropSpare(s), SPARE_IDLE_MS); s.timer.unref?.(); }
+  for (let n = same.length; n < (o.spares ?? 1); n++) {
+    while (spares.length >= MAX_SPARES) dropSpare(spares.find((x) => x.key !== key) ?? spares[0]);
+    const link = {}, made = sdkOptions(o, resume, link);
+    const warm = Promise.resolve().then(() => (o.startup ?? sdkStartup)({ options: made.options })).catch(() => null);
+    const s = { key, link, ...made, warm };
+    s.timer = setTimeout(() => dropSpare(s), SPARE_IDLE_MS);
+    s.timer.unref?.();
+    spares.push(s);
+  }
 }
 function takeSpare(o, resume) {
   const s = spares.find((x) => x.key === spareKey(o, resume));
@@ -522,7 +525,7 @@ export function resumeId(state, messages) {
  * prompt(content) → AgentStream, getMessages(), setSignal(). Options: model, system, priorMessages, tools, maxTurns,
  * thinking, signal, transformContext, executable, cwd, env, resume ({ sessionId, count, anchor } or null),
  * oneOff (each call is its own conversation, streamOnce: with keepWarm the next one's process starts, fresh, as soon as
- * this one answers), onResume(state), onRateLimit, onProcess({ warm, ms }) (once per run: a warm spare took it or not, and ms until
+ * this one answers), spares (how many processes keepWarm keeps waiting), onResume(state), onRateLimit, onProcess({ warm, ms }) (once per run: a warm spare took it or not, and ms until
  * Claude Code's first message), query (test seam).
  */
 export class ClaudeCodeAgent {

@@ -297,6 +297,18 @@ const look = async () => ({ controls: '#1 button "Play"', caption: 'front window
   assert.equal(pickWindow(list, 'YouTube music').id, 3, 'the operator\'s own switch still takes the best match');
   assert.equal(pickWindow(list, 'the window', { all: true }), null, 'no words to go by');
 }
+{
+  const partial = { id: 1, app: 'Chrome', title: 'Notebook' };
+  const full = { id: 2, app: 'Chrome', title: 'Notes' };
+  const later = { get title() { assert.fail('scanned past the winning window'); } };
+  for (const all of [true, false]) {
+    assert.equal(pickWindow([partial, full, later], 'Chrome Notes', { all }), full);
+    assert.equal(pickWindow([later], 'the window', { all }), null);
+    assert.equal(pickWindow([partial], 'Chrome Notes', { all }), all ? null : partial);
+  }
+  assert.equal(pickWindow([partial, full], 'note', { all: true }), null);
+  assert.equal(pickWindow([partial, full], 'note'), partial, 'loose matches still use substrings');
+}
 console.log('operator ok');
 
 // Worked out ahead (createAhead): lines written while they were still talking run when the command starts; the rest

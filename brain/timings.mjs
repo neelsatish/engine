@@ -2,7 +2,7 @@
 // first output and first tool, the whole request, and each hands helper command. Save Diagnostics puts the table
 // at the top of the report, so what to speed up next is plain at a glance.
 
-const pct = (xs, p) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+const pct = (xs, p) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)]; };
 
 /** Lines of the log → { stage: [ms, …] }. */
 export function stageTimes(text) {
@@ -14,7 +14,14 @@ export function stageTimes(text) {
     let d;
     try { d = JSON.parse(m[2]); } catch { continue; }
     if (m[1] === 'voice_final') add('speech end → words', d.ms);
-    else if (m[1] === 'request_done') {
+    else if (m[1] === 'command') {
+      // Asked (the last word, or Enter) to the first click, key, switch or app opened, by the lane that took it.
+      if (d.acted != null) add(`asked → first action (${['instant', 'operator', 'assistant'].includes(d.lane) ? d.lane : 'other'})`, d.acted);
+      add('waited its turn', d.waited);
+    } else if (m[1] === 'operator_look') {
+      add('operator: looking', d.seen);
+      add('operator: model to its first words', d.firstText);
+    } else if (m[1] === 'request_done') {
       add('words → request start', d.wait);
       add('request → first model output', d.first);
       add('request → first tool', d.firstTool);

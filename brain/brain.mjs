@@ -67,10 +67,10 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
  * onProcess({ warm, ms }) (Claude Code route): whether a process started ahead took the call, and how long until it
  * answered at all.
  */
-export async function streamOnce({ system, content, provider, model, cc, credsFor, cwd, signal, onText, onProcess, keepWarm = false }) {
+export async function streamOnce({ system, content, provider, model, cc, credsFor, cwd, signal, onText, onProcess, keepWarm = false, spares }) {
   const common = { model, system, tools: [], maxTurns: 1, thinking: undefined, signal };
   const agent = cc
-    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd, keepWarm, oneOff: true, onProcess })
+    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd, keepWarm, spares, oneOff: true, onProcess })
     : new Agent({
       ...common, provider,
       resolveCredentials: async () => { const c = await credsFor(model); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
@@ -86,9 +86,9 @@ export async function streamOnce({ system, content, provider, model, cc, credsFo
 
 /** Claude Code route only: start a process now for the next streamOnce with these options (keepWarm), so that call
  *  doesn't wait ~0.7 s for one to start. Other routes have nothing to start. */
-export function warmStream({ system, model, cc, cwd }) {
+export function warmStream({ system, model, cc, cwd, spares }) {
   if (!cc) return;
-  new ClaudeCodeAgent({ model, system, tools: [], maxTurns: 1, thinking: undefined, executable: cc.executable, env: cc.env, cwd, keepWarm: true }).warm();
+  new ClaudeCodeAgent({ model, system, tools: [], maxTurns: 1, thinking: undefined, executable: cc.executable, env: cc.env, cwd, keepWarm: true, spares }).warm();
 }
 
 /**

@@ -7,7 +7,7 @@
 // changing for a moment (they paused) or when they let go of the keys after a pause, without waiting for the closing read. The final words then carry only what's left. Questions
 // are never started early: they wait for the end, so a half-heard question is never answered.
 
-import { stripLead } from './phrase.mjs';
+import { stripLead, stripTail } from './phrase.mjs';
 
 const QUESTION_START = /^(?:what|what's|whats|why|how|when|where|who|whose|which|is|are|am|was|were|do|does|did|should|shall|have|has|had|will|won't|isn't|aren't|doesn't|don't|didn't|tell me|explain|any idea)\b/i;
 // "Can you open…", "could you click…": asks that are commands.
@@ -30,7 +30,7 @@ export function fixName(text, name = 'Engine') {
   if (!t) return t;
   return t.replace(NAME_ANYWHERE, (w) => (/^engines?$/i.test(w) ? w : name)).replace(NAME_AND, (_, lead) => `${lead}${name}`).replace(NAME_LEAD, (_, lead) => `${lead}${name}`);
 }
-const COMMAND_VERBS = String.raw`open|close|snap|restore|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|kick|jump|continue|hold down|pin|unpin|capitali[sz]e|alt[- ]?tab|full ?screen|back to`;
+const COMMAND_VERBS = String.raw`open|close|delete|remove|snap|restore|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|kick|jump|continue|hold down|pin|unpin|capitali[sz]e|alt[- ]?tab|full ?screen|back to`;
 const COMMAND_START = new RegExp(`^(?:${COMMAND_VERBS})\\b`, 'i');
 // Where one thing said ends and the next begins: a sentence end, a spoken "then", or "and" / a comma right before
 // another command ("open YouTube and play Beta Squad", "pause it, turn it up"): people chain commands without pausing.
@@ -43,7 +43,9 @@ const plain = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().replace(POLITE,
 // "Can you" stays for the question check (isQuestion reads ASKING_TO itself); the rest of the lead-in goes.
 const bare = (t) => { const p = plain(t); return /^(?:can|could|would|will)\s+you\b/i.test(p) || !p ? p : stripLead(p); };
 // What was said, split into the things said, minus parts that are only fillers or a greeting.
-const partsOf = (t) => String(t ?? '').split(SPLIT).map((p) => p?.trim()).filter((p) => p && bare(p));
+// "Go ahead and click it" is one thing to do, not "go ahead" and then a click.
+const oneGo = (t) => String(t ?? '').replace(/\bgo ahead and\s+/gi, '');
+const partsOf = (t) => oneGo(t).split(SPLIT).map((p) => p?.trim()).filter((p) => p && bare(p));
 const words = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
 
 /** Is this a question for them to hear an answer to (rather than something to do)? */
@@ -51,6 +53,8 @@ export function isQuestion(text) {
   const t = bare(text);
   if (!t) return false;
   if (ASKING_TO.test(t)) return false;
+  // "Full screen the video and play it?": the recogniser's question mark on the second half of a request.
+  if (COMMAND_START.test(t) && !/^(?:like|check|read)\b/i.test(t) && words(t).length > 1) return false;
   return /\?\s*$/.test(t) || QUESTION_START.test(t);
 }
 
@@ -95,8 +99,19 @@ const same = (a, b) => words(a).join(' ') === words(b).join(' ');
 export const sameWords = (a, b) => same(partsOf(a).map(bare).join(' '), partsOf(b).map(bare).join(' '));
 
 // Words a command doesn't end on: "open Chrome and" is someone still talking.
-const GOES_ON = new Set(['and', 'then', 'or', 'but', 'to', 'the', 'a', 'an', 'in', 'on', 'with', 'for', 'of', 'so', 'because', 'um', 'uh', 'like', 'my', 'into', 'at', 'from', 'about', 'this', 'that', 'some', 'please']);
-const complete = (t) => { const w = words(t); return w.length > 0 && !GOES_ON.has(w[w.length - 1]) && !/[,;:-]\s*$/.test(String(t).trim()); };
+const GOES_ON = new Set(('and then or but to the a an in on with for of so because um uh like my into at from about this that some please '
+  + 'another each every its your his her their our new existing little as while where what when which who if i we they he she you can could would should '
+  + "don't not has have is was are want just than really very least separate actually i'm it's").split(' '));
+// Nor on the verb alone ("can you open", "bring me", "start typing"), except for the few that need nothing after them.
+const VERB_ONLY = new RegExp(`^(?:${COMMAND_VERBS})(?:\\s+(?:up|out|off|me|us|typing|opening|playing))*$`, 'i');
+const ENOUGH = /^(?:pause|play|stop|mute|unmute|skip|refresh|reload|undo|redo|continue|resume|copy|paste|save|like|dislike|subscribe|unsubscribe|full ?screen|alt[- ]?tab|scroll|zoom|minimi[sz]e|maximi[sz]e|restore|hide|exit|quit|log ?in|sign ?in|go (?:up|down))\b/i;
+const UNFINISHED = /^(?:go ahead|(?:switch|bring me|take me|put me) back|(?:make|turn|put|move|set) (?:it|me|this|that))$/i;
+const complete = (t) => {
+  if (/[,;:-]\s*$/.test(String(t).trim())) return false;
+  // "Open Calculator please" is the end of asking: what's in front of the please decides.
+  const core = stripLead(stripTail(plain(t))), w = words(core);
+  return w.length > 0 && !GOES_ON.has(w[w.length - 1]) && !(VERB_ONLY.test(w.join(' ')) && !ENOUGH.test(core)) && !UNFINISHED.test(w.join(' '));
+};
 // The last thing said starts while they're still holding the keys once the words have stopped changing this long
 // (longer than the helper's slowest live read, so at least one read came back the same), or at once on release if it
 // had already been still this long (no waiting for the mic tail and the closing read).
@@ -107,13 +122,20 @@ export const STILL_AT_RELEASE_MS = 550;
 // good half second before the words count as still. What only moves around the screen, and is easy to take back, goes
 // then. Not what may still be getting its words (type, search, say…), nor closing, sending or anything else that's
 // awkward to undo: those wait for STILL_MS as before.
-const EAGER = /^(?:open|switch|go|back to|scroll|pause|mute|unmute|resume|skip|show|click|press|tap|zoom|minimi[sz]e|maximi[sz]e|restore|snap|bring|pull up|focus|full ?screen|next|previous|refresh|reload|play|start|launch|alt[- ]?tab|take me|select)\b/i;
+const EAGER = /^(?:open|switch|go|back to|scroll|pause|mute|unmute|resume|skip|show|click|press|tap|zoom|minimi[sz]e|maximi[sz]e|restore|snap|bring|pull up|focus|full ?screen|next|previous|refresh|reload|play|start|launch|alt[- ]?tab|take me|put me|select|pick|choose|hide)\b/i;
 const RISKY = /\b(?:close|delete|remove|send|post|buy|pay|order|submit|uninstall|shut ?down|restart|enter|return|sign out|log ?out|ban|kick|block|call|leave|end|quit|exit|discard|erase|clear|empty|type|write|search|say|message)\b/i;
+// What can't be taken back is never started on a pause, however long ("delete the two untitled…", "close all…"): the
+// whole take has to be in, or the keys let go.
+const FINAL_ONLY = /\b(?:delete|remove|send|post|buy|pay|order|submit|uninstall|shut ?down|restart|sign out|log ?out|ban|kick|block|discard|erase|clear|empty|message|reply|call|leave|close (?:all|every|them|both))\b/i;
 /** Whether a command may go the moment they fall quiet. */
 export function eager(text) {
   const t = stripLead(plain(text));
   // One word is only enough when nothing could follow it ("play" may be going to be "play lofi beats").
   if (words(t).length < 2 && !/^(?:pause|mute|unmute|refresh|reload)\b/i.test(t)) return false;
+  // "Go back" may be going to be "go back to YouTube"; a closed tab comes back with ctrl+shift+t.
+  const short = stripTail(t);
+  if (/^go back$/i.test(short)) return false;
+  if (/^close (?:(?:this|that|the|current) )*tab$/i.test(short)) return true;
   return EAGER.test(t) && !RISKY.test(t);
 }
 
@@ -131,7 +153,8 @@ function after(all, started) {
 /**
  * One talk take at a time. start(text) runs a finished command early (as its own request). partial(text) on every
  * voice_partial; released() when the keys are let go; final(text) when the words are in: what's left to send (null
- * when everything was already started), and the parts already started, so the request for the rest can say so.
+ * when everything was already started), and the parts already started, so the request for the rest can say so. cut: the
+ * last one started was only the beginning of something, given whole here.
  * The helper only sends a partial when the words change, so "the same for a while" is timed here (STILL_MS).
  */
 // preview(text): the last thing said so far already reads as a whole command, before it's been still long enough to
@@ -141,9 +164,9 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
   let take = null;
   const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null, n: 0, quiet: false }; };
   reset();
-  const go = (p) => { take.started.push(p); start(p); };
+  const go = (p, all = [p]) => { take.started.push(...all); start(p); };
   // The words have been still: everything said so far that's a clear command and not started yet goes now.
-  const settle = (onlyEager = false) => {
+  const settle = (onlyEager = false, over = false) => {
     if (!onlyEager) take.t = null;
     if (!enabled() || take.stopped) return;
     const parts = partsOf(take.text);
@@ -152,8 +175,16 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
       // A question: nothing more starts early in this take. Something else that isn't clearly a command (a
       // half-heard word, "the one I typed"): wait there, and the final words take it from there.
       if (isQuestion(parts[i])) { take.stopped = true; return; }
-      if (!isCommand(parts[i])) return;
-      if (last && !complete(parts[i])) return;
+      if (!isCommand(parts[i])) {
+        // A few words in front of the command ("Yeah, sorry. Play the video again."): they go with it, as one request.
+        const k = parts.findIndex((p, n) => n > i && (isCommand(p) || isQuestion(p)));
+        const lead = parts.slice(i, k);
+        if (k !== parts.length - 1 || isQuestion(parts[k]) || words(lead.join(' ')).length > 12 || /\b(?:don't|do not|never ?mind|wait|not)\b/i.test(lead.join(' '))) return;
+        if (!complete(parts[k]) || (onlyEager && !eager(parts[k])) || (!over && FINAL_ONLY.test(parts[k]))) return;
+        go(parts.slice(i).map((p, n, a) => (n < a.length - 1 && !/[,.!?]$/.test(p) ? `${p},` : p)).join(' '), parts.slice(i));
+        return;
+      }
+      if (last && (!complete(parts[i]) || (!over && FINAL_ONLY.test(parts[i])))) return;
       if (onlyEager && !eager(parts[i])) return;
       go(parts[i]);
     }
@@ -193,18 +224,19 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
     // Keys let go: if the words had already stopped changing, start what's left now instead of after the closing read.
     released() {
       if (!take.text || take.stopped) return;
-      if (take.quiet || now() - take.at >= STILL_AT_RELEASE_MS) { if (take.t) clear(take.t); settle(); }
+      if (take.quiet || now() - take.at >= STILL_AT_RELEASE_MS) { if (take.t) clear(take.t); settle(false, true); }
     },
     final(text) {
       const started = take.started;
       reset();
-      const all = String(text ?? '').trim();
+      const all = oneGo(String(text ?? '').trim());
       if (!started.length) return { rest: all, started };
       // The final words usually split into the same parts, starting with the ones already started.
       const parts = partsOf(all);
       if (started.every((x, i) => parts[i] && same(x, parts[i]))) { const left = parts.slice(started.length).join(' ').trim(); return { rest: left || null, started }; }
       const rest = after(all, started);
-      if (rest !== undefined) return { rest: rest || null, started };
+      // They paused in the middle of it ("play a song", then "by Cavetown"): the rest means nothing without its start.
+      if (rest !== undefined) return rest ? { rest, started, ...(started.length <= parts.length ? { cut: parts.slice(started.length - 1).join(' ') } : {}) } : { rest: null, started };
       return { rest: all, started, mismatch: true };
     },
   };
