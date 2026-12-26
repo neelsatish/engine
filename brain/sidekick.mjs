@@ -47,7 +47,7 @@ import { mayTry, quietLongEnough, triedNow, triesSpent, updateMoment } from './a
 import { SHOW_ME_NOTE, captionOf, isShowMe } from './showme.mjs';
 import { createLineRunner } from './streamact.mjs';
 import { keepOld, lastChange, undoLast } from './filebackup.mjs';
-import { OP_FIRST_MS, createAhead, opContent, operatorSystem, runOperator } from './operator.mjs';
+import { OP_FIRST_MS, createAhead, opContent, operatorSystem, runOperator, sureClick } from './operator.mjs';
 import { bringForward, findOpen, forwardNote, openKey, otherOpen } from './switcher.mjs';
 import { pointedText, pointsAt } from './pointed.mjs';
 import { sayList } from './saythis.mjs';
@@ -2098,8 +2098,10 @@ function speculateNow(words) {
       const route = await operatorRoute();
       if (!route) throw new Error('no model for the operator');
       const seen = await operatorLook(0, { words });
-      saw({ front: seen.front, controls: seen.controls });
+      const sure = sureClick(words, seen.controls);
+      saw({ front: seen.front, controls: seen.controls, sure });
       if (signal.aborted) throw new Error('dropped');
+      if (sure) { onText(sure); return; }
       await streamOnce({ ...route, system: operatorSystem(userName, { pointer: gpuPointer.ready() }), content: opContent({ user: userName, words, recent: recentNow(), ...seen }), onText, keepWarm: true, spares: OP_SPARES, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
     },
   });

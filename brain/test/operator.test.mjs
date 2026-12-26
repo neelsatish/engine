@@ -384,3 +384,25 @@ console.log('operator switch ok');
   assert.match(changeNote(w, { ...w }, ['click "Save"']), /did nothing/);
   assert.equal(changeNote(w, { ...w }, ['scroll down']), null);
 }
+
+// "Click the X button" with exactly one X to press in the window's list: no model. Anything less certain: the model.
+{
+  const { sureClick } = await import('../operator.mjs');
+  const list = ['Opera: Stream', '1 text field "Search" = "x" (focused)', '2 button "Close stream"', '3 link "Settings"', '4 button "Settings"', '5 button "Play (k)"', '6 button "Subscribe to Lofi Girl."',
+    '7 button "Reply"', '8 button "Reply"', '9 button "Close"', '10 statictext "Kick"', '11 button "Kick"', '12 button "Time out…"', '13 button "Say "hi" back"', '14 checkbox "Remember me" (focused)',
+    'Further down (draw or click_text with their text scrolls to them): 15 "Donate"', 'Text on screen: 16 button "Fake"'].join('\n');
+  const at = (t) => sureClick(t, list)?.match(/#(\d+)\ndone\n$/)?.[1] ?? null;
+  for (const [said, id] of [['Click the close stream button.', '2'], ['No, you can you can left click the kick button.', '11'], ['click the settings link', '3'], ['click on the settings button please', '4'],
+    ['press the play button', '5'], ['click this time out button for me', '12'], ['click the subscribe button', '6'], ['click the say "hi" back button', '13'], ['tap the remember me checkbox', '14'], ['click the kick', '11']]) assert.equal(at(said), id, said);
+  for (const said of ['click the reply button', 'click the settings', 'click that', 'click the close button', 'click the donate button', 'click the fake button', 'click the upload button', 'click the settings icon', 'click kick', 'where is the kick button',
+    'click the kick button and then reply', "don't click the kick button", 'click the first reply button', 'right click the kick button']) assert.equal(at(said), null, said);
+  assert.equal(sureClick('click the kick button', null), null);
+  // Run: the model isn't asked; when that click fails, it is, with the error.
+  const seen = async () => ({ controls: list });
+  let m = scripted(['done\n']), ran = [], r = await runOperator({ look: seen, stream: m.stream, run: async (s) => { ran.push(opLabel(s)); return 'ok'; }, createLineRunner, user: 'Neel', words: 'click the kick button' });
+  assert.deepEqual([r.outcome, ran, m.seen.length], ['done', ['click #11'], 0]);
+  m = scripted(['click "Kick"\ndone\n']); ran = [];
+  r = await runOperator({ look: seen, stream: m.stream, run: async (s) => { ran.push(opLabel(s)); if (s.id) throw new Error('out of date'); return 'ok'; }, createLineRunner, user: 'Neel', words: 'click the kick button' });
+  assert.deepEqual([r.outcome, ran, m.seen.length], ['done', ['click #11', 'click "Kick"'], 1]);
+  console.log('operator sure click ok');
+}

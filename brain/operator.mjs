@@ -6,6 +6,8 @@
 // that change the screen, the operator gets a fresh look and writes the next few, until it writes `done`. A job that
 // isn't for the screen (a question, an email, a file) is handed to the assistant with `handoff`.
 
+import { cleanPhrase } from './instant.mjs';
+
 export const OP_TURNS = 4; // looks per command before the assistant takes over
 // A command still moving forward at its last look (each look ran something new, nothing failed) gets a few more
 // before the assistant has to start it over from nothing (2026-12-18 logs: handoffs took 14 s median).
@@ -178,6 +180,39 @@ export function fitControls(controls, words, max = MAX_CONTROLS_CHARS) {
   return `${lines.filter((_, i) => keep.has(i)).map((l) => l.slice(0, 300)).join('\n')}\n… (${lines.length - keep.size} less likely ones left out)`;
 }
 
+// What can be pressed, as the controls list names it, and which of them each spoken word may mean.
+const PRESSABLE = new Set(['button', 'link', 'tab', 'menu item', 'checkbox', 'radio', 'menu button', 'dropdown', 'list item', 'tree item', 'item']);
+const CLICK_NAMED = /^(?:left[\s-]+)?(?:click|tap|press|hit|push|select)\s+(?:on\s+)?(?:(?:the|this|that|my)\s+)?(.+?)\s+(button|icon|link|tab|checkbox|toggle|switch)$/i;
+const CLICK_THE = /^(?:left[\s-]+)?(?:click|tap|select)\s+(?:on\s+)?(?:the|this|that|my)\s+(.+)$/i;
+// Said of a control, these can as well mean the window's own (its title bar is in the list too): the model decides.
+const WINDOW_OWN = new Set(['close', 'minimize', 'minimise', 'maximize', 'maximise', 'restore', 'back', 'forward']);
+// Labels that name what they act on: "Subscribe to Lofi Girl.", "Follow Neel" are the subscribe and follow buttons.
+const NAMES_ITS_OBJECT = new Set(['subscribe', 'follow', 'join']);
+const plain = (t) => String(t ?? '').toLowerCase().replace(/[’]/g, "'").replace(/\(.*?\)\s*$/, '').replace(/[\s.…:!]+$/, '').replace(/\s+/g, ' ').trim();
+/**
+ * "Click the Subscribe button" when the window's list has exactly one thing to press by that name: the operator lines
+ * for it, with no model to wait for. null whenever it isn't certain (no such label, two of them, only further down
+ * the page, more than one step asked for): the model takes it then, as before.
+ */
+export function sureClick(words, controls) {
+  const t = cleanPhrase(words);
+  if (!t || t.length > 80 || /[,;:?!]|\b(?:and|then|after|before|until|while|if)\b/i.test(t)) return null;
+  const m = CLICK_NAMED.exec(t) ?? CLICK_THE.exec(t);
+  if (!m) return null;
+  const name = plain(m[1]), said = m[2]?.toLowerCase() ?? '';
+  if (!name || WINDOW_OWN.has(name)) return null;
+  const all = [];
+  for (const line of String(controls ?? '').split(/\nFurther down \(/)[0].split('\n')) {
+    const c = /^(\d+) ([a-z ]+?) "(.*?)"(?: = ".*")?(?: \(focused\))?$/.exec(line);
+    if (c && PRESSABLE.has(c[2])) all.push({ id: Number(c[1]), role: c[2], label: plain(c[3]) });
+  }
+  let hits = all.filter((c) => c.label === name || c.label === `${name} ${said}`);
+  if (!hits.length && NAMES_ITS_OBJECT.has(name)) hits = all.filter((c) => c.label.startsWith(`${name} `));
+  // Two by that name (a Settings link and a Settings button): the kind they said decides, if it can.
+  if (hits.length > 1) hits = hits.filter((c) => c.role === said);
+  return hits.length === 1 ? `click #${hits[0].id}\ndone\n` : null;
+}
+
 /** What the operator sees for one look. */
 export function opContent({ user, words, controls, windows = null, caption, images, did = [], error = null, look = 1, recent = [], change = null, pointed = null }) {
   const parts = [];
@@ -271,6 +306,7 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     const tSeen = Date.now();
     const seen = early ? null : await look({ settle: did.length > 0 || !!error });
     const seenMs = early ? null : Date.now() - tSeen;
+    const sure = n === 1 && !early ? sureClick(words, seen?.controls) : null;
     const steps = []; // the steps this look ran, in order
     let lines = 0, repeated = null, actMs = 0, firstText = null, proc = null;
     // The same once-only command again as this look's first line (ctrl+w, switch "YouTube"): it already ran, so
@@ -300,6 +336,7 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     let failed = null;
     try {
       if (early) await early.attach(onText, signal);
+      else if (sure) onText(sure);
       else {
         const call = stream({ content: opContent({ user, words, did, error, look: n, recent, change: changeNote(before, seen, lastRan), ...(seen ?? {}) }), onText, signal: signal ? AbortSignal.any([signal, quiet.signal]) : quiet.signal, onProcess: (p) => { proc = p; }, strong });
         // A stream that doesn't end on its signal must not hold the run either.
@@ -320,7 +357,7 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     // took the call, and how long until it answered at all.
     log('operator_look', {
       look: n, ms: Date.now() - tLook, ...(early ? { ahead: Date.now() - early.at } : { seen: seenMs }), firstText, model: modelMs, act: actMs,
-      ...(proc ? { warm: !!proc.warm, start: proc.ms } : {}), ...(strong ? { strong: true } : {}), ...(silent ? { silent: true } : {}),
+      ...(proc ? { warm: !!proc.warm, start: proc.ms } : {}), ...(strong ? { strong: true } : {}), ...(silent ? { silent: true } : {}), ...(sure || early?.sure ? { sure: true } : {}),
       ran: st.ran.length, lines: st.ran.slice(0, OP_LINES), done: !!st.done || whole, ...(repeated ? { repeated } : {}), ...(whole ? { whole: true } : {}),
       handoff: st.handoff, error: st.error ? String(st.error.message).slice(0, 160) : failed ? String(failed?.message ?? failed).slice(0, 160) : null,
     });
@@ -356,6 +393,7 @@ export function createAhead({ words, start, now = () => Date.now() }) {
     get ended() { return ended; },
     get failed() { return failed; },
     get seen() { return seen; },
+    get sure() { return !!seen?.sure; },
     async attach(onText, signal) {
       for (const d of chunks) onText(d);
       sub = onText;
