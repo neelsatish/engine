@@ -11,14 +11,14 @@ export const SAME_FOR_MS = 90_000; // an older picture may have been trimmed fro
 export function createFrameGate({ now = () => Date.now() } = {}) {
   let last = null; // { key, turn, hash, bounds, at }
   return {
-    /** True when this picture is the same as the last one of the same target in the same request. Remembers it. */
-    unchanged({ key, turn, data, bounds }) {
+    /** Remember the frame and share its hash with the stale-coordinate check. */
+    inspect({ key, turn, data, bounds }) {
       const hash = createHash('sha256').update(data).digest('hex');
       const b = JSON.stringify(bounds ?? null), t = now();
       const same = !!last && last.key === key && last.turn === turn && last.hash === hash && last.bounds === b && t - last.at < SAME_FOR_MS;
       // The time stays that of the picture the model has, so "unchanged" never outlives it.
       last = same ? last : { key, turn, hash, bounds: b, at: t };
-      return same;
+      return { same, hash };
     },
     reset() { last = null; },
   };

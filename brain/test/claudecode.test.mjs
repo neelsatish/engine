@@ -183,7 +183,20 @@ assert.equal(stopped.getMessages().at(-1).content[0].isError, true, 'the open to
   const d = new ClaudeCodeAgent({ ...opts, model: 'claude-fable-5-2', query: fakeQuery(toolRun).query });
   for await (const _ of agentEvents(d.prompt('fourth model'))) {}
   await new Promise((r) => setTimeout(r, 0));
-  assert.ok(closes >= 1, 'a fourth kind of spare lets the oldest go');
+  assert.equal(closes, 0, 'and the stronger model the operator turns to');
+  const e = new ClaudeCodeAgent({ ...opts, model: 'claude-haiku-5-5', system: 'other', query: fakeQuery(toolRun).query });
+  for await (const _ of agentEvents(e.prompt('fifth kind'))) {}
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(closes >= 1, 'a fifth kind of spare lets the oldest go');
+  closeSpare();
+  // The operator keeps two: words worked out ahead that then change take one, the real ones the other.
+  const from = starts.length, op = () => new ClaudeCodeAgent({ ...opts, tools: [], oneOff: true, spares: 2 });
+  op().warm();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(starts.length - from, 2, 'two started');
+  op().warm();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(starts.length - from, 2, 'and not two more');
   closeSpare();
 }
 // A spare that died while waiting: the prompt falls back to a fresh start.

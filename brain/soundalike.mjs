@@ -68,22 +68,25 @@ export const nameWords = (said) => tokens(said).map((t) => t.text.toLowerCase())
  * spelling or by sound).
  */
 export function soundMatch(said, name) {
-  const want = nameWords(said);
+  return matchWords(nameWords(said), name, soundForm);
+}
+
+function matchWords(want, name, form) {
   if (!want.length || want.length > 4) return null;
   const text = String(name ?? ''), toks = tokens(text);
   if (!toks.length) return null;
-  const forms = toks.map((t) => soundForm(t.text));
+  const forms = toks.map((t) => form(t.text));
   let best = null;
   const take = (score, from, to) => { if (score > 0 && (!best || score > best.score)) best = { score, as: text.slice(toks[from].at, toks[to].end) }; };
-  const joined = soundForm(want.join(''));
+  const joined = form(want.join(''));
   for (let i = 0; i < toks.length; i++) {
     take(soundsLike(joined, forms[i]), i, i);
-    if (i + 1 < toks.length) take(soundsLike(joined, soundForm(toks[i].text + toks[i + 1].text)), i, i + 1);
+    if (i + 1 < toks.length) take(soundsLike(joined, form(toks[i].text + toks[i + 1].text)), i, i + 1);
   }
   if (want.length >= 2) {
     let sum = 0, first = Infinity, last = -1, all = true;
     for (const w of want) {
-      const f = soundForm(w);
+      const f = form(w);
       let top = 0, at = -1;
       for (let i = 0; i < toks.length; i++) {
         const s = toks[i].text.toLowerCase() === w ? 1 : soundsLike(f, forms[i]);
@@ -103,9 +106,15 @@ export function soundMatch(said, name) {
  * Discord windows: the one nearer the front). name: how an item's name is read.
  */
 export function soundPick(said, items, name = (x) => x) {
-  const found = [];
+  const want = nameWords(said), found = [];
+  // Browser names and title fragments repeat across tabs. Keep forms only for this lookup.
+  const forms = new Map();
+  const form = (word) => {
+    if (!forms.has(word)) forms.set(word, soundForm(word));
+    return forms.get(word);
+  };
   for (const item of items ?? []) {
-    const m = soundMatch(said, name(item));
+    const m = matchWords(want, name(item), form);
     if (m) found.push({ item, ...m });
   }
   if (!found.length) return null;

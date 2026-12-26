@@ -1198,8 +1198,21 @@ let showOnly = false; // this request is a show-me one: act_in_app refuses
 // The request the queue is on right now: { command } (a command acts on the screen; a question is answered), then
 // which lane took it and how it ended, for its one 'command' line in the log.
 let nowRunning = null;
+// Stop also drops what is still waiting its turn, and the words being heard as it was pressed (first done in
+// MasterThomas37's PR 65): a request asked before the last Stop never starts. Engine's own turns (news from an
+// agent, a reminder) are not theirs to have asked, so they keep their place.
+let asks = new AbortController();
+let take = { stopped: false }; // the words being heard now; stopped: Stop was pressed during them
+function stopPending() {
+  asks.abort();
+  asks = new AbortController();
+  // Only once something was heard: with the mic just opened, what comes next is said after Stop.
+  if (voiceBusy && take.heard) { take.stopped = true; early.listening(); }
+  clearTimeout(aheadTimer);
+  dropAhead();
+}
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
-  const askedAt = Date.now(), opts = { interrupt, image, note, byVoice, listenAfter, news, askedAt };
+  const askedAt = Date.now(), opts = { interrupt, image, note, byVoice, listenAfter, news, askedAt, asked: news || String(text).startsWith('(') ? null : asks.signal };
   if (!news && !String(text).startsWith('(')) usedNow(); // theirs, not a system turn: Engine is in use (auto-update waits)
   // An instant command that can't get in the way of the one request that's running goes now instead of waiting
   // behind it ("pause" used to sit behind a long answer; instant.mjs asideOk says which may). Anything else, or
@@ -1216,10 +1229,10 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
   }
   return enqueueNow(text, opts);
 }
-function enqueueNow(text, { interrupt, image, note, byVoice, listenAfter, news, askedAt }) {
+function enqueueNow(text, { interrupt, image, note, byVoice, listenAfter, news, askedAt, asked }) {
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
-  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, askedAt)).catch((e) => console.error('prompt', e))
+  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, askedAt, asked)).catch((e) => console.error('prompt', e))
     .finally(() => { if (--queued === 0) maybeCompact(); });
   return running;
 }
@@ -1450,15 +1463,20 @@ const logLine = (kind, data) => {
   fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => fs.appendFile(path.join(LOG_DIR, `${day}.log`), line, { mode: 0o600 })).catch(() => {});
 };
 // Every hands helper command is timed in the log, and on Windows the helper starts now, not at the first click.
-setHandsLog(logLine);
+// The first one of a request that does something (the rest only read) is also kept for its one 'command' line.
+const DOES = new Set(['act', 'raise', 'open', 'winstate']);
+setHandsLog((kind, d) => {
+  if (kind === 'hands' && nowRunning && nowRunning.acted == null && !d.failed && DOES.has(d.cmd)) nowRunning.acted = Date.now() - d.ms - nowRunning.askedAt;
+  logLine(kind, d);
+});
 warmHands();
 // Esc pressed twice anywhere (the helper's keyboard watch, Windows): stop whatever Engine is doing, like Stop.
 setHandsEvents((e) => {
   if (e?.ev !== 'esc2') return;
-  if (busy || liveCall.open) onMenu('stop', 'esc2');
+  if (busy || queued || liveCall.open || (voiceBusy && !dictation && !sessionOn)) onMenu('stop', 'esc2');
   else if (hideNumbers('esc2')) { /* the numbers on screen go first */ }
   else if (dictation) stopDictation('esc2');
-  else if (sessionOn) { logLine('continuous_off', { why: 'esc2' }); send({ type: 'session', on: false }); } // nothing running: Esc twice ends listening
+  else if (sessionOn) { stopPending(); logLine('continuous_off', { why: 'esc2' }); send({ type: 'session', on: false }); } // nothing running: Esc twice ends listening
 });
 
 // ---------- problems ----------
@@ -1524,7 +1542,11 @@ async function pruneUsage() {
 }
 let lastReply = '', lastFailed = false;
 // The agent for the next request, made or rebuilt if needed: null when ready, else what to tell the user.
-async function readyAgent() {
+// One at a time (agentTurn): a warm-up and a request must not swap the agent under each other.
+const readyAgent = () => agentTurn(readyAgentNow);
+let agentLine = Promise.resolve();
+const agentTurn = (fn) => { const r = agentLine.then(fn); agentLine = r.catch(() => {}); return r; };
+async function readyAgentNow() {
   await resumed;
   await voiceKeysLoaded;
   await refreshAuth({ cached: true });
@@ -1551,9 +1573,12 @@ async function readyAgent() {
   return null;
 }
 // About to be asked (talk keys down, the ask bubble open): Claude Code starts now instead of after the words
-// arrive. Queued like a request, so it never swaps the agent under one that's running.
+// arrive. After what's running, and never in the way of what's asked next: it used to take a place in the queue, so
+// "open Calculator" waited for a sign-in check it doesn't need (found in MasterThomas37's PR 65). Only a request for
+// the assistant waits for it, in readyAgent.
 function warmUp() {
-  running = running.then(async () => { if (!busy && !(await readyAgent())) { agent?.warm?.(); warmCache().catch(() => {}); } }).catch(() => {});
+  const warm = () => agentTurn(async () => { if (!busy && !nowRunning && !(await readyAgentNow())) { agent?.warm?.(); warmCache().catch(() => {}); } }).catch(() => {});
+  if (nowRunning) running.then(warm); else warm();
   warmOperator();
 }
 // The front window, looked up when the talk keys are let go: the words take a moment more to arrive.
@@ -1969,10 +1994,12 @@ async function operatorStrongRoute(route) {
 // How long a look's model call may stay silent before it is cut (ms; ENGINE_OP_FIRST_MS, 0 = never).
 const opFirstMs = () => { const v = Number(process.env.ENGINE_OP_FIRST_MS); return process.env.ENGINE_OP_FIRST_MS !== undefined && Number.isFinite(v) && v >= 0 ? v : OP_FIRST_MS; };
 const operatorOff = () => process.env.ENGINE_OPERATOR === '0' || process.env.ENGINE_FAST_ACT === '0' || config.fastActions === false || config.lite || !HANDS_OK || !config.allowActions;
-// A Claude Code process started ahead for the operator (talk keys down), so its first line doesn't wait ~0.7 s.
+// Claude Code processes started ahead for the operator (talk keys down), so its first line doesn't wait ~0.7 s: one
+// for the words as they are now, one for when they change (claudecode.mjs warmSpare).
+const OP_SPARES = 2;
 function warmOperator() {
   if (operatorOff()) return;
-  operatorRoute().then((r) => { if (r) warmStream({ ...r, system: operatorSystem(userName, { pointer: gpuPointer.ready() }) }); }).catch(() => {});
+  operatorRoute().then((r) => { if (r) warmStream({ ...r, spares: OP_SPARES, system: operatorSystem(userName, { pointer: gpuPointer.ready() }) }); }).catch(() => {});
 }
 const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
 // "switch to the YouTube window": the open window whose app and title have the most of those words (front to back on
@@ -2073,7 +2100,7 @@ function speculateNow(words) {
       const seen = await operatorLook(0, { words });
       saw({ front: seen.front, controls: seen.controls });
       if (signal.aborted) throw new Error('dropped');
-      await streamOnce({ ...route, system: operatorSystem(userName, { pointer: gpuPointer.ready() }), content: opContent({ user: userName, words, recent: recentNow(), ...seen }), onText, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
+      await streamOnce({ ...route, system: operatorSystem(userName, { pointer: gpuPointer.ready() }), content: opContent({ user: userName, words, recent: recentNow(), ...seen }), onText, keepWarm: true, spares: OP_SPARES, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
     },
   });
 }
@@ -2103,6 +2130,7 @@ async function runOperatorLane(text) {
   // Blender in front: models are built by running Python in it (blender.mjs); clicking through its menus rarely works.
   if (isBlender(await within(frontData().catch(() => null), 300))) { logLine('operator_skip', { why: 'blender' }); return false; }
   const route = await operatorRoute().catch(() => null);
+  nowRunning?.asked?.throwIfAborted();
   const act = tools.find((t) => t.name === 'act_in_app'), opener = tools.find((t) => t.name === 'open'), reader = tools.find((t) => t.name === 'read_window');
   if (!route || !act || !opener) return false;
   clearTimeout(aheadTimer);
@@ -2110,6 +2138,7 @@ async function runOperatorLane(text) {
   const pre = takeAhead(text);
   // Its lines may click by #N: the window's controls are read again for this request (same numbers if unchanged).
   if (pre && reader) await within(reader.execute({ target: 'front' }).catch(() => null), 300);
+  if (nowRunning?.asked?.aborted) { pre?.abort(); nowRunning.asked.throwIfAborted(); }
   if (pre) adoptLook();
   const ctl = new AbortController();
   controller = ctl; busy = true; menu();
@@ -2123,7 +2152,7 @@ async function runOperatorLane(text) {
     res = await runOperator({
       user: userName, words: text, signal: ctl.signal, createLineRunner, ahead: pre, recent: recentNow(), firstWithin: opFirstMs(),
       look: (o) => operatorLook(turn, { ...o, words: text }),
-      stream: ({ content, onText, signal, onProcess, strong }) => streamOnce({ ...(strong && strongRoute ? strongRoute : route), system, content, onText, onProcess, keepWarm: true, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
+      stream: ({ content, onText, signal, onProcess, strong }) => streamOnce({ ...(strong && strongRoute ? strongRoute : route), system, content, onText, onProcess, keepWarm: true, spares: strong ? 1 : OP_SPARES, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
       run: async (step, signal) => {
         const ctx = { toolCallId: `op-${turn}-${n++}`, signal };
         // quick: the command returns once it has run, without the helper re-reading the window after it (nobody
@@ -2155,22 +2184,27 @@ async function runOperatorLane(text) {
 // One request, start to end, with its one line in the log: which lane took it (instant, operator, assistant), how
 // it ended, how long it waited its turn and how long it took in all from when it was asked (the last word, or
 // Enter). Until now that had to be pieced together from five kinds of line.
-async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, askedAt = Date.now()) {
+async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, askedAt, asked = null) {
   const t0 = Date.now(), system = !!news || String(text).startsWith('(');
-  const run = { command: !system && isCommand(String(text).split('\n')[0]), lane: 'assistant', outcome: 'done', from: null };
+  if (asked?.aborted) { logLine('command', { lane: 'queue', outcome: 'stopped', ms: t0 - askedAt, waited: t0 - askedAt, ...(byVoice ? { voice: true } : {}), chars: String(text).length }); return; }
+  const run = { asked, askedAt, acted: null, command: !system && isCommand(String(text).split('\n')[0]), lane: 'assistant', outcome: 'done', from: null };
   nowRunning = run;
   try { return await promptNow(text, image, note, byVoice, news, listenAfter); }
-  catch (e) { run.outcome = 'failed'; throw e; }
+  catch (e) { if (asked?.aborted) { run.outcome = 'stopped'; return; } run.outcome = 'failed'; throw e; }
   finally {
     if (nowRunning === run) nowRunning = null;
-    if (!system) logLine('command', { lane: run.lane, ...(run.from ? { from: run.from } : {}), outcome: run.outcome, ms: Date.now() - askedAt, waited: t0 - askedAt, command: run.command, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
+    if (!system) logLine('command', { lane: run.lane, ...(run.from ? { from: run.from } : {}), outcome: run.outcome, ms: Date.now() - askedAt, waited: t0 - askedAt, ...(run.acted != null ? { acted: run.acted } : {}), command: run.command, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
   }
 }
 async function promptNow(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   if (!news && !image && !retryInfo && !String(text).startsWith('(') && await runInstant(String(text))) { if (nowRunning) nowRunning.lane = 'instant'; return; }
+  // Stop pressed before its lane had begun (busy wasn't on yet, so there was nothing for Stop to abort).
+  const stopHere = () => nowRunning?.asked?.throwIfAborted();
+  stopHere();
   // "Show me where…": pointed at with draw, never clicked (showme.mjs).
   showOnly = !news && !String(text).startsWith('(') && isShowMe(String(text).split('\n')[0]);
   if (!showOnly && !news && !image && !retryInfo && !String(text).startsWith('(') && await runOperatorLane(String(text))) return;
+  stopHere();
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || String(text).startsWith('(') ? '' : String(text);
   nextMessageLearn(turnWords);
@@ -2181,6 +2215,7 @@ async function promptNow(text, image = null, note = '', byVoice = false, news = 
   const handoff = routeForTurn(turnWords || '(system)');
   if (retrying) retryInfo = null;
   const notReady = await readyAgent();
+  stopHere();
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
   if (notReady) return say(notReady, 'concerned');
@@ -2915,7 +2950,7 @@ function menu() {
     { id: 'show', label: `Show ${lookName()}`, ...(HOTKEYS_OK ? { accel: keys().summon } : {}) },
     { id: 'ask', label: `Ask ${lookName()}…`, enabled: !busy },
     ...(SNAP_OK ? [{ id: 'snap', label: 'Ask About an Area…', accel: keys().snap }] : []),
-    { id: 'stop', label: 'Stop', enabled: busy || liveCall.open },
+    { id: 'stop', label: 'Stop', enabled: busy || queued > 0 || liveCall.open },
     ...(VOICE_OK && !MAC && voiceReady() ? [{ id: 'session', label: sessionOn ? 'End Listening Session' : `Keep Listening (tap ${talkWords()} twice)` }] : []),
     { id: 'diagnostics', label: 'Save Diagnostics…', enabled: !diagnosing },
     ...(update.available ? [{ sep: true }, { id: 'install_update', label: update.page ? `Get Engine ${update.available}…` : update.installing ? `Installing ${update.available}…` : `Install Update ${update.available} and Restart`, enabled: !update.installing }] : []),
@@ -3113,6 +3148,12 @@ let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 let wordsAt = 0; // when the last spoken words arrived, to time how long they wait before their request starts
 function onVoice(m) {
+  if (m.type === 'voice_state' && m.state === 'listening') take = { stopped: false };
+  // Stop was pressed while they were saying it: none of it is done.
+  if (take.stopped && (m.type === 'voice_partial' || m.type === 'voice')) {
+    if (m.type === 'voice' && take.goOn && !m.session) continueListening('take'); // "stop" ends the work, not continuous mode
+    return;
+  }
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
   // Talking over it stops it; a listening session's takes don't (they're often more to do, or chat that isn't for it).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'session') { sessionTake = true; early.listening(); warmUp(); micUsers().catch(() => {}); }
@@ -3120,7 +3161,14 @@ function onVoice(m) {
   // voice stops. What's said then runs after it, unless it's a stop or a change of mind (onTalked).
   else if (m.type === 'voice_state' && m.state === 'listening') { sessionTake = false; early.listening(); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
   else if (m.type === 'voice_session') onSession(m.on === true);
-  else if (m.type === 'voice_partial' && typeof m.text === 'string') { if (!dictation) early.partial(fixName(m.text), { quiet: m.quiet === true }); } // dictated words are typed, never started as commands
+  else if (m.type === 'voice_partial' && typeof m.text === 'string') {
+    if (dictation) return;
+    const text = fixName(m.text);
+    if (text.trim()) take.heard = true;
+    // "Stop", and then nothing: done now, not once the whole take is in (0.9 s later in continuous mode).
+    if (m.quiet === true && (busy || queued) && redirect(text) === 'stop') { logLine('redirect', { kind: 'stop', early: true }); onMenu('stop', 'voice'); take.goOn = true; return; }
+    early.partial(text, { quiet: m.quiet === true });
+  } // dictated words are typed, never started as commands
   else if (m.type === 'voice_state' && m.state === 'processing') { frontSoon = { at: Date.now(), p: whereNow() }; early.released(); }
   else if (m.type === 'voice' && m.text?.trim()) {
     m = { ...m, text: fixName(m.text) }; // "Enjin", "Anjin", "Hi Anton": the recogniser's ways of hearing "Engine"
@@ -3129,8 +3177,11 @@ function onVoice(m) {
     wordsAt = Date.now();
     usedNow();
     // Dictation mode: what's said is typed where the cursor is (onDictated), not taken as a request.
-    if (dictation) { early.final(''); onDictated(m.text.trim()); if (!m.session) continueListening('take'); }
-    else if (m.session) onSessionSpoken(m.text.trim(), m.area); else { onTalked(m.text.trim(), m.area); continueListening('take'); }
+    // Taken now: the next take may begin while this one's words are still being checked (another app on the mic, "was
+    // that for me?"), and what had already started would be forgotten and done twice.
+    const heard = early.final(dictation ? '' : m.text.trim());
+    if (dictation) { onDictated(m.text.trim()); if (!m.session) continueListening('take'); }
+    else if (m.session) onSessionSpoken(m.text.trim(), m.area, heard); else { onTalked(m.text.trim(), m.area, heard); continueListening('take'); }
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
   else if (m.type === 'voice_ready') { micPick(); liveCall.hangUp('helper'); voiceConfig(); } // a restarted helper has no call mic and none of the settings (the live mode among them)
@@ -3227,7 +3278,7 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'session') send({ type: 'session', on: !sessionOn });
-  else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: ['esc', 'esc2', 'button'].includes(via) ? via : 'stop' }); cancelHands(); controller?.abort(); liveCall.hangUp('stop'); speech.stop(); ink.stop(cancelled); panel(); }
+  else if (id === 'stop') { const cancelled = busy; if (busy || queued) logLine('stopped', { by: ['esc', 'esc2', 'button', 'voice'].includes(via) ? via : 'stop', ...(queued > 1 ? { waiting: queued - 1 } : {}) }); stopPending(); cancelHands(); controller?.abort(); liveCall.hangUp('stop'); speech.stop(); ink.stop(cancelled); panel(); }
   else if (id === 'new') {
     freshSession('new'); menu();
     say('Fresh start. What are we doing?', 'happy');
@@ -3483,7 +3534,14 @@ async function onHighlight(area) {
 // Words said while the talk or highlight keys were held, maybe with an area circled with the highlight keys.
 // Commands started while they were still talking (voicecmd.mjs): each runs as its own request, in order.
 const early = createEarlyVoice({
-  start: (t) => { logLine('voice_early', { chars: t.length }); enqueue(t, { byVoice: true }); },
+  start: (t) => {
+    // "No, the other one" while something runs: that stops for it now, as it would at the end of the take.
+    const change = busy && !take.began && redirect(t) === 'change';
+    take.began = true;
+    logLine('voice_early', { chars: t.length, ...(change ? { change: true } : {}) });
+    if (change) { logLine('redirect', { kind: 'change', early: true }); cancelHands(); }
+    enqueue(t, { byVoice: true, interrupt: change });
+  },
   preview: (t) => speculate(t),
   // Not for a listening session's take while another app has the mic (a call): the words may be for the people
   // there, so nothing starts until the whole take is in and was said to Engine by name (onSessionSpoken). Holding
@@ -3630,28 +3688,29 @@ function hideNumbers(why, { keep = false } = {}) {
 
 // Something said in a session: Engine's only if it was meant for Engine (session.mjs). A new thing to do waits for
 // what's running instead of cutting it off.
-async function onSessionSpoken(text, area) {
+async function onSessionSpoken(text, area, heard) {
+  const asked = asks.signal; // Stop while this is being checked: it isn't done
   // A change of mind while it works ("stop", "no, the other one"): what's running stops at once, like Esc twice.
-  const turn = busy ? redirect(text) : null;
+  const turn = (busy || queued) && !heard.started.length ? redirect(text) : null; // already started: seen to then
   if (turn) {
     logLine('redirect', { kind: turn });
-    if (turn === 'stop') { early.final(''); return onMenu('stop', 'voice'); }
+    if (turn === 'stop') return onMenu('stop', 'voice');
     cancelHands(); interruptQuietly('redirect');
-    return onSpoken(text, area, { interrupt: true });
+    return onSpoken(text, area, heard, { interrupt: true });
   }
   // Call guard: another app is recording from the mic (a Discord or game voice chat, a meeting in the browser), so
   // this was most likely said to the people there. Only what's said to Engine by name goes through until that app
   // lets go of the mic; the talk keys work as always. Told once per call, at the first thing held back (a note
   // beside the cursor, never spoken), so continuous mode never just seems to have stopped working.
   const inCall = await micUsers();
+  if (asked.aborted) return;
   // Numbers are on the screen and this is one of them ("7", "click seven") or "hide numbers": that is the answer
   // to them, so it needs no name in a call and no "meant for me?" check.
   const numbered = numbersUp() ? instantCommand(text, { numbers: true }) : null;
-  if (numbered?.pick || numbered?.numbers === 'hide') return onSpoken(text, area, { interrupt: false });
+  if (numbered?.pick || numbered?.numbers === 'hide') return onSpoken(text, area, heard);
   // "Stop listening" itself always counts; "that's all" or "I'm done" in a call is said to the people there.
   const plainStop = STOP_LISTENING.test(text.trim()) && /listening|continuous|go to sleep/i.test(text);
   if (inCall.length && !plainStop && forMe(text, { name: lookName(), wake: wakeName(config), inCall: true }) !== 'yes') {
-    early.final('');
     logLine('session_ignored', { chars: text.length, why: 'call' });
     if (!callTold && text.trim().split(/\s+/).length > 1) {
       callTold = true;
@@ -3659,7 +3718,7 @@ async function onSessionSpoken(text, area) {
     }
     return;
   }
-  if (STOP_LISTENING.test(text.trim())) { early.final(''); logLine('continuous_off', { why: 'said' }); send({ type: 'session', on: false }); return; }
+  if (STOP_LISTENING.test(text.trim())) { logLine('continuous_off', { why: 'said' }); send({ type: 'session', on: false }); return; }
   // Continuous mode sends everything but filler (session.mjs); config.sessionCheck = true asks the side model first.
   let verdict = forMe(text, { name: lookName(), wake: wakeName(config), trust: !sessionChecked() });
   if (verdict === 'ask') {
@@ -3673,34 +3732,38 @@ async function onSessionSpoken(text, area) {
     } catch { timedOut = true; verdict = 'yes'; } // no answer in time: a dropped request is worse than an extra one
     logLine('session_check', { ms: Date.now() - t0, yes: verdict === 'yes', ...(by ? { model: by } : {}), ...(timedOut ? { timedOut } : {}) });
   }
-  if (verdict !== 'yes') { early.final(''); logLine('session_ignored', { chars: text.length, text: text.slice(0, 80) }); return; }
-  return onSpoken(text, area, { interrupt: false });
+  if (asked.aborted) return;
+  if (verdict !== 'yes') { logLine('session_ignored', { chars: text.length, text: text.slice(0, 80) }); return; }
+  return onSpoken(text, area, heard);
 }
 // Said with the talk keys: while something runs, "stop" stops it and "no, the other one" replaces it; anything else
 // is more to do, queued after it.
-function onTalked(text, area) {
-  const turn = busy ? redirect(text) : null;
+function onTalked(text, area, heard) {
+  const turn = (busy || queued) && !heard.started.length ? redirect(text) : null; // already started: seen to then
   if (turn) logLine('redirect', { kind: turn });
-  if (turn === 'stop') { early.final(''); return onMenu('stop', 'voice'); }
+  if (turn === 'stop') return onMenu('stop', 'voice');
   if (turn) cancelHands();
-  return onSpoken(text, area, { interrupt: !!turn });
+  return onSpoken(text, area, heard, { interrupt: !!turn });
 }
-async function onSpoken(text, area, { interrupt = true } = {}) {
-  const e = early.final(text);
+async function onSpoken(text, area, e, { interrupt = false } = {}) {
+  const asked = asks.signal;
   if (e.started.length) {
     // Some of it is already under way: only the rest goes, after it, and nothing running is cut off.
     if (!e.rest) return;
     const told = e.mismatch ? `\n(Already started while they were talking, so don't do these again: ${e.started.map((x) => `"${x}"`).join(', ')}.)` : '';
+    if (e.cut) return enqueue(`${e.cut}\n(You already started on "${e.started.at(-1)}" when they paused there. Finish the whole of it, without doing that part twice.)`, { image: takeSnap(), byVoice: true });
     return enqueue(`${e.rest}${told}`, { image: takeSnap(), byVoice: true });
   }
   if (!area?.file) return enqueue(text, { interrupt, image: takeSnap(), byVoice: true });
   try {
     await fitImage(area.file);
     const image = await imageBlock(area.file, 'image/png');
+    if (asked.aborted) return;
     takeSnap(); // the drawing replaces an older ⌃⌥A snap
     enqueue(text, { interrupt, image, note: describeMarks(area.strokes, area.rect), byVoice: true });
   } catch {
     fs.unlink(area.file).catch(() => {});
+    if (asked.aborted) return;
     enqueue(text, { interrupt, image: takeSnap(), byVoice: true });
   }
 }

@@ -46,3 +46,15 @@ test('one clear match is picked; two different names that fit equally are not gu
   assert.equal(soundPick('kard', [{ app: 'Cart', title: '' }, { app: 'Card', title: '' }], name)?.item.app, 'Card'); // one clearly closer
   assert.equal(soundPick('discard', [], name), null);
 });
+
+test('repeated tab words keep spelling, order and ambiguity local to the current list', () => {
+  const tabs = ['Chrome — chatGPT', 'Chrome — ChatGPT', 'Chrome — Planning'];
+  const pick = () => soundPick('chat GBT', tabs);
+  assert.deepEqual(pick(), { item: tabs[0], ...soundMatch('chat GBT', tabs[0]) });
+  tabs.shift();
+  assert.equal(pick().as, 'ChatGPT');
+  tabs.shift();
+  assert.equal(pick(), null);
+  assert.equal(soundPick('paint', ['Chrome — Point', 'Chrome — Pint']), null);
+  assert.equal(soundPick('discard the draft please right now', tabs), null);
+});

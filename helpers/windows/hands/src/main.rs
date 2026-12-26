@@ -155,8 +155,13 @@ fn serve() -> ! {
                 CANCEL.store(true, Ordering::SeqCst);
             } else if line.trim().starts_with("frames") {
                 feed::command(&line);
-            } else if !line.trim().is_empty() && tx.send(line).is_err() {
-                break;
+            } else if !line.trim().is_empty() {
+                // Cleared here, not by the worker: a "cancel" right behind a command was lost when the worker
+                // picked the command up after it (PR 65). One command is sent at a time.
+                CANCEL.store(false, Ordering::SeqCst);
+                if tx.send(line).is_err() {
+                    break;
+                }
             }
         }
     });
@@ -178,7 +183,6 @@ fn serve() -> ! {
             let _ = o.flush();
             continue;
         }
-        CANCEL.store(false, Ordering::SeqCst);
         act::reset();
         win::forget_names();
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| windows_main(&cmd, &args)));

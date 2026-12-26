@@ -9,7 +9,7 @@ const LEAD = new RegExp(String.raw`^(?:` + [
   String.raw`(?:right|next|no+|nope|nah|like|listen|cool|nice|great|thanks|thank you)[,.!]+\s*`,
   String.raw`${GREET}[,.!\s]+`,
   String.raw`(?:can|could|would|will)\s+(?:you|we)\s+(?!see\b|hear\b|tell\b|explain\b)`,
-  String.raw`(?:i\s+(?:want|need)\s+you\s+to|i(?:'d|\s+would)\s+like\s+you\s+to|i\s+(?:want|need)\s+to|you\s+(?:can|could|should|have\s+to|need\s+to)|let's|let\s+us|go\s+ahead\s+and|try\s+(?:to|and))\s+`,
+  String.raw`(?:i\s+(?:want|need)\s+you\s+to|i(?:'d|\s+would)\s+like\s+you\s+to|i\s+(?:want|need)\s+to|you\s+(?:can|could|should|have\s+to|need\s+to)|let's|let\s+us|go\s+ahead\s+and|while\s+you(?:'re|\s+are)\s+(?:at\s+it|doing\s+(?:that|it)),?|try\s+(?:to|and))\s+`,
 ].join('|') + ')', 'i');
 const TAIL = /(?:[,\s]+(?:please|right now|now|real quick|really quick|quickly|for me|thanks|thank you)|,\s*(?:bro|dude|man|engine|okay|ok))$/i;
 const GERUND = { opening: 'open', clicking: 'click', pressing: 'press', playing: 'play', pausing: 'pause', switching: 'switch', closing: 'close', searching: 'search', scrolling: 'scroll', typing: 'type', going: 'go' };
