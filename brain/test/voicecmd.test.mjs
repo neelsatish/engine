@@ -1,6 +1,6 @@
 // Acting while they talk, and silent commands (voicecmd.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { createEarlyVoice, doneParts, fixName, isCommand, isQuestion } from '../voicecmd.mjs';
+import { createEarlyVoice, doneParts, eager, fixName, isCommand, isQuestion } from '../voicecmd.mjs';
 
 // Commands are just done; questions get an answer.
 for (const t of ['open YouTube', 'Like this video.', 'can you open Spotify', 'play the first video', 'scroll down', 'pause', 'Search for cats on YouTube']) assert.ok(isCommand(t), t);
@@ -122,6 +122,22 @@ console.log('voicecmd neel takes ok');
   v.partial('pause the video'); tick(100);
   assert.deepEqual(ran, ['pause the video'], 'started 0.9 s after the words stopped growing, despite two swaps');
 }
+{ // The last word was still coming out ("calculate" → "Calculator"): it gets half a second more, once.
+  let t = 0; const timers = [], ran = [];
+  const v = createEarlyVoice({ start: (x) => ran.push(x), now: () => t, timer: (f, ms) => { const h = { f, at: t + ms }; timers.push(h); return h; }, clear: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); } });
+  const tick = (ms) => { for (const end = t + ms; t < end;) { t += 10; for (const h of [...timers]) if (h.at <= t) { timers.splice(timers.indexOf(h), 1); h.f(); } } };
+  v.listening();
+  v.partial('open calc'); tick(400);
+  v.partial('open calculate'); tick(480);
+  assert.deepEqual(ran, []);
+  v.partial('open Calculator', { quiet: true });
+  assert.deepEqual(ran, ['open Calculator']);
+  ran.length = 0; v.listening();
+  v.partial('open calc'); tick(400);
+  for (const w of ['calculate', 'calculating', 'calculated']) { v.partial(`open ${w}`); tick(300); }
+  assert.equal(ran.length, 1, 'however often it changes its mind');
+}
+for (const p of ['volume up', 'turn it down a bit', 'okay louder', 'turn up the music', 'make it quieter please']) assert.equal(eager(p), true, p);
 console.log('voicecmd swaps ok');
 
 // "Engine" as the recogniser hears it.

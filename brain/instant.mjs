@@ -17,6 +17,9 @@
 //   what song is this · what's playing                     the title and artist Windows reports (Windows)
 //   undo that file change · put that file back             the file Engine last overwrote, as it was before
 //   mute the video · full screen · skip ahead · rewind     (YouTube only; anything else goes to the model)
+//   volume up · turn it down a bit · louder                the PC's volume keys (Windows)
+//   show the desktop · minimize everything                 win+d · win+m (Windows)
+//   select all · paste · redo                              cmd+a · cmd+v · ctrl+y
 //   zoom in · zoom out · undo                              cmd+= · cmd+- · cmd+z (ctrl off macOS)
 //   go back · go forward · reload · new tab · find         browser only (the front app must be a browser)
 //   press <keys>                                           act_in_app key ("press control shift t")
@@ -249,6 +252,28 @@ export function instantCommand(text, { platform = process.platform, last = null,
     const dir = m[1].toLowerCase() === 'top' ? 'up' : 'down';
     return { steps: [{ do: 'scroll', direction: dir, to_end: true }], label: `scrolled to the ${m[1].toLowerCase()}`, browserOnly: false, aside: 'screen' };
   }
+  if ((m = /^scroll\s+(?:all\s+the\s+way|right)\s+(up|down)$/i.exec(t))) {
+    const dir = m[1].toLowerCase();
+    return { steps: [{ do: 'scroll', direction: dir, to_end: true }], label: `scrolled to the ${dir === 'up' ? 'top' : 'bottom'}`, browserOnly: false, aside: 'screen' };
+  }
+  // The PC's own volume, by its keys (2 % a press): whatever is in front.
+  if (!mac) {
+    const SOME = String.raw`(?:\s+(a\s+(?:little|tiny)(?:\s+bit)?|a\s+bit|a\s+lot|way|some|more))?`;
+    m = new RegExp(String.raw`^(?:(?:turn|put|bring)\s+(?:the\s+|my\s+)?(?:volume|sound|audio|music|it|this|that)\s+(?<a>up|down)|turn\s+(?<b>up|down)\s+(?:the\s+|my\s+)?(?:volume|sound|audio|music)|volume\s+(?<c>up|down)|(?:make\s+(?:it|this|that|the\s+(?:music|sound|video))\s+)(?<d>louder|quieter)|(?<e>louder|quieter))${SOME}$`, 'i').exec(t)
+      ?? new RegExp(String.raw`^(?:make\s+(?:it|this|that|the\s+(?:music|sound|video))\s+)?(a\s+(?:little|tiny)(?:\s+bit)?|a\s+bit|a\s+lot|way)\s+(?<e>louder|quieter)$`, 'i').exec(t);
+    if (m) {
+      const g = m.groups, up = /up|louder/i.test(g.a ?? g.b ?? g.c ?? g.d ?? g.e), much = [...m].slice(1).find((x) => /^(?:a\s|way)/i.test(x ?? '')) ?? '';
+      const presses = /lot|way/i.test(much) ? 10 : much ? 2 : 5;
+      return { steps: [{ do: 'key', key: up ? 'volumeup' : 'volumedown', times: presses }], label: `turned the volume ${up ? 'up' : 'down'}`, browserOnly: false };
+    }
+    if (/^mute\s+(?:the\s+|my\s+)?(?:computer|pc|laptop|volume|everything)$/i.test(t)) return key('volumemute', 'muted the computer');
+    if (/^(?:show|go\s+to)\s+(?:me\s+)?(?:the\s+|my\s+)?desktop$/i.test(t)) return key('win+d', 'showed the desktop');
+    if (/^(?:minimi[sz]e|hide)\s+(?:everything|all(?:\s+(?:of\s+)?(?:the\s+|my\s+)?windows)?|(?:all\s+)?(?:the\s+|my\s+)windows)$/i.test(t)) return key('win+m', 'minimised every window');
+  }
+  // Editing keys that mean the same everywhere. Not copy: "copy this" may be what's under the mouse.
+  if (/^select\s+(?:all(?:\s+(?:of\s+)?(?:it|this|that|the\s+text))?|everything)$/i.test(t)) return key('cmd+a', 'selected everything');
+  if (/^paste(?:\s+(?:it|that|this))?(?:\s+(?:here|in\s+here|in\s+there|there))?$/i.test(t)) return key('cmd+v', 'pasted');
+  if (/^redo(?:\s+(?:that|it|this))?$/i.test(t)) return key(mac ? 'cmd+shift+z' : 'ctrl+y', 'redid the last change');
   // Tabs, zoom, undo: one key chord.
   if ((m = /^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev|last)\s+tab$/i.exec(t))) {
     return /next/i.test(m[1]) ? key('ctrl+tab', 'went to the next tab') : key('ctrl+shift+tab', 'went to the previous tab');
@@ -312,7 +337,7 @@ export function instantCommand(text, { platform = process.platform, last = null,
   if (/^(?:play\s+)?(?:the\s+)?(?:previous|last)\s+(?:song|track|video|episode)$/i.test(t)) return media('previous', 'previous');
   if (new RegExp(`^(?:mute|unmute)\\s+(?:the\\s+|this\\s+)?(?:video|youtube|sound|audio)$`, 'i').test(t)) return media('mute', 'mute');
   if (/^(?:(?:make\s+(?:it|this|the\s+video)|put\s+(?:it|this|the\s+video)\s+(?:in|on))\s+)?(?:go\s+)?full\s*-?\s*screen(?:\s+(?:it|this|the\s+video|this\s+video))?$|^(?:exit|leave|close)\s+full\s*-?\s*screen$/i.test(t)) return media('fullscreen', 'full screen');
-  if (/^(?:skip|jump)\s+(?:ahead|forward)(?:\s+(?:10|ten)\s+seconds)?$|^fast[\s-]+forward$/i.test(t)) return media('ahead', 'ahead');
+  if (/^(?:skip|jump)\s+(?:ahead|forward)(?:\s+(?:10|ten)\s+seconds)?$|^(?:skip|jump)\s+(?:10|ten)\s+seconds(?:\s+(?:ahead|forward))?$|^fast[\s-]+forward$/i.test(t)) return media('ahead', 'ahead');
   if (/^(?:rewind|(?:skip|go|jump)\s+back(?:wards?)?\s+(?:10|ten)\s+seconds|skip\s+back(?:wards?)?)$/i.test(t)) return media('back', 'back');
   if ((m = /^zoom\s+(in|out)$/i.exec(t))) return key(m[1].toLowerCase() === 'in' ? 'cmd+=' : 'cmd+-', `zoomed ${m[1].toLowerCase()}`);
   if (/^(?:reset\s+(?:the\s+)?zoom|zoom\s+(?:reset|back(?:\s+to\s+normal)?|to\s+(?:100|a\s+hundred|one\s+hundred)(?:\s*%|\s+percent)?)|(?:normal|actual)\s+(?:zoom|size))$/i.test(t)) return key('cmd+0', 'reset the zoom');
@@ -361,8 +386,8 @@ export function instantCommand(text, { platform = process.platform, last = null,
   return null;
 }
 
-// The media keys Windows handles itself, whatever is in front: they type nothing and move nothing on screen.
-const SYSTEM_MEDIA_KEYS = new Set(['playpause', 'nexttrack', 'prevtrack']);
+// The media and volume keys Windows handles itself, whatever is in front: they type nothing and move nothing on screen.
+const SYSTEM_MEDIA_KEYS = new Set(['playpause', 'nexttrack', 'prevtrack', 'volumeup', 'volumedown', 'volumemute']);
 /**
  * Whether an instant command may run right now, beside the request that's running, instead of waiting its turn
  * behind it (2026-12-18 logs: 30 of 96 requests waited over 1.5 s to start, the worst 23.8 s; "pause" sat behind a
@@ -377,7 +402,7 @@ const SYSTEM_MEDIA_KEYS = new Set(['playpause', 'nexttrack', 'prevtrack']);
 export function asideOk(cmd, running) {
   if (!cmd || !running) return false;
   const keys = (cmd.steps ?? []).map((s) => (s.do === 'key' ? s.key : null));
-  if (cmd.media && keys.length === 1 && SYSTEM_MEDIA_KEYS.has(keys[0])) return true;
+  if (keys.length && keys.every((k) => SYSTEM_MEDIA_KEYS.has(k))) return true;
   if (running.command || running.acting) return false;
   if (cmd.media) return (cmd.steps ?? []).length <= 1; // a YouTube key, or nothing to press (already playing)
   return cmd.aside === 'screen';
