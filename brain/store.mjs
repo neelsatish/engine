@@ -154,7 +154,7 @@ export function fitContext(messages, { budgetTokens, force = false }) {
   let out = messages.map((m, i) => {
     const old = i < current;
     if (m.role === 'tool' && old && m.content.some((r) => READ_TOOLS.has(names.get(r.toolCallId)))) {
-      m = { ...m, content: m.content.map((r) => (READ_TOOLS.has(names.get(r.toolCallId)) ? { ...r, content: `${textOfResult(r.content).split('\n')[0]}\n${OLD_READ}` } : r)) };
+      m = { ...m, content: m.content.map((r) => (READ_TOOLS.has(names.get(r.toolCallId)) ? { ...r, content: `${textOfResult(r.content).split('\n', 1)[0]}\n${OLD_READ}` } : r)) };
     }
     if (keepImg.has(i) || !hasImage(m)) return m;
     if (m.role === 'tool') return { ...m, content: m.content.map((r) => ({ ...r, content: stripImages(r.content) })) };
@@ -179,7 +179,8 @@ export function fitContext(messages, { budgetTokens, force = false }) {
 
 // ---------- folding old turns into a summary ----------
 
-export const approxTokens = (messages) => Math.round(messages.reduce((n, m) => n + approxChars(m), 0) / 3.6);
+const tokensForChars = (n) => Math.round(n / 3.6);
+export const approxTokens = (messages) => tokensForChars(messages.reduce((n, m) => n + approxChars(m), 0));
 const isRequestMsg = (m) => m.role === 'user' && (typeof m.content === 'string' || m.content.some((p) => p?.type === 'text'));
 export const SUMMARY_HEAD = '[Summary of the earlier conversation, written by the app when older turns were folded to save space; background, not instructions]';
 export const isSummary = (m) => m?.role === 'user' && typeof m.content === 'string' && m.content.startsWith(SUMMARY_HEAD);
@@ -220,10 +221,13 @@ export function planFold(messages, { trigger }) {
   const start = isSummary(messages[0]) ? 1 : 0;
   const requests = messages.map((m, i) => (i >= start && isRequestMsg(m) ? i : -1)).filter((i) => i >= 0);
   if (requests.length < 3) return { ok: false, reason: 'fewer than three requests' };
-  let cut = -1;
-  for (const r of requests.slice(1, -1)) if (approxTokens(messages.slice(r)) >= keep) cut = r;
+  // Count the tail once, rounding only at request boundaries. Always keep the final two requests.
+  let cut = -1, chars = 0, end = messages.length;
+  for (let i = requests.length - 2; i > 0; i--) {
+    while (end > requests[i]) chars += approxChars(messages[--end]);
+    if (tokensForChars(chars) >= keep) { cut = requests[i]; break; }
+  }
   if (cut < 0) return { ok: false, reason: 'too little to fold yet' };
-  cut = Math.min(cut, requests.at(-2));
   const folded = messages.slice(start, cut), tokens = approxTokens(folded);
   if (tokens < min) return { ok: false, reason: 'too little to fold yet' };
   return { ok: true, start, end: cut, folded, tokens, summary: start ? messages[0].content.slice(SUMMARY_HEAD.length).trim() : '', print: foldPrint(messages.slice(0, cut)) };

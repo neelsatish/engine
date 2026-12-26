@@ -192,6 +192,16 @@ console.log('store tests: all passed');
   assert.match(JSON.stringify(prev), /"data":"p1"/, "the last request's screenshot is still there for a follow-up");
   const oldRead = f.find((m) => m.role === 'tool' && m.content[0].toolCallId === 'r1').content[0].content;
   assert.match(oldRead, /^Brave — Settings\n\[The full list of this window's controls was shown/, 'an old window read shrinks to its first line');
+  for (const [content, heading] of [
+    ['One line', 'One line'], ['\nHidden', ''], ['Title\r\nBody', 'Title\r'],
+    [[{ text: 'Bra' }, { text: 've\n' + 'control\n'.repeat(1000) }], 'Brave'],
+  ]) {
+    const pair = read('old');
+    pair[1].content[0].content = content;
+    const fitted = S5.fitContext([...pair, { role: 'user', content: 'next' }], { budgetTokens: 1e6 });
+    assert.equal(fitted[1].content[0].content, heading + oldRead.slice(oldRead.indexOf('\n')));
+    assert.equal(pair[1].content[0].content, content, 'the source read is intact');
+  }
   // The older part renders the same however many calls the current request makes: the cache prefix holds.
   const later = S5.fitContext([...msgs, ...shot('s5')], { budgetTokens: 1e6 });
   const upToQ2 = (x) => JSON.stringify(x.slice(0, x.findIndex((m) => m.content === 'q2') + 1));
@@ -331,6 +341,17 @@ console.log('store tests: all passed');
     assert.ok(left >= 9000 && left < 12_000, `about 9K is kept (${left})`);
     assert.equal(S8.foldWhen(left, 48_000, undefined), null, 'no second fold right after the first');
     assert.ok(trigger - left > 20_000, 'well over 20K of new turns before the next fold');
+  }
+  // A fractional keep threshold rounds the complete tail, never individual messages.
+  const mixed = Array.from({ length: 60 }, (_, i) => req(i, 8 + (i * 17) % 53)).flat();
+  mixed.splice(10, 0, { role: 'user', content: [{ type: 'image', data: 'abc' }] });
+  const starts = mixed.flatMap((m, i) => m.role === 'user' && typeof m.content === 'string' ? [i] : []);
+  for (const trigger of [101, 509, 1131, 2000, 4001, 12000]) {
+    const cut = starts.slice(1, -1).findLast((i) => S8.approxTokens(mixed.slice(i)) >= trigger / 4);
+    const ok = cut != null && S8.approxTokens(mixed.slice(0, cut)) >= trigger / 10;
+    const actual = S8.planFold(mixed, { trigger });
+    assert.equal(actual.ok, ok);
+    if (ok) assert.equal(actual.end, cut);
   }
   // The folded raw turns are archived next to their session, privately.
   const ses = S8.newSession('anthropic', 'claude-haiku-5-5');

@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
-import { createHash } from 'node:crypto';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
 import { SHOW_ME_REFUSAL } from './showme.mjs';
 import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
@@ -236,8 +235,8 @@ export async function fitImage(file) {
   await run('sips', ['-Z', '1568', file]);
   return size();
 }
-export const imageBlock = async (file, mediaType) => {
-  const data = (await fs.readFile(file)).toString('base64');
+export const imageBlock = async (file, mediaType, bytes) => {
+  const data = (bytes ?? await fs.readFile(file)).toString('base64');
   fs.unlink(file).catch(() => {});
   return { type: 'image', mediaType, data };
 };
@@ -609,14 +608,16 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     const what = res.window ? `the ${res.window.app} window${res.window.title ? ` "${res.window.title}"` : ''}` : 'the whole screen';
     const dims = lastShot?.unmapped ? ` (it doesn't line up with the window on screen, so don't point or click by its pixels; use visible words)` : size ? shotUnits(...size, scale) : '';
     const data = await fs.readFile(file).catch(() => null);
+    // Compare and send the same bytes. A failed first read still gets imageBlock's normal read.
+    const frame = data && frames.inspect({ key: res.window?.id ?? spec, turn, data, bounds: area });
     // Kept with the map: a later click from this picture, once it's out of date, is checked against a new one of the
     // same thing (relookStale) instead of being refused outright.
-    if (lastShot && !lastShot.unmapped && data) { lastShot.hash = createHash('sha256').update(data).digest('hex'); lastShot.target = res.window?.id != null ? `window:${res.window.id}` : t; }
-    if (data && frames.unchanged({ key: res.window?.id ?? spec, turn, data, bounds: area })) {
+    if (lastShot && !lastShot.unmapped && frame) { lastShot.hash = frame.hash; lastShot.target = res.window?.id != null ? `window:${res.window.id}` : t; }
+    if (frame?.same) {
       fs.unlink(file).catch(() => {});
       return `Screenshot of ${what}: exactly the same as your last screenshot of it in this request (nothing on it changed, not even a pixel), so it isn't sent again; that picture still shows it${dims}. If you just acted there, that step changed nothing on screen.`;
     }
-    return { content: [{ type: 'text', text: `Screenshot of ${what}${dims}.` }, await imageBlock(file, 'image/jpeg')] };
+    return { content: [{ type: 'text', text: `Screenshot of ${what}${dims}.` }, await imageBlock(file, 'image/jpeg', data)] };
   }
   // target: "screen", "front" (the window you're working in), an app name ("browser", "Safari", "Figma"),
   // or "window:<id>" from list_windows. Apps that are open but hidden or minimised are brought forward.
