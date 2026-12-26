@@ -2,19 +2,19 @@
 // (rig/voicerig.mjs). What must hold whatever gets faster: each thing said is done once, in order, before the take
 // has even ended when it's clear; and after Stop nothing that was waiting runs. Run: npm test
 import assert from 'node:assert/strict';
-import { startRig } from './rig/voicerig.mjs';
+import { SCREEN, startRig } from './rig/voicerig.mjs';
 
 if (process.platform === 'win32') { console.log('e2e-voice skipped (the stand-ins are shell scripts)'); process.exit(0); }
 
 const quick = { word: 120, every: 150, hears: 30, session: true };
-const did = (rig, since) => rig.actions(since).map((a) => [a.hands, a.hands === 'act' ? JSON.parse(a.args[0]).steps.map((s) => s.text ?? s.key ?? s.direction ?? s.do).join() : a.args[0]]);
+const did = (rig, since) => rig.actions(since).map((a) => [a.hands, a.hands === 'act' ? JSON.parse(a.args[0]).steps.map((s) => s.text ?? (s.id ? SCREEN.controls.find((c) => c.id === s.id).label : null) ?? s.key ?? s.direction ?? s.do).join() : a.args[0]]);
 const replies = {
-  'click the subscribe button': [['click "Subscribe"', 'done']],
+  'click the red subscribe button': [['click "Subscribe"', 'done']],
   'click subscribe': [['click "Subscribe"', 'done']],
   'click the settings link': [['click "Settings"', 'done']],
-  'actually click the reply button': [['wait 1.5', 'click "Reply"', 'done']],
+  'actually click the big reply button': [['wait 1.5', 'click "Reply"', 'done']],
   'no, click the settings link': [['click "Settings"', 'done']],
-  'click the reply button': [['wait 1.5', 'click "Reply"', 'done']],
+  'click the big reply button': [['wait 1.5', 'click "Reply"', 'done']],
 };
 const rig = await startRig({ replies, start: 150, first: 200, line: 20, config: { callGuard: false } });
 let n = 0;
@@ -34,7 +34,7 @@ try {
 
   // Said on a whim ("actually, …") and still running at the end of the take: it isn't taken for a change of mind and
   // stopped by its own words.
-  s = await said('actually click the reply button');
+  s = await said('actually click the big reply button');
   await rig.idle(++n);
   assert.equal(rig.events().filter((e) => e.kind === 'command').at(-1).outcome, 'done');
   assert.deepEqual(did(rig, s.began), [['act', 'wait'], ['act', 'Reply']]);
@@ -48,7 +48,7 @@ try {
   assert.deepEqual(did(rig, s.began), [['raise', 'window:2'], ['raise', 'window:1']]);
 
   // "No, the other one" while something runs: that stops, and this happens instead.
-  s = await said('click the reply button');
+  s = await said('click the big reply button');
   await rig.until(() => rig.actions(s.began).length, 5000, 'the first step');
   await said('no, click the settings link', { word: 100 });
   await rig.idle(n += 2);
@@ -59,17 +59,24 @@ try {
   await rig.idle(n += 2);
   assert.deepEqual(did(rig, s.began), [['open', 'Calculator'], ['act', 'Settings']]);
 
-  // Words worked out ahead that then grew ("click the subscribe" → "… button"): the look for the real words doesn't
+  // Words worked out ahead that then grew ("click the red subscribe" → "… button"): the look for the real words doesn't
   // start a process of its own (0.2.50 did: 0.6 s more).
-  s = await said('click the subscribe button', { word: 330, every: 400, hears: 120 });
+  s = await said('click the red subscribe button', { word: 330, every: 400, hears: 120 });
   await rig.idle(++n);
   assert.deepEqual(did(rig, s.began), [['act', 'Subscribe']]);
   const look = rig.events().filter((e) => e.kind === 'operator_look').at(-1);
   assert.ok(look.ahead != null || look.warm, `a process was ready for it: ${JSON.stringify(look)}`);
   assert.ok(rig.events().filter((e) => e.kind === 'command').at(-1).acted >= 0, 'when it first acted is in the log');
 
+  // Named exactly as the window lists it: clicked with no model asked.
+  const asked = rig.noted().filter((e) => e.words != null).length;
+  s = await said('click the subscribe button');
+  await rig.idle(++n);
+  assert.deepEqual(did(rig, s.began), [['act', 'Subscribe']]);
+  assert.equal(rig.noted().filter((e) => e.words != null).length, asked, 'the model was asked');
+
   // Stop with one running and one waiting: neither happens, and what's said next does.
-  s = await said('click the reply button');
+  s = await said('click the big reply button');
   await rig.until(() => rig.actions(s.began).length, 5000, 'the first step');
   await said('open Calculator');
   rig.send({ type: 'menu', id: 'stop', via: 'esc' });
@@ -81,7 +88,7 @@ try {
   assert.deepEqual(did(rig, s.began), [['raise', 'window:2']]);
 
   // "Stop", said while it works, counts as soon as the voice stops.
-  s = await said('click the reply button');
+  s = await said('click the big reply button');
   await rig.until(() => rig.actions(s.began).length, 5000, 'the first step');
   const t = await said('stop');
   await rig.idle(++n);

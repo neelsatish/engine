@@ -16,6 +16,7 @@ const CASES = [
   ['switch window', 'switch to Discord', {}, ['raise']],
   ['scroll', 'scroll down', {}, ['act']],
   ['click by name', 'click the subscribe button', { 'click the subscribe button': [['click "Subscribe"', 'done']] }, ['act']],
+  ['click, described', 'click the big red button', { 'click the big red button': [['click "Subscribe"', 'done']] }, ['act']],
   ['two steps with a new look', 'search for lofi beats and click the first one', { 'search for lofi beats and click the first one': [['fill "Search" "lofi beats"', 'key return'], ['click "Reply"', 'done']], 'search for lofi beats': [['fill "Search" "lofi beats"', 'key return', 'done']], 'click the first one': [['click "Reply"', 'done']] }, ['act', 'act', 'act']],
   ['two commands in one breath', 'open Calculator and then click the settings link', { 'click the settings link': [['click "Settings"', 'done']] }, ['open', 'act']],
 ];
