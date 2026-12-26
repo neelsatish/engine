@@ -30,7 +30,7 @@ export function fixName(text, name = 'Engine') {
   if (!t) return t;
   return t.replace(NAME_ANYWHERE, (w) => (/^engines?$/i.test(w) ? w : name)).replace(NAME_AND, (_, lead) => `${lead}${name}`).replace(NAME_LEAD, (_, lead) => `${lead}${name}`);
 }
-const COMMAND_VERBS = String.raw`open|close|delete|remove|snap|restore|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|kick|jump|continue|hold down|pin|unpin|capitali[sz]e|alt[- ]?tab|full ?screen|back to`;
+const COMMAND_VERBS = String.raw`open|close|delete|remove|snap|restore|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|kick|jump|continue|hold down|pin|unpin|capitali[sz]e|alt[- ]?tab|full ?screen|back to|volume (?:up|down)|louder|quieter`;
 const COMMAND_START = new RegExp(`^(?:${COMMAND_VERBS})\\b`, 'i');
 // Where one thing said ends and the next begins: a sentence end, a spoken "then", or "and" / a comma right before
 // another command ("open YouTube and play Beta Squad", "pause it, turn it up"): people chain commands without pausing.
@@ -61,7 +61,7 @@ export function isQuestion(text) {
 /** Is this a command to just do (open, click, play, search…), which gets no spoken reply? */
 export function isCommand(text) {
   const t = bare(text);
-  if (!t || words(t).length < 2 && !/^(?:pause|play|stop|mute|unmute|skip|refresh|reload|undo|redo)\b/i.test(t)) return false;
+  if (!t || words(t).length < 2 && !/^(?:louder|quieter|pause|play|stop|mute|unmute|skip|refresh|reload|undo|redo)\b/i.test(t)) return false;
   if (isQuestion(t)) return false;
   return COMMAND_START.test(t) || ASKING_TO.test(t) || NEXT_ONE.test(t);
 }
@@ -104,8 +104,8 @@ const GOES_ON = new Set(('and then or but to the a an in on with for of so becau
   + "don't not has have is was are want just than really very least separate actually i'm it's").split(' '));
 // Nor on the verb alone ("can you open", "bring me", "start typing"), except for the few that need nothing after them.
 const VERB_ONLY = new RegExp(`^(?:${COMMAND_VERBS})(?:\\s+(?:up|out|off|me|us|typing|opening|playing))*$`, 'i');
-const ENOUGH = /^(?:pause|play|stop|mute|unmute|skip|refresh|reload|undo|redo|continue|resume|copy|paste|save|like|dislike|subscribe|unsubscribe|full ?screen|alt[- ]?tab|scroll|zoom|minimi[sz]e|maximi[sz]e|restore|hide|exit|quit|log ?in|sign ?in|go (?:up|down))\b/i;
-const UNFINISHED = /^(?:go ahead|(?:switch|bring me|take me|put me) back|(?:make|turn|put|move|set) (?:it|me|this|that))$/i;
+const ENOUGH = /^(?:volume (?:up|down)|louder|quieter|pause|play|stop|mute|unmute|skip|refresh|reload|undo|redo|continue|resume|copy|paste|save|like|dislike|subscribe|unsubscribe|full ?screen|alt[- ]?tab|scroll|zoom|minimi[sz]e|maximi[sz]e|restore|hide|exit|quit|log ?in|sign ?in|go (?:up|down))\b/i;
+const UNFINISHED = /^(?:go ahead|scroll all(?: the(?: way)?)?|(?:switch|bring me|take me|put me) back|(?:make|turn|put|move|set) (?:it|me|this|that))$/i;
 const complete = (t) => {
   if (/[,;:-]\s*$/.test(String(t).trim())) return false;
   // "Open Calculator please" is the end of asking: what's in front of the please decides.
@@ -117,6 +117,9 @@ const complete = (t) => {
 // had already been still this long (no waiting for the mic tail and the closing read).
 export const STILL_MS = 850;
 export const STILL_AT_RELEASE_MS = 550;
+// A last word that read differently just now ("calc", "calculate") may still be being said: it gets this long after
+// the change, once, before the words count as still. The read right after the voice stops comes sooner than that.
+export const LAST_WORD_MS = 500;
 
 // The helper also says when the voice itself has stopped (quiet: a read that heard the silence after the last word), a
 // good half second before the words count as still. What only moves around the screen, and is easy to take back, goes
@@ -131,11 +134,12 @@ const FINAL_ONLY = /\b(?:delete|remove|send|post|buy|pay|order|submit|uninstall|
 export function eager(text) {
   const t = stripLead(plain(text));
   // One word is only enough when nothing could follow it ("play" may be going to be "play lofi beats").
-  if (words(t).length < 2 && !/^(?:pause|mute|unmute|refresh|reload)\b/i.test(t)) return false;
+  if (words(t).length < 2 && !/^(?:louder|quieter|pause|mute|unmute|refresh|reload)\b/i.test(t)) return false;
   // "Go back" may be going to be "go back to YouTube"; a closed tab comes back with ctrl+shift+t.
   const short = stripTail(t);
   if (/^go back$/i.test(short)) return false;
   if (/^close (?:(?:this|that|the|current) )*tab$/i.test(short)) return true;
+  if (/^(?:volume (?:up|down)|louder|quieter|(?:turn|make) .{1,20} (?:up|down|louder|quieter)|turn (?:up|down) .{1,20})(?: (?:a (?:little|tiny)(?: bit)?|a bit|a lot|way|some|more))?$/i.test(short)) return true;
   return EAGER.test(t) && !RISKY.test(t);
 }
 
@@ -162,12 +166,14 @@ function after(all, started) {
 // starts for real.
 export function createEarlyVoice({ start, preview = () => {}, enabled = () => true, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
   let take = null;
-  const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null, n: 0, quiet: false }; };
+  const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null, n: 0, quiet: false, last: '', lastAt: 0, waited: false }; };
   reset();
   const go = (p, all = [p]) => { take.started.push(...all); start(p); };
   // The words have been still: everything said so far that's a clear command and not started yet goes now.
   const settle = (onlyEager = false, over = false) => {
     if (!onlyEager) take.t = null;
+    const left = take.lastAt + LAST_WORD_MS - now();
+    if (!onlyEager && !over && !take.quiet && !take.waited && take.lastAt && left > 0) { take.waited = true; take.t = timer(() => settle(), left); return; }
     if (!enabled() || take.stopped) return;
     const parts = partsOf(take.text);
     for (let i = take.started.length; i < parts.length; i++) {
@@ -200,6 +206,9 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
       take.n = Math.max(n, take.n ?? 0);
       if (grew && take.t) { clear(take.t); take.t = null; }
       take.text = String(text ?? '');
+      const last = words(text).at(-1) ?? '';
+      if (grew) { take.lastAt = 0; take.waited = false; } else if (last !== take.last) take.lastAt = now();
+      take.last = last;
       if (grew || !take.at) take.at = now();
       const parts = doneParts(text);
       // Only parts that read the same in the last partial too: a recogniser still changing its mind waits.

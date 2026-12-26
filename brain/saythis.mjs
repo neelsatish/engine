@@ -17,7 +17,7 @@
 export const SAY = [
   { group: 'Scrolling', say: 'scroll down', also: ['scroll up a little', 'scroll down a lot', 'scroll down 3 times'], does: 'Scrolls the window in front.', where: 'any' },
   { group: 'Scrolling', say: 'scroll down a page', also: ['page up', 'scroll up half a page'], does: 'Scrolls by pages.', where: 'any' },
-  { group: 'Scrolling', say: 'scroll to the top', also: ['scroll to the bottom'], does: 'Goes to the start or the end of the page.', where: 'any' },
+  { group: 'Scrolling', say: 'scroll to the top', also: ['scroll to the bottom', 'scroll all the way down'], does: 'Goes to the start or the end of the page.', where: 'any' },
   { group: 'Scrolling', say: 'again', also: ['a little more', 'one more'], does: 'The last scroll once more, within 15 seconds of it.', where: 'any', needs: 'scroll' },
 
   { group: 'Apps and windows', say: 'open Spotify', also: ['open youtube.com', 'launch Notepad'], does: 'Opens an app or a site.', where: 'any' },
@@ -27,7 +27,9 @@ export const SAY = [
   { group: 'Apps and windows', say: 'snap this window left', also: ['snap it right', 'move it to my other monitor'], does: 'Moves the window in front.', where: 'any', win: true },
   { group: 'Apps and windows', say: 'maximize', also: ['minimize this window', 'restore this window'], does: 'Resizes the window in front.', where: 'any', win: true },
   { group: 'Apps and windows', say: 'zoom in', also: ['zoom out', 'reset the zoom'], does: 'Changes the zoom.', where: 'any' },
-  { group: 'Apps and windows', say: 'undo', also: ['undo that'], does: 'Undoes the last change in the app in front.', where: 'any' },
+  { group: 'Apps and windows', say: 'show the desktop', also: ['minimize everything'], does: 'Puts every window away.', where: 'any', win: true },
+  { group: 'Apps and windows', say: 'undo', also: ['undo that', 'redo'], does: 'Undoes the last change in the app in front, or does it again.', where: 'any' },
+  { group: 'Apps and windows', say: 'select all', also: ['paste', 'paste it here'], does: 'Selects everything in the app in front, or pastes.', where: 'any' },
   { group: 'Apps and windows', say: 'press control shift t', also: ['press escape', 'hit enter'], does: 'Presses those keys.', where: 'any' },
 
   { group: 'Clicking', say: 'click Sign in', also: ['tap Settings', 'select Downloads'], does: 'Clicks those words on screen.', where: 'any' },
@@ -44,6 +46,7 @@ export const SAY = [
   { group: 'Music and video', say: 'pause', also: ['play', 'resume the music', 'pause the video'], does: 'Pauses or plays what is playing. Pause never starts something by mistake.', where: 'any' },
   { group: 'Music and video', say: 'next song', also: ['previous song', 'skip this track'], does: 'Changes the track.', where: 'any' },
   { group: 'Music and video', say: 'what song is this', also: ["what's playing"], does: 'Says the title and the artist.', where: 'any', win: true },
+  { group: 'Music and video', say: 'volume up', also: ['turn it down a bit', 'louder', 'mute the computer'], does: "Changes the PC's volume.", where: 'any', win: true },
   { group: 'Music and video', say: 'mute the video', also: ['full screen', 'skip ahead', 'rewind'], does: 'Works the video on the page.', where: 'youtube' },
 
   { group: 'Engine', say: 'start dictating', also: ['stop dictating'], does: 'Types what you say where the cursor is. "New line" and "scratch that" work while it is on.', where: 'any', via: 'dictation' },

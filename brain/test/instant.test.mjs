@@ -259,3 +259,23 @@ for (const p of ['close this tab', 'open Spotify', 'press enter', 'undo', 'go ba
 }
 
 console.log('instant: ok');
+
+// The PC's volume, the desktop, and editing keys that mean the same everywhere.
+{
+  const keys = (p) => win(p)?.steps?.flatMap((s) => Array(s.times ?? 1).fill(s.key)) ?? null, times = (n, k) => Array(n).fill(k);
+  for (const [p, want] of [['volume up', times(5, 'volumeup')], ['Turn the volume down.', times(5, 'volumedown')], ['turn down the music', times(5, 'volumedown')], ['turn it up', times(5, 'volumeup')],
+    ['turn it down a little bit', times(2, 'volumedown')], ['turn the volume up a lot', times(10, 'volumeup')], ['louder', times(5, 'volumeup')], ['make it a bit quieter', times(2, 'volumedown')], ['make it way louder', times(10, 'volumeup')],
+    ['mute the computer', ['volumemute']], ['show me the desktop', ['win+d']], ['minimize everything', ['win+m']], ['minimise all my windows', ['win+m']],
+    ['redo that', ['ctrl+y']]]) assert.deepEqual(keys(p), want, p);
+  assert.equal(win('select all')?.needsGpu, undefined, 'not a click on the word "all"');
+  assert.equal(win('select all').label, 'selected everything');
+  assert.equal(win('paste it here').label, 'pasted');
+  assert.deepEqual(win('scroll all the way down').steps, [{ do: 'scroll', direction: 'down', to_end: true }]);
+  assert.equal(win('skip ten seconds').media, 'ahead');
+  for (const p of ['turn the volume to 50', 'turn it off', 'turn down the brightness', 'turn it up to eleven', 'turn down the invite', 'mute me', 'mute Discord', 'copy this', 'paste the link into Discord', 'go to the desktop folder',
+    'make this paragraph louder', 'volume', 'turn up the heating']) assert.equal(keys(p), null, p);
+  // Nothing on screen moves: the volume may change while something else runs.
+  assert.equal(asideOk(win('volume up'), { command: true, acting: true }), true);
+  assert.equal(asideOk(win('paste'), { command: false, acting: false }), false);
+}
+console.log('instant volume and editing ok');
