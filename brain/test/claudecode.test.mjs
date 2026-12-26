@@ -260,3 +260,26 @@ console.log('claudecode ok');
   process.off('warning', on);
   assert.deepEqual(seen, ['ENGINE_TEST_WARNING']);
 }
+
+// oneOff (the operator's looks): each call is a new conversation, and from the second on a process is already waiting.
+// The spare used to be tied to the finished conversation, so no later look ever took it.
+{
+  const { ClaudeCodeAgent: Agent, closeSpare: close } = await import('../claudecode.mjs');
+  let n = 0;
+  const query = () => {
+    const id = `one-${++n}`;
+    const g = (async function* () {
+      yield { type: 'system', subtype: 'init', session_id: id };
+      yield { type: 'assistant', message: { id, content: [{ type: 'text', text: 'done' }] } };
+      yield { type: 'result', subtype: 'success', is_error: false };
+    })();
+    return Object.assign(g, { interrupt: async () => {}, close() {} });
+  };
+  const warm = [];
+  for (let i = 0; i < 3; i++) {
+    const a = new Agent({ model: 'm', system: 'one-off', tools: [], maxTurns: 1, executable: 'x', env: {}, cwd: '/', keepWarm: true, oneOff: true, query, startup: async () => ({ query, close() {} }), onRateLimit() {}, onProcess: (p) => warm.push(p.warm) });
+    for await (const _ of a.prompt('look')) { /* run it */ }
+  }
+  close();
+  assert.deepEqual(warm, [false, true, true]);
+}

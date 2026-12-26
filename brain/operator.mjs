@@ -155,6 +155,29 @@ open "Discord"
 
 (That last reply stops without done: the channel list is only there on the next look.)`;
 
+/**
+ * A window's controls list cut to `max` characters, keeping what matters for these words: the window's own line, then
+ * lines that share a word with what was said, then things to click or fill, then plain text; written back in the
+ * list's own order with its own numbers. It used to be cut from the end, so on a busy page (a long YouTube or Discord
+ * list) the very button that was asked for could be the part left out.
+ */
+export function fitControls(controls, words, max = MAX_CONTROLS_CHARS) {
+  const all = String(controls ?? '');
+  if (all.length <= max) return all;
+  const want = splitWords(words).filter((w) => w.length > 2 && !STOP.has(w));
+  const lines = all.split('\n');
+  const score = (l, i) => {
+    if (i === 0) return 9;
+    const has = new Set(splitWords(l));
+    return Math.min(3, want.filter((w) => has.has(w)).length) * 2 + (/^\s*\d+\s+(?:button|link|tab|text field|field|menu|checkbox|combo|dropdown|list item|slider|radio)/i.test(l) ? 1 : 0);
+  };
+  const order = lines.map((l, i) => ({ i, l, s: score(l, i) })).sort((a, b) => b.s - a.s || a.i - b.i);
+  const keep = new Set();
+  let used = 0;
+  for (const { i, l } of order) { const n = Math.min(l.length, 300) + 1; if (used + n > max) continue; keep.add(i); used += n; }
+  return `${lines.filter((_, i) => keep.has(i)).map((l) => l.slice(0, 300)).join('\n')}\n… (${lines.length - keep.size} less likely ones left out)`;
+}
+
 /** What the operator sees for one look. */
 export function opContent({ user, words, controls, windows = null, caption, images, did = [], error = null, look = 1, recent = [], change = null, pointed = null }) {
   const parts = [];
@@ -165,7 +188,7 @@ export function opContent({ user, words, controls, windows = null, caption, imag
   if (look > 1) parts.push(`This is look ${look} of ${Math.max(look, OP_TURNS)}.`);
   if (pointed) parts.push(pointed);
   if (windows) parts.push(`Open windows, front first: ${windows}`);
-  if (controls) parts.push(`Front window's controls:\n${controls.length > MAX_CONTROLS_CHARS ? `${controls.slice(0, MAX_CONTROLS_CHARS)}\n…` : controls}`);
+  if (controls) parts.push(`Front window's controls:\n${fitControls(controls, words)}`);
   if (caption) parts.push(`(${caption})`);
   return [{ type: 'text', text: parts.join('\n\n') }, ...(images ?? [])];
 }
@@ -178,8 +201,13 @@ export function screenChanged(before, now) {
 }
 /** What changed since the look before, in a sentence for the next look; null when nothing visibly did (which says
  *  nothing: a media key or a scroll may change nothing that's listed). */
-export function changeNote(before, now) {
-  if (!screenChanged(before, now)) return null;
+export function changeNote(before, now, ran = []) {
+  if (!screenChanged(before, now)) {
+    // A click that did nothing is worth saying (LocalMaxxer's PC Maxxer does too), or it's written again.
+    const last = ran.at(-1);
+    if (last && /^(?:click|point|right)\b/.test(last) && before?.controls != null && now?.controls != null) return `The window lists the same things as before ${last}. If the picture shows no change either, that click did nothing: use another way, not the same one again.`;
+    return null;
+  }
   const a = before.front ? String(before.front).slice(0, 100) : null, b = now.front ? String(now.front).slice(0, 100) : null;
   if (a && b && a !== b) return `Since then the front window changed from "${a}" to "${b}".`;
   return `Since then the front window${b ? ` ("${b}")` : ''} shows something different.`;
@@ -273,7 +301,7 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     try {
       if (early) await early.attach(onText, signal);
       else {
-        const call = stream({ content: opContent({ user, words, did, error, look: n, recent, change: changeNote(before, seen), ...(seen ?? {}) }), onText, signal: signal ? AbortSignal.any([signal, quiet.signal]) : quiet.signal, onProcess: (p) => { proc = p; }, strong });
+        const call = stream({ content: opContent({ user, words, did, error, look: n, recent, change: changeNote(before, seen, lastRan), ...(seen ?? {}) }), onText, signal: signal ? AbortSignal.any([signal, quiet.signal]) : quiet.signal, onProcess: (p) => { proc = p; }, strong });
         // A stream that doesn't end on its signal must not hold the run either.
         await Promise.race([call, new Promise((_, no) => quiet.signal.addEventListener('abort', () => no(new Error('silent')), { once: true }))]);
       }

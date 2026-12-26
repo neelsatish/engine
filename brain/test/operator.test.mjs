@@ -356,3 +356,19 @@ console.log('operator switch ok');
   assert.deepEqual(parseOpLine('window restore').step, { do: 'window', how: 'restore' });
   console.log('operator window ok');
 }
+
+// Controls over the size limit: the ones that fit the words, then things to click, are kept, in the list's own order.
+{
+  const { fitControls, changeNote } = await import('../operator.mjs');
+  const lines = ['Opera: YouTube', ...Array.from({ length: 300 }, (_, i) => `${i + 1} text "Some long paragraph number ${i + 1}"`), '301 button "Subscribe"', '302 link "Shorts"'];
+  const all = lines.join('\n');
+  assert.equal(fitControls(all, 'click subscribe', 1e6), all, 'short enough: untouched');
+  const cut = fitControls(all, 'click subscribe', 1000);
+  assert.ok(cut.length < 1100);
+  assert.ok(cut.startsWith('Opera: YouTube\n'));
+  assert.ok(cut.indexOf('301 button') > 0 && cut.indexOf('302 link') > cut.indexOf('301 button'));
+  // A click after which nothing is different is said; a key or a scroll isn't.
+  const w = { front: 'A', controls: 'x' };
+  assert.match(changeNote(w, { ...w }, ['click "Save"']), /did nothing/);
+  assert.equal(changeNote(w, { ...w }, ['scroll down']), null);
+}

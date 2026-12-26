@@ -440,6 +440,7 @@ async function* claudeCodeLoop(messages, o) {
       // For the log: did a process started ahead take this, and how long until Claude Code said anything at all
       // (a cold start pays for the process, its config and the MCP handshake first).
       try { o.onProcess?.({ warm: warmUsed, ms: Date.now() - t0 }); } catch { /* a listener's fault never fails the run */ }
+      if (o.keepWarm && o.oneOff && !aborted) warmSpare(o);
     };
     try { for await (const message of q) { if (!seen) noteFirst(); channel.push({ kind: 'sdk', message }); } channel.push({ kind: 'end' }); }
     catch (error) {
@@ -520,7 +521,8 @@ export function resumeId(state, messages) {
 /**
  * prompt(content) → AgentStream, getMessages(), setSignal(). Options: model, system, priorMessages, tools, maxTurns,
  * thinking, signal, transformContext, executable, cwd, env, resume ({ sessionId, count, anchor } or null),
- * onResume(state), onRateLimit, onProcess({ warm, ms }) (once per run: a warm spare took it or not, and ms until
+ * oneOff (each call is its own conversation, streamOnce: with keepWarm the next one's process starts, fresh, as soon as
+ * this one answers), onResume(state), onRateLimit, onProcess({ warm, ms }) (once per run: a warm spare took it or not, and ms until
  * Claude Code's first message), query (test seam).
  */
 export class ClaudeCodeAgent {
@@ -563,7 +565,10 @@ export class ClaudeCodeAgent {
         this.resume = { sessionId, count: history.length, anchor: fingerprint(history.at(-1)) };
         o.onResume?.(this.resume);
       }
-      if (o.keepWarm) warmSpare(o, resumeId(this.resume, [...this.messages, { role: 'user', content: '' }]));
+      // oneOff: the next call is a new conversation, so its spare must not resume this one (it was never taken: every
+      // operator look after the first started cold). It was started as this one answered; this is for a run that didn't.
+      if (o.keepWarm && o.oneOff) warmSpare(o);
+      else if (o.keepWarm) warmSpare(o, resumeId(this.resume, [...this.messages, { role: 'user', content: '' }]));
     }
   }
 }

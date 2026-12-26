@@ -7,32 +7,41 @@
 // changing for a moment (they paused) or when they let go of the keys after a pause, without waiting for the closing read. The final words then carry only what's left. Questions
 // are never started early: they wait for the end, so a half-heard question is never answered.
 
+import { stripLead } from './phrase.mjs';
+
 const QUESTION_START = /^(?:what|what's|whats|why|how|when|where|who|whose|which|is|are|am|was|were|do|does|did|should|shall|have|has|had|will|won't|isn't|aren't|doesn't|don't|didn't|tell me|explain|any idea)\b/i;
 // "Can you open…", "could you click…": asks that are commands.
-const ASKING_TO = /^(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:open|close|click|press|play|pause|stop|search|go|scroll|type|like|subscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|write|send|make|create|save|download|upload|delete|remove|reply|post|share|follow|join|call|message|text|email|book|order|buy|check|look|read|draft|schedule|remind|zoom|enter|log)\b/i;
+const ASKING_TO = /^(?:can|could|would|will)\s+(?:you|we)\s+(?:(?:please|just|now|also|go ahead and|maybe|uh|um)[,\s]+)*(?:kick|bring|snap|restore|maximi[sz]e|full ?screen|capitali[sz]e|jump|hold down|take me|get me|open|close|click|press|play|pause|stop|search|go|scroll|type|like|subscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|write|send|make|create|save|download|upload|delete|remove|reply|post|share|follow|join|call|message|text|email|book|order|buy|check|look|read|draft|schedule|remind|zoom|enter|log)\b/i;
 // Said before the real words and not part of them: please/okay/so, fillers (uh, um), and a greeting with a name
 // ("Hi Anton." is how the recogniser often hears "Hi Engine.").
-const POLITE = /^(?:(?:please|hey engine|engine|okay|ok|so|now|and|also|just|alright|right|uh+|um+|er+|erm|hmm+|mm+|yeah|yep|well|actually)(?:[,.!\s]+|$)|(?:hi|hey|hello|yo)(?:\s+[\p{L}']+)?(?:[,.!]+\s*|\s+|$))+/iu;
+const POLITE = /^(?:(?:please|hey engine|engine|okay|ok|so|now|and|also|just|alright|right|uh+|um+|er+|erm|hmm+|mm+|yeah|yep|well|actually)(?:[,.!\s]+|$)|(?:hi|hey|hello|yo)(?:\s+(?!(?:can|could|let's|please|open|close|play|pause|click|switch|go|scroll|type|search)\b)[\p{L}']+)?(?:[,.!]+\s*|\s+|$))+/iu;
 // How the recogniser mishears "Engine" (Neel, 2026-12-18: "I say Engine and it picks it up as Enjin or Anjin
 // always"): spellings that are only ever the name, anywhere; "Anton" (a real name too) only where the name goes:
 // first word, or after hi/hey/hello/ok/okay/yo.
 const MISHEARD = String.raw`(?:en|an|in|un|ehn|ahn)-?(?:jin|jun|jen|jine|jyn|gin|gen|djin|dgin)e?s?|(?:en|an)\s(?:jin|jun|jen|gin)|engin|engen|ingine|enginee`;
 const NAME_ANYWHERE = new RegExp(String.raw`\b(?:${MISHEARD})\b`, 'giu');
+// "And Jin, play the video", "And Jen, can you…": how it most often hears the name (Dec 2026 transcripts). Only where a
+// sentence starts, and for the real names Jim, Jane and Jan only when talking to them ("And Jim, …", "And Jim can you").
+const NAME_AND = new RegExp(String.raw`(^|[.!?]\s+|\b(?:uh|um|hi|hey|hello|yeah|yes|ok|okay)[,\s]+)(?:and|an|en|in)\s+(?:(?:jin+|jen+|gin|jinn|jun)\b|(?:jim|jane|jan|j)\b(?=\s*,|\s+(?:can|could|would|please|what|how|do|open|play|close)\b))`, 'giu');
 const NAME_LEAD = new RegExp(String.raw`(^|[.!?]\s+|\b(?:hi|hey|hello|ok|okay|yo)[,\s]+)(?:anton|antonio|anjan)\b(?=[,.!?]|\s|$)`, 'giu');
 /** What the recogniser wrote, with its mishearings of "Engine" ("Enjin", "Anjin", "Hi Anton") put right. */
 export function fixName(text, name = 'Engine') {
   const t = String(text ?? '');
   if (!t) return t;
-  return t.replace(NAME_ANYWHERE, (w) => (/^engines?$/i.test(w) ? w : name)).replace(NAME_LEAD, (_, lead) => `${lead}${name}`);
+  return t.replace(NAME_ANYWHERE, (w) => (/^engines?$/i.test(w) ? w : name)).replace(NAME_AND, (_, lead) => `${lead}${name}`).replace(NAME_LEAD, (_, lead) => `${lead}${name}`);
 }
-const COMMAND_VERBS = String.raw`open|close|snap|restore|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|close`;
+const COMMAND_VERBS = String.raw`open|close|snap|restore|click|double[- ]click|right[- ]click|press|hit|tap|play|pause|resume|stop|search|google|look up|go|scroll|type|write|like|dislike|subscribe|unsubscribe|mute|unmute|skip|find|show|start|launch|switch|turn|set|fill|select|pick|choose|watch|put|add|move|drag|minimi[sz]e|maximi[sz]e|refresh|reload|copy|paste|save|download|zoom|enter|log ?in|sign ?in|navigate|bring|pull up|take|send|reply|post|share|follow|join|make|create|draft|schedule|remind|check|read|translate|summari[sz]e|clear|empty|rename|undo|redo|hide|exit|quit|kick|jump|continue|hold down|pin|unpin|capitali[sz]e|alt[- ]?tab|full ?screen|back to`;
 const COMMAND_START = new RegExp(`^(?:${COMMAND_VERBS})\\b`, 'i');
 // Where one thing said ends and the next begins: a sentence end, a spoken "then", or "and" / a comma right before
 // another command ("open YouTube and play Beta Squad", "pause it, turn it up"): people chain commands without pausing.
+// "Next tab", "previous song": commands with no verb.
+const NEXT_ONE = /^(?:the\s+)?(?:next|previous|last)\s+(?:tab|video|song|track|page|window|one|episode|slide)$/i;
 const NEXT_VERB = '(?:'+COMMAND_VERBS+')\\b';
-const SPLIT = new RegExp(String.raw`(?<=[.!?])\s+|\s*[,;]?\s+\b(?:and then|then|after that|and after that|afterwards|next)\b[,]?\s+|\s*,?\s+and\s+(?=${NEXT_VERB})|\s*,\s+(?=${NEXT_VERB})`, 'i');
+const SPLIT = new RegExp(String.raw`(?<=[.!?])\s+|\s*[,;]?\s+\b(?:and then|then|after that|and after that|afterwards|and next)\b[,]?\s+|\s*,\s+next\b,?\s+|\s*,?\s+and\s+(?=${NEXT_VERB})|\s*,\s+(?=${NEXT_VERB})`, 'i');
 
-const bare = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().replace(POLITE, '').trim();
+const plain = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().replace(POLITE, '').trim();
+// "Can you" stays for the question check (isQuestion reads ASKING_TO itself); the rest of the lead-in goes.
+const bare = (t) => { const p = plain(t); return /^(?:can|could|would|will)\s+you\b/i.test(p) || !p ? p : stripLead(p); };
 // What was said, split into the things said, minus parts that are only fillers or a greeting.
 const partsOf = (t) => String(t ?? '').split(SPLIT).map((p) => p?.trim()).filter((p) => p && bare(p));
 const words = (t) => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
@@ -50,7 +59,30 @@ export function isCommand(text) {
   const t = bare(text);
   if (!t || words(t).length < 2 && !/^(?:pause|play|stop|mute|unmute|skip|refresh|reload|undo|redo)\b/i.test(t)) return false;
   if (isQuestion(t)) return false;
-  return COMMAND_START.test(t) || ASKING_TO.test(t);
+  return COMMAND_START.test(t) || ASKING_TO.test(t) || NEXT_ONE.test(t);
+}
+
+/**
+ * Whether a whole take is something to do: a command by itself, or a few short sentences whose last clear one is ("Nah,
+ * you're all good. Switch back to YouTube now.", "Engine, listen to me. Click off the welcome screen."). A question
+ * anywhere, or a long story, isn't: the assistant reads those.
+ */
+export function hasCommand(text) {
+  if (isCommand(text)) return true;
+  const t = String(text ?? '').trim();
+  if (!t || t.length > 200) return false;
+  const parts = partsOf(t);
+  return parts.length > 1 && parts.length <= 5 && !parts.some(isQuestion) && parts.some(isCommand);
+}
+
+// Said right after a command and leaning on it: "this one as well", "the other tab", "yeah, but forward", "the stickman
+// stories one". Alone they name no action; next to what was just done they do.
+const LEANS = /\b(?:this|that|those|these|one|ones|other|another|same|again|instead|too|as well|more|less|here|there|first|second|third|last|next|left|right|forward|back|higher|lower)\b/i;
+const CHAT = /\b(?:let me|know|think|guess|mean|said|told|thank|thanks|sorry|hello|hi|hey|nice|good|great|cool|awesome|fantastic|perfect|fine|funny|love|hate|lol|haha|bye|joking|worked|works|looks?|is|are|was|were|am|i'm|it's|that's|he's|she's|they're|you're|i|he|she|they|we|you)\b/i;
+/** A short follow-up to the command just done (the caller checks that there was one, moments ago). */
+export function isFollowUp(text) {
+  const t = plain(text), n = words(t).length;
+  return n > 1 && n <= 7 && !isQuestion(t) && LEANS.test(t) && !CHAT.test(t);
 }
 
 /** The finished parts of what's been said so far: every piece but the last, which may still be growing. */
@@ -70,6 +102,20 @@ const complete = (t) => { const w = words(t); return w.length > 0 && !GOES_ON.ha
 // had already been still this long (no waiting for the mic tail and the closing read).
 export const STILL_MS = 850;
 export const STILL_AT_RELEASE_MS = 550;
+
+// The helper also says when the voice itself has stopped (quiet: a read that heard the silence after the last word), a
+// good half second before the words count as still. What only moves around the screen, and is easy to take back, goes
+// then. Not what may still be getting its words (type, search, say…), nor closing, sending or anything else that's
+// awkward to undo: those wait for STILL_MS as before.
+const EAGER = /^(?:open|switch|go|back to|scroll|pause|mute|unmute|resume|skip|show|click|press|tap|zoom|minimi[sz]e|maximi[sz]e|restore|snap|bring|pull up|focus|full ?screen|next|previous|refresh|reload|play|start|launch|alt[- ]?tab|take me|select)\b/i;
+const RISKY = /\b(?:close|delete|remove|send|post|buy|pay|order|submit|uninstall|shut ?down|restart|enter|return|sign out|log ?out|ban|kick|block|call|leave|end|quit|exit|discard|erase|clear|empty|type|write|search|say|message)\b/i;
+/** Whether a command may go the moment they fall quiet. */
+export function eager(text) {
+  const t = stripLead(plain(text));
+  // One word is only enough when nothing could follow it ("play" may be going to be "play lofi beats").
+  if (words(t).length < 2 && !/^(?:pause|mute|unmute|refresh|reload)\b/i.test(t)) return false;
+  return EAGER.test(t) && !RISKY.test(t);
+}
 
 // What's left of the final words once the words already started are taken off the front; null when they don't match.
 function after(all, started) {
@@ -93,12 +139,12 @@ function after(all, started) {
 // starts for real.
 export function createEarlyVoice({ start, preview = () => {}, enabled = () => true, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
   let take = null;
-  const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null, n: 0 }; };
+  const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null, n: 0, quiet: false }; };
   reset();
   const go = (p) => { take.started.push(p); start(p); };
   // The words have been still: everything said so far that's a clear command and not started yet goes now.
-  const settle = () => {
-    take.t = null;
+  const settle = (onlyEager = false) => {
+    if (!onlyEager) take.t = null;
     if (!enabled() || take.stopped) return;
     const parts = partsOf(take.text);
     for (let i = take.started.length; i < parts.length; i++) {
@@ -108,12 +154,14 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
       if (isQuestion(parts[i])) { take.stopped = true; return; }
       if (!isCommand(parts[i])) return;
       if (last && !complete(parts[i])) return;
+      if (onlyEager && !eager(parts[i])) return;
       go(parts[i]);
     }
   };
   return {
     listening: reset,
-    partial(text) {
+    // quiet: the voice has stopped, and these words were read after it did.
+    partial(text, { quiet = false } = {}) {
       if (!enabled() || take.stopped) return;
       // "Still" means no new words: a re-read that only swaps words the recogniser had guessed (it does that a lot)
       // doesn't restart the wait, or a command would never start while they're talking.
@@ -134,7 +182,9 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
       }
       take.prev = parts;
       if (take.stopped) return;
-      if (!take.t) take.t = timer(settle, STILL_MS);
+      take.quiet = quiet;
+      if (!take.t) take.t = timer(() => settle(), STILL_MS);
+      if (quiet) { settle(true); if (take.stopped) return; }
       // The part still being said: worked out ahead (not run) once it reads as a whole command.
       const all = partsOf(take.text);
       const tail = all.length > take.started.length ? all[all.length - 1] : null;
@@ -143,7 +193,7 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
     // Keys let go: if the words had already stopped changing, start what's left now instead of after the closing read.
     released() {
       if (!take.text || take.stopped) return;
-      if (now() - take.at >= STILL_AT_RELEASE_MS) { if (take.t) clear(take.t); settle(); }
+      if (take.quiet || now() - take.at >= STILL_AT_RELEASE_MS) { if (take.t) clear(take.t); settle(); }
     },
     final(text) {
       const started = take.started;

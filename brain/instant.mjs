@@ -35,6 +35,8 @@
 // "scroll down to the pricing"), returns null and goes to the model as before. The commands run through the same
 // tools (and so the same safety checks and the Allow File Edits & Commands switch) as a model's calls would.
 
+import { stripLead, stripTail } from './phrase.mjs';
+
 export const REPEAT_MS = 15_000;
 const DEFAULT_NOTCHES = 5;
 const MAX_NOTCHES = 30;
@@ -50,7 +52,6 @@ const STEPS = /\b(and|then|after|before|until|while|if|so)\b|[,;:!?]/i;
 const TASKY = /\b(and|then|in|into|on|onto|to|with|for|from|at|about|after|before|until|so|that|which|if|while|when)\b|[,;:!?]/i;
 const ARTICLE = /^(a|an|the|my|some|this|that|these|those|his|her|their|our|your|new)\b/i;
 const OPEN_NAME = /^[\w .'&+~/-]+$/;
-const POLITE = /^(?:(?:please|hey engine|engine|okay|ok|can you|could you|would you|will you|just)[,\s]+)+/i;
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const num = (w) => (w == null ? null : /^\d+$/.test(w) ? Number(w) : NUM[w.toLowerCase()] ?? null);
 
@@ -131,10 +132,7 @@ export function mediaState(controls) {
 
 /** The words as a person said them, without politeness, punctuation at the end or extra spaces. */
 export function cleanPhrase(text) {
-  let t = String(text ?? '').replace(/\s+/g, ' ').trim();
-  t = t.replace(/[.!?…]+$/, '').trim();
-  t = t.replace(POLITE, '').replace(/[,\s]+please$/i, '').trim();
-  return t.replace(/[.!?…]+$/, '').trim();
+  return stripTail(stripLead(text));
 }
 
 const MODS = { ctrl: 'ctrl', control: 'ctrl', cmd: 'cmd', command: 'cmd', alt: 'alt', option: 'alt', opt: 'alt', shift: 'shift', win: 'win', windows: 'win' };
@@ -283,14 +281,17 @@ export function instantCommand(text, { platform = process.platform, last = null,
   // Another open window, by words from its app or title: raised by the helper with no model call (2026-12-18 logs:
   // 4 of 13 operator runs were only a switch, 2.8 to 4.8 s each; the raise itself takes 175 ms). Which window is
   // decided when it runs (operator.mjs pickWindow, every word needed); no such window: the model takes it as before.
-  // Not "go to X" or "go back to X": those are as often a page or a place inside an app.
+  // "Go back to X" too (Neel says it for windows all the time): a page or a place inside an app matches no window by
+  // every word, so it still goes to the operator. Not a bare "go to X", which is more often a page.
   if (!mac) {
-    const SWITCH = /^(?:(?:switch|change|swap|flip|jump)(?:\s+(?:back|over))?\s+to|go\s+(?:back\s+|over\s+)?to(?=\s.*\b(?:window|app)$)|bring\s+up|pull\s+up|focus(?:\s+on)?)\s+(.+)$/i;
+    const SWITCH = /^(?:(?:switch|change|swap|flip|jump|alt[\s-]*tab|take|bring|get|put)(?:\s+me)?(?:\s+(?:back|over))?\s+(?:to|in|into)|go\s+back\s+to|go\s+(?:over\s+)?to(?=\s.*\b(?:window|app)$)|back\s+to|bring\s+up|pull\s+up|focus(?:\s+on)?)\s+(.+)$/i;
     const FRONT = /^bring\s+(.+?)\s+(?:up|forward|(?:back\s+)?to\s+the\s+front|into\s+focus)$/i;
     const named = (SWITCH.exec(t) ?? FRONT.exec(t))?.[1]?.trim();
     if (named && named.length <= MAX_OPEN_CHARS && !STEPS.test(named) && OPEN_NAME.test(named)
       && !/^(?:it|that|this|them|there|here|one|something|anything|everything|me|the\s+other\s+one|that\s+one|this\s+one)$/i.test(named)
-      && !/\b(?:mode|tab|tabs|page|account|profile|user|model|voice|language|theme|view|channel|server|chat|conversation|thread|branch|line|slide|sheet|cell|section|chapter|step|track|song|video|episode)\b/i.test(named.replace(/\s+(?:window|app)$/i, ''))) {
+      && !/\b(?:mode|tab|tabs|page|account|profile|user|model|voice|language|theme|view|channel|server|chat|conversation|thread|branch|line|slide|sheet|cell|section|chapter|step|track|song|video|episode)\b/i.test(named.replace(/\s+(?:window|app)$/i, ''))
+      // "Go back to the inbox", "back to the menu": a place in the app that's open.
+      && !(/\bback\s+to\b/i.test(t) && /\b(?:inbox|home|homepage|start|menu|settings|list|search|results|beginning|top|bottom|desktop|normal|work|sleep|bed|school|before)\b/i.test(named))) {
       return { switchTo: named, label: `switched to ${named.replace(/^(?:the|my)\s+/i, '')}`, browserOnly: false, aside: 'screen' };
     }
   }
