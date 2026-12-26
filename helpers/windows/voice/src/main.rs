@@ -166,6 +166,10 @@ const FINAL_TIMEOUT: f64 = 30.0;
 const READ_EVERY: f64 = 0.8;
 const READ_FASTEST: f64 = 0.35;
 
+// Once the voice has been quiet this long, the take is read at once instead of at the next turn, and those words go out
+// marked `quiet`: the app starts a clear command on them, about a second before the take itself ends.
+const QUIET_READ: f64 = 0.25;
+
 fn read_every(cost: f64) -> f64 {
     (cost * 2.0).clamp(READ_FASTEST, READ_EVERY)
 }
@@ -258,6 +262,9 @@ struct Voice {
     read_at: f64,
     /// How long the last live read took (read_every).
     read_cost: f64,
+    // When the last finished live read of this take began, and the voice whose end was already told (its voice_at).
+    read_done: f64,
+    quiet_told: f64,
     read_len: usize,
     // How much of the take had come in when its words last changed.
     heard_len: usize,
@@ -321,6 +328,8 @@ impl Voice {
             reading: false,
             read_at: 0.0,
             read_cost: 0.2,
+            read_done: f64::MIN,
+            quiet_told: f64::MIN,
             read_len: 0,
             heard_len: 0,
             tail_until: None,
@@ -510,6 +519,8 @@ impl Voice {
         self.reading = false;
         self.read_len = 0;
         self.heard_len = 0;
+        self.read_done = f64::MIN;
+        self.quiet_told = f64::MIN;
         // Start the mic now so the first word isn't lost (a shortcut cancels it a moment later).
         if self.engine.is_some() && keys::mic_allowed() {
             self.start_audio();
@@ -569,11 +580,13 @@ impl Voice {
     // While listening: re-read the whole take now and then, for live text and pause detection.
     fn maybe_read(&mut self, now: f64) {
         let Some(engine) = &self.engine else { return };
-        if !self.spoke || self.reading || now - self.read_at < read_every(self.read_cost) {
+        // The voice just stopped and no read has heard that yet: this one doesn't wait its turn.
+        let fell_quiet = self.voice_at > self.listen_at && now - self.voice_at >= QUIET_READ && self.read_at < self.voice_at + QUIET_READ;
+        if !self.spoke || self.reading || (!fell_quiet && now - self.read_at < read_every(self.read_cost)) {
             return;
         }
         let audio = self.buf.lock().unwrap().clone();
-        if audio.len() < RATE as usize / 2 || audio.len() < self.read_len + RATE as usize * 3 / 10 {
+        if audio.len() < RATE as usize / 2 || audio.len() < self.read_len + RATE as usize * if fell_quiet { 1 } else { 3 } / 10 {
             return;
         }
         self.read_at = now;
@@ -596,7 +609,17 @@ impl Voice {
         if self.source.is_none() {
             return self.finalize();
         }
+        // A live read already heard everything up to the silence after the last word: there is nothing to add, so no
+        // tail and no closing read (0.4 s on every take in Neel's logs).
+        if self.read_covers_all() {
+            return self.finalize();
+        }
         self.tail_until = Some(self.now() + TAIL);
+    }
+
+    /// Whether the last finished live read began well after the voice stopped, and none has been heard since.
+    fn read_covers_all(&self) -> bool {
+        !self.best.is_empty() && self.voice_at > self.listen_at && self.read_done >= self.voice_at + QUIET_READ
     }
 
     // Mic off, then one last read of the whole take; its result ends the session.
@@ -616,11 +639,13 @@ impl Voice {
         if !last {
             self.reading = false;
             self.read_cost = (self.now() - self.read_at).max(0.0);
+            self.read_done = self.read_at;
         }
         // A take started by the wake phrase: the phrase itself isn't part of what was said.
         let text = if self.woke && !text.is_empty() { self.wake.match_rest(&text).unwrap_or_else(|| wake::dropping(self.wake_words, &text)) } else { text };
         // A closing read that came back empty keeps whatever the live reads heard.
-        if !text.is_empty() && text != self.best {
+        let changed = !text.is_empty() && text != self.best;
+        if changed {
             if words(&text) != words(&self.best) {
                 self.heard_at = self.now();
                 if !last {
@@ -628,9 +653,18 @@ impl Voice {
                 }
             }
             self.best = text;
-            if !matches!(self.phase, Phase::Idle | Phase::Armed) {
-                emit(json!({ "type": "partial", "text": self.best }));
+        }
+        // Told once each time they stop talking, with the words even when they haven't changed since the last read.
+        let quiet = !last && self.quiet_told != self.voice_at && self.read_covers_all();
+        if quiet {
+            self.quiet_told = self.voice_at;
+        }
+        if (changed || quiet) && !matches!(self.phase, Phase::Idle | Phase::Armed) {
+            let mut msg = json!({ "type": "partial", "text": self.best });
+            if quiet {
+                msg["quiet"] = true.into();
             }
+            emit(msg);
         }
         if last && self.phase == Phase::Finishing {
             self.finalize();
@@ -893,6 +927,8 @@ impl Voice {
         self.reading = false;
         self.read_len = 0;
         self.heard_len = 0;
+        self.read_done = f64::MIN;
+        self.quiet_told = f64::MIN;
         self.best.clear();
         self.blocked = false;
         self.show_listening("session", now);
@@ -1030,6 +1066,8 @@ impl Voice {
         self.reading = false;
         self.read_len = 0;
         self.heard_len = 0;
+        self.read_done = f64::MIN;
+        self.quiet_told = f64::MIN;
         self.best = rest;
         self.show_listening("wake", now);
     }
@@ -1260,6 +1298,39 @@ mod tests {
         // And it's ready to go again.
         v.toggle();
         assert_eq!(v.phase, Phase::HandsFree);
+        let _ = std::fs::remove_file(wav);
+    }
+
+    #[test]
+    fn falling_quiet_is_read_at_once_and_ends_the_take_without_a_closing_read() {
+        let (mut v, jobs, wav) = voice();
+        v.toggle();
+        v.on_level(0.5);
+        v.stop_audio();
+        *v.buf.lock().unwrap() = vec![0.0; RATE as usize * 2];
+        let now = v.now();
+        v.listen_at = now - 3.0;
+        // Still talking, and read a moment ago: no read, and the one that ends now doesn't cover the end.
+        v.voice_at = now - 0.1;
+        v.read_at = now - 0.2;
+        v.maybe_read(now);
+        assert!(jobs.try_recv().is_err());
+        v.on_text(v.take, "open".into(), false);
+        assert!(!v.read_covers_all());
+        // Quiet now: read straight away, though the last read was a moment ago.
+        v.voice_at = now - QUIET_READ - 0.01;
+        v.read_at = now - 0.3;
+        v.maybe_read(now);
+        assert!(jobs.try_recv().is_ok(), "the silence is read without waiting for the next turn");
+        v.on_text(v.take, "open Discord".into(), false);
+        assert!(v.read_covers_all());
+        assert_eq!(v.quiet_told, v.voice_at, "told once for this silence");
+        v.finish();
+        assert_eq!(v.phase, Phase::Idle, "no tail, no closing read");
+        assert_eq!(v.best, "open Discord");
+        assert!(jobs.try_recv().is_err());
+        v.toggle();
+        assert!(!v.read_covers_all(), "a new take starts over");
         let _ = std::fs::remove_file(wav);
     }
 

@@ -333,7 +333,7 @@ fn handle_voice(app: &AppHandle, msg: Value) {
         // (brain/voicecmd.mjs).
         Some("partial") => {
             to_overlays(app, &ui);
-            to_sidecar(app, &json!({ "type": "voice_partial", "text": msg.get("text") }));
+            to_sidecar(app, &json!({ "type": "voice_partial", "text": msg.get("text"), "quiet": msg.get("quiet") }));
         }
         Some("final") => {
             to_overlays(app, &ui);

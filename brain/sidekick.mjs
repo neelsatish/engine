@@ -59,7 +59,7 @@ import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
-import { createEarlyVoice, fixName, isCommand, sameWords } from './voicecmd.mjs';
+import { createEarlyVoice, fixName, hasCommand, isCommand, isFollowUp, sameWords } from './voicecmd.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, wantsLook } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
@@ -2030,7 +2030,10 @@ async function pointedNow(words, { bullet = '' } = {}) {
 }
 // The last few commands done without the assistant (instant or operator) and what was done for each, for the
 // operator's next look: it has no conversation, so "again", "close it" and "the other one" had nothing to go on.
-const RECENT_MS = 5 * 60_000, RECENT_MAX = 3;
+const RECENT_MS = 10 * 60_000, RECENT_MAX = 6;
+// A few words that only make sense after a command ("this one as well") are taken as one this soon after it.
+const FOLLOW_MS = 45_000;
+const followsUp = (text) => Date.now() - (recentCommands.at(-1)?.at ?? 0) < FOLLOW_MS && isFollowUp(text);
 let recentCommands = [];
 function noteCommand(words, did) {
   recentCommands = [...recentCommands, { words: String(words).split('\n')[0].slice(0, 120), did: String(did).slice(0, 160), at: Date.now() }].slice(-RECENT_MAX);
@@ -2045,7 +2048,7 @@ let ahead = null;
 function dropAhead() { ahead?.abort(); ahead = null; }
 // Words still growing ("click the", "click the play", "click the play button") would each start a look and a model
 // call: only once they've held for AHEAD_SETTLE_MS does one start.
-const AHEAD_SETTLE_MS = 300;
+const AHEAD_SETTLE_MS = 200;
 let aheadTimer = null;
 function speculate(words) {
   clearTimeout(aheadTimer);
@@ -2057,6 +2060,9 @@ function speculateNow(words) {
   // the window or screenshot that request is acting on.
   if (busy || !isCommand(words) || wantsAgent(words)) return;
   if (ahead && sameWords(ahead.words, words) && !ahead.failed) return;
+  // Runs instantly with no model ("open Discord"), whatever is in front: nothing to work out.
+  const now = instantCommand(words);
+  if (now && (now.open || now.window || now.media || (now.steps && !now.needsGpu && !now.browserOnly))) return;
   dropAhead();
   logLine('operator_ahead', { chars: words.length });
   ahead = createAhead({
@@ -2087,7 +2093,8 @@ async function googleFront() {
 }
 async function runOperatorLane(text) {
   if (operatorOff()) return false;
-  if (!isCommand(text.split('\n')[0]) || wantsAgent(text)) return false;
+  const said = text.split('\n')[0];
+  if (!(hasCommand(said) || followsUp(said)) || wantsAgent(text)) return false;
   // A Google Doc or Sheet in front, with Google connected: the assistant edits it through the API (google.mjs), which
   // reads the whole page and writes exactly, where clicks and typing in its canvas often miss.
   if (await googleFront()) { logLine('operator_skip', { why: 'google' }); return false; }
@@ -2192,7 +2199,7 @@ async function promptNow(text, image = null, note = '', byVoice = false, news = 
   const hatchOff = () => { if (hatching) { hatching = false; ui({ kind: 'agents', e: { type: 'hatch_off' } }); } };
   // Silent commands (Neel, 2026-12-17): "open…", "click…", "play…" are just done, with nothing spoken; a question
   // still gets its answer out loud (voicecmd.mjs).
-  const silent = !showOnly && !news && !String(text).startsWith('(') && isCommand(String(text).split('\n')[0]);
+  const silent = !showOnly && !news && !String(text).startsWith('(') && hasCommand(String(text).split('\n')[0]);
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
   const voice = VOICE_ON() && !silent ? speech.start() : (silent || speech.stop(), null);
   if (voice) holdSession(true); // a listening session mustn't hear Engine's own voice
@@ -3113,7 +3120,7 @@ function onVoice(m) {
   // voice stops. What's said then runs after it, unless it's a stop or a change of mind (onTalked).
   else if (m.type === 'voice_state' && m.state === 'listening') { sessionTake = false; early.listening(); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); }
   else if (m.type === 'voice_session') onSession(m.on === true);
-  else if (m.type === 'voice_partial' && typeof m.text === 'string') { if (!dictation) early.partial(fixName(m.text)); } // dictated words are typed, never started as commands
+  else if (m.type === 'voice_partial' && typeof m.text === 'string') { if (!dictation) early.partial(fixName(m.text), { quiet: m.quiet === true }); } // dictated words are typed, never started as commands
   else if (m.type === 'voice_state' && m.state === 'processing') { frontSoon = { at: Date.now(), p: whereNow() }; early.released(); }
   else if (m.type === 'voice' && m.text?.trim()) {
     m = { ...m, text: fixName(m.text) }; // "Enjin", "Anjin", "Hi Anton": the recogniser's ways of hearing "Engine"
