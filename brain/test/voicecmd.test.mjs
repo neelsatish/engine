@@ -138,6 +138,22 @@ console.log('voicecmd neel takes ok');
   assert.equal(ran.length, 1, 'however often it changes its mind');
 }
 for (const p of ['volume up', 'turn it down a bit', 'okay louder', 'turn up the music', 'make it quieter please']) assert.equal(eager(p), true, p);
+{ // Quiet after a finished sentence: 0.3 s more, unless it's something to write or it can't be taken back.
+  const after = (text, more = null) => {
+    let t = 0; const timers = [], ran = [];
+    const v = createEarlyVoice({ start: (x) => ran.push([t, x]), now: () => t, timer: (f, ms) => { const h = { f, at: t + ms }; timers.push(h); return h; }, clear: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); } });
+    const to = (end) => { for (; t < end; t += 10) for (const h of [...timers]) if (h.at <= t) { timers.splice(timers.indexOf(h), 1); h.f(); } };
+    v.listening(); v.partial(text.replace(/\.$/, '')); to(200); v.partial(text, { quiet: true });
+    if (more) { to(400); v.partial(more); }
+    to(800); return ran;
+  };
+  assert.deepEqual(after('Search for lofi beats.').map((x) => x[1]), ['Search for lofi beats.']);
+  assert.ok(after('Search for lofi beats.')[0][0] <= 510);
+  assert.deepEqual(after('Search for lofi beats'), [], 'not the end of a sentence');
+  assert.deepEqual(after('Type hello there.'), []);
+  assert.deepEqual(after('Delete this file.'), []);
+  assert.deepEqual(after('Search for lofi.', 'Search for lofi beats to'), [], 'they went on');
+}
 console.log('voicecmd swaps ok');
 
 // "Engine" as the recogniser hears it.

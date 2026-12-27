@@ -120,6 +120,10 @@ export const STILL_AT_RELEASE_MS = 550;
 // A last word that read differently just now ("calc", "calculate") may still be being said: it gets this long after
 // the change, once, before the words count as still. The read right after the voice stops comes sooner than that.
 export const LAST_WORD_MS = 500;
+// Quiet, and the words read as a finished sentence: what isn't eager ("search for lofi beats", "close this window")
+// waits this long more instead of STILL_MS. Not words to be written or sent, which often come with pauses in them.
+export const SENTENCE_MS = 300;
+const DICTATED = /\b(?:type|write|say|tell|message|text|dictate|note|draft|email|remind|ask|create|make|add)\b/i;
 
 // The helper also says when the voice itself has stopped (quiet: a read that heard the silence after the last word), a
 // good half second before the words count as still. What only moves around the screen, and is easy to take back, goes
@@ -224,7 +228,11 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
       if (take.stopped) return;
       take.quiet = quiet;
       if (!take.t) take.t = timer(() => settle(), STILL_MS);
-      if (quiet) { settle(true); if (take.stopped) return; }
+      if (quiet) {
+        settle(true);
+        if (take.stopped) return;
+        if (/[.!?]["')\]]*$/.test(take.text.trim()) && !DICTATED.test(take.text)) { if (take.t) clear(take.t); take.t = timer(() => settle(), SENTENCE_MS); }
+      }
       // The part still being said: worked out ahead (not run) once it reads as a whole command.
       const all = partsOf(take.text);
       const tail = all.length > take.started.length ? all[all.length - 1] : null;

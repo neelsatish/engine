@@ -63,11 +63,12 @@ export async function startRig({ brain = process.env.RIG_BRAIN || path.resolve(H
 
   /**
    * Says something. word: ms per word. every: how often the helper reads while they talk. hears: ms a read takes.
-   * quiet: the helper reads once more 0.25 s after the voice stops and says so (0.2.50 on). session: continuous
+   * quiet: the helper reads once more when the voice stops and says so (0.2.50 on): from 0.1 s after it and told at
+   * 0.2 s at the soonest, or without headStart from 0.25 s after it (before 0.2.54). session: continuous
    * mode, which ends a take 0.9 s after the voice; else the talk keys, let go `release` ms after it.
    * Resolves { began, ended } (when the first word started and the last one ended) once the final words are sent.
    */
-  async function speak(text, { word = 330, every = 400, hears = 120, quiet = true, session = false, release = 400 } = {}) {
+  async function speak(text, { word = 330, every = 400, hears = 120, quiet = true, headStart = true, session = false, release = 400 } = {}) {
     const words = text.split(' '), began = Date.now(), ended = began + words.length * word;
     const at = (t) => wait(Math.max(0, t - Date.now()));
     send({ type: 'voice_state', state: 'listening', ...(session ? { mode: 'session' } : {}) });
@@ -75,8 +76,9 @@ export async function startRig({ brain = process.env.RIG_BRAIN || path.resolve(H
     const partial = (t, extra = {}) => { if (t && (t !== told || extra.quiet)) { told = t; send({ type: 'voice_partial', text: t, ...extra }); } };
     for (let t = began + every; t < ended; t += every) { await at(t + hears); partial(words.slice(0, Math.floor((t - began) / word)).join(' ')); }
     const stops = ended + (session ? 900 : release);
-    const covered = quiet && stops >= ended + 250;
-    if (covered) { await at(ended + 250 + hears); partial(text, { quiet: true }); }
+    const heard = ended + (headStart ? Math.max(200, 100 + hears) : 250 + hears);
+    const covered = quiet && stops >= heard;
+    if (covered) { await at(heard); partial(text, { quiet: true }); }
     else { await at(ended + hears); partial(text); }
     await at(stops);
     send({ type: 'voice_state', state: 'processing' });
