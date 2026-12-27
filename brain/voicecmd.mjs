@@ -105,7 +105,7 @@ const GOES_ON = new Set(('and then or but to the a an in on with for of so becau
 // Nor on the verb alone ("can you open", "bring me", "start typing"), except for the few that need nothing after them.
 const VERB_ONLY = new RegExp(`^(?:${COMMAND_VERBS})(?:\\s+(?:up|out|off|me|us|typing|opening|playing))*$`, 'i');
 const ENOUGH = /^(?:volume (?:up|down)|louder|quieter|pause|play|stop|mute|unmute|skip|refresh|reload|undo|redo|continue|resume|copy|paste|save|like|dislike|subscribe|unsubscribe|full ?screen|alt[- ]?tab|scroll|zoom|minimi[sz]e|maximi[sz]e|restore|hide|exit|quit|log ?in|sign ?in|go (?:up|down))\b/i;
-const UNFINISHED = /^(?:go ahead|scroll all(?: the(?: way)?)?|(?:switch|bring me|take me|put me) back|(?:make|turn|put|move|set) (?:it|me|this|that))$/i;
+const UNFINISHED = /\bthe (?:first|second|third|fourth|fifth|next|previous|last|other)$|^(?:go ahead|scroll all(?: the(?: way)?)?|(?:switch|bring me|take me|put me) back|(?:make|turn|put|move|set) (?:it|me|this|that))$/i;
 const complete = (t) => {
   if (/[,;:-]\s*$/.test(String(t).trim())) return false;
   // "Open Calculator please" is the end of asking: what's in front of the please decides.

@@ -151,6 +151,8 @@ for (const p of ['volume up', 'turn it down a bit', 'okay louder', 'turn up the 
   assert.ok(after('Search for lofi beats.')[0][0] <= 510);
   assert.deepEqual(after('Search for lofi beats'), [], 'not the end of a sentence');
   assert.deepEqual(after('Type hello there.'), []);
+  assert.deepEqual(after('Open the third.'), [], 'the third what');
+  assert.equal(after('Open the third tab.').length, 1);
   assert.deepEqual(after('Delete this file.'), []);
   assert.deepEqual(after('Search for lofi.', 'Search for lofi beats to'), [], 'they went on');
 }
