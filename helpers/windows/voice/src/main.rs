@@ -85,18 +85,25 @@ fn load_model(dir: &Path) -> Result<ParakeetTDT, String> {
     let threads = thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(2).clamp(1, 8);
     let t0 = Instant::now();
     let env = parakeet_rs::ort::init().with_name("engine-voice").build().map_err(|e| e.to_string())?;
-    let config = ExecutionConfig::new().with_environment(env).with_intra_threads(threads);
-    let mut asr = ParakeetTDT::from_pretrained(dir, Some(config)).map_err(|e| e.to_string())?;
+    let config = ExecutionConfig::new().with_environment(env);
+    // The part that runs once per word piece is tiny: spread over the cores it spends its time waiting for them. One
+    // thread for it took a third off each read (111 to 77 ms on 1.4 s of speech, 4 cores).
+    let mut asr = ParakeetTDT::from_pretrained_with_joint_config(dir, Some(config.clone().with_intra_threads(threads)), Some(config.with_intra_threads(1))).map_err(|e| e.to_string())?;
     // One short warm-up run, so the first real request doesn't pay for ONNX Runtime's setup.
     let _ = asr.transcribe_samples(vec![0.0; RATE as usize / 2], RATE, 1, None);
     log(&format!("model ready in {:.1}s ({threads} threads)", t0.elapsed().as_secs_f64()));
     Ok(asr)
 }
 
-fn transcribe(asr: &mut ParakeetTDT, audio: Vec<f32>) -> String {
+/// Silence put after what's read. Sound that stops dead makes the model guess at more: it wrote "scroll down and" and
+/// "pause the video and" for speech cut soon after its last word, and never with this after it.
+const PAD: usize = RATE as usize / 10;
+
+fn transcribe(asr: &mut ParakeetTDT, mut audio: Vec<f32>) -> String {
     if audio.len() < RATE as usize / 5 {
         return String::new();
     }
+    audio.resize(audio.len() + PAD, 0.0);
     match asr.transcribe_samples(audio, RATE, 1, None) {
         Ok(r) => r.text.split_whitespace().collect::<Vec<_>>().join(" "),
         Err(e) => {
@@ -166,9 +173,19 @@ const FINAL_TIMEOUT: f64 = 30.0;
 const READ_EVERY: f64 = 0.8;
 const READ_FASTEST: f64 = 0.35;
 
-// Once the voice has been quiet this long, the take is read at once instead of at the next turn, and those words go out
-// marked `quiet`: the app starts a clear command on them, about a second before the take itself ends.
+// Once the voice has been quiet this long, the take is read at once instead of at the next turn, so the words are ready
+// by the time the quiet is long enough to mean something (quiet_tells). Read this soon they come out as they do later
+// (120 spoken commands: 111 the same as with all the sound, 108 when it was read at 0.25 s without PAD).
+const HEAD_START: f64 = 0.1;
+// And once more at this point, for a soft last word the first one was too early for: the take ends on this one.
 const QUIET_READ: f64 = 0.25;
+
+/// How long the quiet lasts before the words go out marked `quiet`: the app starts a clear command on them, about a
+/// second before the take itself ends. Sooner when they read as a finished sentence: all of 120 whole commands did, and
+/// half of the ones cut off in the middle.
+fn quiet_tells(text: &str) -> f64 {
+    if pause_ends(text) == SENTENCE_ENDS { 0.2 } else { 0.35 }
+}
 
 fn read_every(cost: f64) -> f64 {
     (cost * 2.0).clamp(READ_FASTEST, READ_EVERY)
@@ -265,6 +282,7 @@ struct Voice {
     // When the last finished live read of this take began, and the voice whose end was already told (its voice_at).
     read_done: f64,
     quiet_told: f64,
+    quiet_words: String,
     read_len: usize,
     // How much of the take had come in when its words last changed.
     heard_len: usize,
@@ -330,6 +348,7 @@ impl Voice {
             read_cost: 0.2,
             read_done: f64::MIN,
             quiet_told: f64::MIN,
+            quiet_words: String::new(),
             read_len: 0,
             heard_len: 0,
             tail_until: None,
@@ -579,9 +598,12 @@ impl Voice {
 
     // While listening: re-read the whole take now and then, for live text and pause detection.
     fn maybe_read(&mut self, now: f64) {
+        if self.quiet_due(now) {
+            self.tell_quiet();
+        }
         let Some(engine) = &self.engine else { return };
         // The voice just stopped and no read has heard that yet: this one doesn't wait its turn.
-        let fell_quiet = self.voice_at > self.listen_at && now - self.voice_at >= QUIET_READ && self.read_at < self.voice_at + QUIET_READ;
+        let fell_quiet = self.voice_at > self.listen_at && [HEAD_START, QUIET_READ].iter().any(|d| now - self.voice_at >= *d && self.read_at < self.voice_at + d);
         if !self.spoke || self.reading || (!fell_quiet && now - self.read_at < read_every(self.read_cost)) {
             return;
         }
@@ -619,7 +641,21 @@ impl Voice {
 
     /// Whether the last finished live read began well after the voice stopped, and none has been heard since.
     fn read_covers_all(&self) -> bool {
-        !self.best.is_empty() && self.voice_at > self.listen_at && self.read_done >= self.voice_at + QUIET_READ
+        self.read_since(QUIET_READ)
+    }
+    fn read_since(&self, quiet: f64) -> bool {
+        !self.best.is_empty() && self.voice_at > self.listen_at && self.read_done >= self.voice_at + quiet
+    }
+
+    /// Whether to say now that they stopped talking: once for each time they do, and again if the second read changed
+    /// the words.
+    fn quiet_due(&self, now: f64) -> bool {
+        self.read_since(HEAD_START) && now - self.voice_at >= quiet_tells(&self.best) && (self.quiet_told != self.voice_at || self.quiet_words != words(&self.best))
+    }
+    fn tell_quiet(&mut self) {
+        self.quiet_told = self.voice_at;
+        self.quiet_words = words(&self.best);
+        emit(json!({ "type": "partial", "text": self.best, "quiet": true }));
     }
 
     // Mic off, then one last read of the whole take; its result ends the session.
@@ -654,17 +690,12 @@ impl Voice {
             }
             self.best = text;
         }
-        // Told once each time they stop talking, with the words even when they haven't changed since the last read.
-        let quiet = !last && self.quiet_told != self.voice_at && self.read_covers_all();
-        if quiet {
-            self.quiet_told = self.voice_at;
-        }
-        if (changed || quiet) && !matches!(self.phase, Phase::Idle | Phase::Armed) {
-            let mut msg = json!({ "type": "partial", "text": self.best });
-            if quiet {
-                msg["quiet"] = true.into();
+        if !matches!(self.phase, Phase::Idle | Phase::Armed) {
+            if !last && self.quiet_due(self.now()) {
+                self.tell_quiet();
+            } else if changed {
+                emit(json!({ "type": "partial", "text": self.best }));
             }
-            emit(msg);
         }
         if last && self.phase == Phase::Finishing {
             self.finalize();
@@ -1311,20 +1342,40 @@ mod tests {
         let now = v.now();
         v.listen_at = now - 3.0;
         // Still talking, and read a moment ago: no read, and the one that ends now doesn't cover the end.
-        v.voice_at = now - 0.1;
+        v.voice_at = now - 0.05;
         v.read_at = now - 0.2;
         v.maybe_read(now);
         assert!(jobs.try_recv().is_err());
         v.on_text(v.take, "open".into(), false);
         assert!(!v.read_covers_all());
-        // Quiet now: read straight away, though the last read was a moment ago.
-        v.voice_at = now - QUIET_READ - 0.01;
+        // Quiet for a moment: read straight away, though the last read was a moment ago. The words aren't told yet.
+        v.voice_at = now - HEAD_START - 0.01;
         v.read_at = now - 0.3;
         v.maybe_read(now);
         assert!(jobs.try_recv().is_ok(), "the silence is read without waiting for the next turn");
+        v.on_text(v.take, "Open Discord.".into(), false);
+        let told = v.quiet_told;
+        assert!(!v.quiet_due(v.voice_at + 0.19), "the quiet is still short");
+        assert!(v.quiet_due(v.voice_at + 0.2), "long enough for a finished sentence");
+        v.maybe_read(v.voice_at + 0.21);
+        assert!(told != v.voice_at && v.quiet_told == v.voice_at, "told");
+        assert!(!v.quiet_due(v.voice_at + 0.3), "once for this silence");
+        assert!(jobs.try_recv().is_err());
+        assert!(!v.read_covers_all(), "a soft last word may be missing");
+        // Read again a little later. The same words aren't told again; other ones are.
+        let later = v.voice_at + QUIET_READ + 0.01;
+        v.buf.lock().unwrap().extend(vec![0.0; RATE as usize / 5]);
+        v.maybe_read(later);
+        assert!(jobs.try_recv().is_ok(), "the second read");
+        v.read_done = v.read_at;
+        assert!(!v.quiet_due(later + 0.1));
+        v.best = "Open Discord Canary.".into();
+        assert!(v.quiet_due(later + 0.1));
         v.on_text(v.take, "open Discord".into(), false);
         assert!(v.read_covers_all());
-        assert_eq!(v.quiet_told, v.voice_at, "told once for this silence");
+        // Words that stop in the middle wait longer.
+        assert!(quiet_tells("Open Discord and.") > quiet_tells("Open Discord."));
+        assert!(quiet_tells("Switch to") > quiet_tells("Open Discord."));
         v.finish();
         assert_eq!(v.phase, Phase::Idle, "no tail, no closing read");
         assert_eq!(v.best, "open Discord");

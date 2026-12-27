@@ -2,8 +2,9 @@
 // voice helper, Claude Code and the hands helper (test/rig/voicerig.mjs). The stand-ins take fixed times (Claude Code
 // 700 ms to start and 600 ms to its first word), so this compares Engine's own part between two revisions. It is not
 // the time on a real PC. Minus: done before they finished talking.
-//   node bench/wordstoaction.mjs [-n 5] [--brain <another revision's brain folder>] [--no-quiet] [--session] [--json]
-// --no-quiet: the voice helper before 0.2.50, which didn't read again when the voice stopped.
+//   node bench/wordstoaction.mjs [-n 5] [--brain <another revision's brain folder>] [--no-quiet] [--no-head-start] [--session] [--json]
+// --no-quiet: the voice helper before 0.2.50, which didn't read again when the voice stopped. --no-head-start: the one
+// before 0.2.54, which read 0.25 s after it.
 import path from 'node:path';
 import { startRig } from '../test/rig/voicerig.mjs';
 
@@ -15,6 +16,7 @@ const CASES = [
   ['open an app, politely', 'can you open up Calculator for me please', { 'can you open up Calculator for me please': [['open "Calculator"', 'done']] }, ['open']],
   ['switch window', 'switch to Discord', {}, ['raise']],
   ['scroll', 'scroll down', {}, ['act']],
+  ['close a tab', 'close this tab', {}, ['act']],
   ['click by name', 'click the subscribe button', { 'click the subscribe button': [['click "Subscribe"', 'done']] }, ['act']],
   ['click, described', 'click the big red button', { 'click the big red button': [['click "Subscribe"', 'done']] }, ['act']],
   ['two steps with a new look', 'search for lofi beats and click the first one', { 'search for lofi beats and click the first one': [['fill "Search" "lofi beats"', 'key return'], ['click "Reply"', 'done']], 'search for lofi beats': [['fill "Search" "lofi beats"', 'key return', 'done']], 'click the first one': [['click "Reply"', 'done']] }, ['act', 'act', 'act']],
@@ -27,7 +29,7 @@ for (const [name, said, replies, want] of CASES) {
     const rig = await startRig({ replies, ...(val('--brain') ? { brain: path.resolve(val('--brain')) } : {}) });
     try {
       await rig.wait(1500); // Engine has been running for a while
-      const s = await rig.speak(said, { quiet: !has('--no-quiet'), session: has('--session') });
+      const s = await rig.speak(said, { quiet: !has('--no-quiet'), headStart: !has('--no-head-start'), session: has('--session') });
       const did = await rig.until(() => { const a = rig.actions(s.began); return a.length >= want.length && a; }, 15_000, `"${said}"`);
       const kinds = did.map((a) => a.hands);
       if (want.some((w, k) => kinds[k] !== w)) throw new Error(`"${said}" did ${kinds}, not ${want}`);
