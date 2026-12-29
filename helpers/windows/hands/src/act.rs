@@ -21,8 +21,10 @@ fn ms(n: u64) {
 
 // ---------- input ----------
 
-fn send(inputs: &[INPUT]) {
-    unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+mod delivery;
+
+fn send(inputs: &[INPUT]) -> u32 {
+    unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) }
 }
 fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     // Games read the scan code, not the virtual key: send both.
@@ -33,14 +35,18 @@ fn mouse_input(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
     INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: data as _, dwFlags: flags, ..Default::default() } } }
 }
 
-pub fn press_combo(mods: u8, vk: u16) {
+fn chord(mods: u8, vk: u16) -> Vec<INPUT> {
     let mod_keys: Vec<u16> = [(crate::logic::MOD_CTRL, 0x11), (crate::logic::MOD_SHIFT, 0x10), (crate::logic::MOD_ALT, 0x12), (crate::logic::MOD_WIN, 0x5B)].iter().filter(|m| mods & m.0 != 0).map(|m| m.1).collect();
     let ext = if is_extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
     let mut seq: Vec<INPUT> = mod_keys.iter().map(|&m| key_input(m, 0, KEYBD_EVENT_FLAGS(0))).collect();
     seq.push(key_input(vk, 0, ext));
     seq.push(key_input(vk, 0, ext | KEYEVENTF_KEYUP));
     seq.extend(mod_keys.iter().rev().map(|&m| key_input(m, 0, KEYEVENTF_KEYUP)));
-    send(&seq);
+    seq
+}
+
+pub fn press_combo(mods: u8, vk: u16) {
+    send(&chord(mods, vk));
     ms(50);
 }
 
@@ -1267,6 +1273,9 @@ pub fn act(arg: &str) -> ! {
     let controls = if needs_controls(&dos) { walk(&w) } else { vec![] };
     let mut c = Ctx { controls, w, target, done: vec![], i: 0, clicked_spot: false, switched: false, lead };
     progress(json!({ "ev": "start", "window": win_info(&c.w), "steps": steps.len() }));
+    if plan.get("verify_input") == Some(&Value::Bool(true)) {
+        delivery::run(&mut c, &steps);
+    }
     let early = react_waits(&dos);
     let mut sig_before: Option<String> = None;
     for (i, s) in steps.iter().enumerate() {

@@ -406,3 +406,14 @@ console.log('operator switch ok');
   assert.deepEqual([r.outcome, ran, m.seen.length], ['done', ['click #11', 'click "Kick"'], 1]);
   console.log('operator sure click ok');
 }
+
+// Stop during a screen read must also prevent the next provider request.
+{
+  const ctl = new AbortController();
+  const r = await runOperator({
+    look: async () => { ctl.abort(); return null; }, signal: ctl.signal,
+    stream: () => assert.fail('no stream after Stop'), run: () => assert.fail('no tool after Stop'),
+    createLineRunner, user: 'Test', words: 'click the blue button',
+  });
+  assert.equal(r.outcome, 'stopped');
+}

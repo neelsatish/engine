@@ -1,6 +1,6 @@
 // Acting while they talk, and silent commands (voicecmd.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { createEarlyVoice, doneParts, eager, fixName, isCommand, isQuestion } from '../voicecmd.mjs';
+import { createEarlyVoice, doneParts, eager, fixName, isCommand, isQuestion, previewDelay } from '../voicecmd.mjs';
 
 // Commands are just done; questions get an answer.
 for (const t of ['open YouTube', 'Like this video.', 'can you open Spotify', 'play the first video', 'scroll down', 'pause', 'Search for cats on YouTube']) assert.ok(isCommand(t), t);
@@ -166,3 +166,9 @@ console.log('voicecmd swaps ok');
   assert.equal(isCommand(fixName('Enjun, can you unmute me?')), true);
 }
 console.log('voicecmd name ok');
+
+// Preview timing does not authorize a click. Keep the ordinary delay for
+// ambiguous or consequential commands, even if the last word is "button".
+for (const t of ['click the big', 'click the big red', 'tap on the small blue']) assert.equal(previewDelay(t), null);
+for (const t of ['click the big red button', 'Tap the settings link.']) assert.equal(previewDelay(t), 100);
+for (const t of ['click Red', 'click the send button', 'click the delete button', 'search for blue']) assert.equal(previewDelay(t), 200);
