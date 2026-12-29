@@ -305,6 +305,7 @@ export async function runOperator({ look, stream, run, createLineRunner, signal,
     const early = n === 1 ? ahead : null;
     const tSeen = Date.now();
     const seen = early ? null : await look({ settle: did.length > 0 || !!error });
+    if (signal?.aborted) return { outcome: 'stopped', did, error, looks: n - 1, first };
     const seenMs = early ? null : Date.now() - tSeen;
     const sure = n === 1 && !early ? sureClick(words, seen?.controls) : null;
     const steps = []; // the steps this look ran, in order

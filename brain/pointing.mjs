@@ -47,6 +47,19 @@ export function parseSipsSize(out) {
 
 export const sameBounds = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1);
 
+// Only the last UI read of this look, immediately after settling. Windows
+// marks every window of the foreground process, so require a unique match.
+export function settledFront(sample, windows, turn, now = performance.now()) {
+  const w = sample?.read?.window;
+  if (!Array.isArray(sample?.read?.controls) || !Number.isSafeInteger(w?.id) || !w.id || !w.app || !Array.isArray(w.bounds) || w.bounds.length !== 4) return null;
+  const age = now - sample.at;
+  if (sample.turn !== turn || !(age >= 0 && age <= 120) || !Array.isArray(windows)) return null;
+  const f = windows[0];
+  if (!f?.frontApp || windows.slice(1).some((v) => v?.frontApp) || f.id !== w.id || f.app !== w.app || f.title !== w.title) return null;
+  if (!Array.isArray(f.bounds) || f.bounds.length !== 4 || !w.bounds.every((v, i) => Number.isFinite(v) && v === f.bounds[i])) return null;
+  return sample.read;
+}
+
 const same = (a, b) => a.role === b.role && (a.label ?? '').trim() === (b.label ?? '').trim();
 
 // read_window ids are list positions, so after the page changes the same id can be another control.

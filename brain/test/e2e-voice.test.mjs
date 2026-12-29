@@ -61,9 +61,11 @@ try {
 
   // Words worked out ahead that then grew ("click the red subscribe" → "… button"): the look for the real words doesn't
   // start a process of its own (0.2.50 did: 0.6 s more).
+  const mark = rig.noted().length;
   s = await said('click the red subscribe button', { word: 330, every: 400, hears: 120 });
   await rig.idle(++n);
   assert.deepEqual(did(rig, s.began), [['act', 'Subscribe']]);
+  assert.ok(!rig.noted().slice(mark).some((x) => x.words === 'click the red'), 'no request for an unfinished description');
   const look = rig.events().filter((e) => e.kind === 'operator_look').at(-1);
   assert.ok(look.ahead != null || look.warm, `a process was ready for it: ${JSON.stringify(look)}`);
   assert.ok(rig.events().filter((e) => e.kind === 'command').at(-1).acted >= 0, 'when it first acted is in the log');

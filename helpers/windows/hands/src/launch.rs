@@ -159,6 +159,19 @@ pub fn open(target: &str) -> serde_json::Value {
     if t.is_empty() {
         return json!({ "ok": false, "error": "nothing to open" });
     }
+    // Calculator on Windows 10/11 has a system launcher even without a .lnk.
+    // Never search PATH for the alias or accept arguments from a spoken name.
+    if t.eq_ignore_ascii_case("Calculator") {
+        use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+        let mut buf = [0u16; 260];
+        let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+        if n > 0 && n < buf.len() {
+            let exe = PathBuf::from(String::from_utf16_lossy(&buf[..n])).join("calc.exe");
+            if exe.is_file() && shell_open(&exe.to_string_lossy()).is_ok() {
+                return json!({ "ok": true, "how": "system" });
+            }
+        }
+    }
     let direct = shell_open(t);
     if direct.is_ok() {
         return json!({ "ok": true, "how": "direct" });

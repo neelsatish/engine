@@ -258,6 +258,11 @@ export function instantCommand(text, { platform = process.platform, last = null,
   }
   // The PC's own volume, by its keys (2 % a press): whatever is in front.
   if (!mac) {
+    // Exactly one Windows volume key. App volume, percentages and compound requests stay out.
+    if (platform === 'win32' && (m = /^turn (?:the )?system volume (up|down) one notch$/i.exec(t))) {
+      const dir = m[1].toLowerCase();
+      return key('volume' + dir, 'turned the system volume ' + dir + ' one notch');
+    }
     const SOME = String.raw`(?:\s+(a\s+(?:little|tiny)(?:\s+bit)?|a\s+bit|a\s+lot|way|some|more))?`;
     m = new RegExp(String.raw`^(?:(?:turn|put|bring)\s+(?:the\s+|my\s+)?(?:volume|sound|audio|music|it|this|that)\s+(?<a>up|down)|turn\s+(?<b>up|down)\s+(?:the\s+|my\s+)?(?:volume|sound|audio|music)|volume\s+(?<c>up|down)|(?:make\s+(?:it|this|that|the\s+(?:music|sound|video))\s+)(?<d>louder|quieter)|(?<e>louder|quieter))${SOME}$`, 'i').exec(t)
       ?? new RegExp(String.raw`^(?:make\s+(?:it|this|that|the\s+(?:music|sound|video))\s+)?(a\s+(?:little|tiny)(?:\s+bit)?|a\s+bit|a\s+lot|way)\s+(?<e>louder|quieter)$`, 'i').exec(t);
@@ -406,4 +411,20 @@ export function asideOk(cmd, running) {
   if (running.command || running.acting) return false;
   if (cmd.media) return (cmd.steps ?? []).length <= 1; // a YouTube key, or nothing to press (already playing)
   return cmd.aside === 'screen';
+}
+
+// When the result is uncertain, even one automatic replay could duplicate a paste.
+export function deliveryOutcome(error, signal, receipt) {
+  if (signal?.aborted || error?.cancelled || receipt?.status === 'stopped') return 'stopped';
+  if (error?.partial || error?.done?.length || error?.uncertain) return 'unverified';
+  if (receipt?.status === 'not_sent' && receipt.inserted === 0) return 'not_sent';
+  if (receipt && (receipt.status !== 'verified' || !Number.isSafeInteger(receipt.requested)
+      || receipt.requested <= 0 || receipt.inserted !== receipt.requested)) return 'unverified';
+  return null;
+}
+
+export function checkInput(steps) {
+  return steps?.length > 0 && steps.every(s =>
+    (s.do === 'key' && !s.hold && !s.times && /^(cmd\+[av]|page(up|down))$/.test(s.key)) ||
+    (s.do === 'scroll' && !s.to_end && /^(up|down)$/.test(s.direction)));
 }

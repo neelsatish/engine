@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
-import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { parseSipsSize, readProblem, rematch, sameBounds, settledFront, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
 import { SHOW_ME_REFUSAL } from './showme.mjs';
 import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, resolveTargets, wholeLines } from './draw.mjs';
@@ -54,14 +54,21 @@ export const run = (cmd, args, { onLine, ...opts } = {}) => new Promise((res) =>
 // saved on every "open Discord"); only what it can't find (Store apps, near names) goes to WIN_OPEN.
 // ENGINE_NATIVE_OPEN=0 always uses WIN_OPEN.
 const psOpen = (target, app) => run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', WIN_OPEN_ENCODED], { env: { ...process.env, ENGINE_OPEN: target, ENGINE_OPEN_APP: app } });
-export const winOpen = async (target, app = '') => {
+export function nativeOpenResult(err, answer) {
+  if (!err && answer?.ok === true) return 'opened';
+  if ((!err && answer?.ok === false && answer.missing === true) || err?.code === 'ENOENT') return 'missing';
+  throw Object.assign(new Error('Could not confirm launch. Check the window before trying again.'), { uncertain: true });
+}
+export const winOpen = async (target, app = '', signal) => {
+  signal?.throwIfAborted();
   if (!app && HANDS && !HANDS.endsWith('.mjs') && process.env.ENGINE_NATIVE_OPEN !== '0') {
     const r = await runHands(['open', String(target)], { timeout: 8000 });
     let o = null;
     try { o = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* an older helper, or it ended */ }
-    if (!r.err && o?.ok) return { err: null, stdout: '', stderr: '' };
+    if (nativeOpenResult(r.err, o) === 'opened') return { err: null, stdout: '', stderr: '' };
     handsLog('open_fallback', { error: String(o?.error ?? r.err?.message ?? '').slice(0, 200) });
   }
+  signal?.throwIfAborted();
   return psOpen(target, app);
 };
 // run_command's shell. Windows: cmd /d /s /c "…" passed as is (what Node's shell: true does); handed over as a plain
@@ -422,14 +429,19 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
   // (while it was optional only 31 of 117 plans set it, and each of the others paid a closing model call of about
   // 3 s). A call that leaves it out anyway is read as false, not refused: a refusal would cost a round trip.
   const doneArg = canFinish ? z.boolean().prefault(false) : z.boolean().optional();
-  async function shotPoint(x, y) {
-    const problem = shotProblem(lastShot, turn);
-    if (problem) throw lastShot?.unmapped ? new Error(problem) : beforeRunning(problem);
-    if (lastShot.win != null) {
-      const now = await hands('locate', `window:${lastShot.win}`).catch(() => null);
-      if (!sameBounds(now?.window?.bounds, lastShot.bounds)) throw beforeRunning('That window moved or closed since the screenshot. Take a new screenshot first.');
+  // Both ends of a drag use one coordinate system. Validate it once, right
+  // before mapping, and reject a shot replaced or invalidated during locate.
+  async function checkedShot() {
+    const shot = lastShot;
+    const problem = shotProblem(shot, turn);
+    if (problem) throw shot?.unmapped ? new Error(problem) : beforeRunning(problem);
+    if (shot.win != null) {
+      const now = await hands('locate', `window:${shot.win}`).catch(() => null);
+      if (lastShot !== shot || shotProblem(shot, turn) || now?.window?.id !== shot.win || !sameBounds(now.window.bounds, shot.bounds)) {
+        throw beforeRunning('That window moved or closed since the screenshot. Take a new screenshot first.');
+      }
     }
-    return toScreen(lastShot, x, y);
+    return shot;
   }
   // A click by pixels from a screenshot that's out of date (taken before the user's latest message, or before
   // something was clicked) used to be refused, and the model then spent a round trip on a new screenshot and another
@@ -519,8 +531,15 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     let r;
     if (acting) actingNow++;
     try { r = await runHands(args, { timeout: 120_000, onLine }); } finally { if (acting) { actingNow--; ui({ kind: 'hands', on: false }); } }
+    if (acting && (r.err || !r.stdout.trim())) {
+      throw Object.assign(new Error('The action helper did not confirm delivery.'), { uncertain: true });
+    }
     let res;
-    try { res = JSON.parse(r.stdout.trim().split('\n').pop() || '{}'); } catch { throw new Error(`hands helper failed: ${r.stderr.trim().slice(0, 200) || 'no output'}`); }
+    try { res = JSON.parse(r.stdout.trim().split('\n').pop() || '{}'); } catch { throw Object.assign(new Error(`hands helper failed: ${r.stderr.trim().slice(0, 200) || 'no output'}`), { uncertain: acting }); }
+    if (acting && res?.cancelled) throw Object.assign(new Error('Action stopped.'), { cancelled: true });
+    if (acting && res?.ok !== false && (!Array.isArray(res?.done) || !res.window)) {
+      throw Object.assign(new Error('Incomplete action receipt.'), { uncertain: true });
+    }
     if (res.ok === false && !res.cancelled) {
       if (process.platform === 'darwin' && /Accessibility/i.test(res.error ?? '')) {
         // Open the exact Settings pane (once a minute at most) so the fix is one click away.
@@ -528,7 +547,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
         throw new Error('Accessibility is off for Engine, so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on Engine there, then ask again. Tell the user exactly that, briefly.');
       }
       // What an act plan did before it stopped, in the helper's words.
-      throw Object.assign(new Error(res.error || 'That did not work.'), Array.isArray(res.done) ? { done: res.done } : {});
+      throw Object.assign(new Error(res.error || 'That did not work.'), { done: res.done, delivery: res.delivery });
     }
     return res;
   }
@@ -539,13 +558,24 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
     if (typeof shot === 'string') return `${text}\n${shot}`;
     return { content: [{ type: 'text', text: `${text}\nThe window now (as the take_screenshot step asked):` }, ...shot.content] };
   }
-  async function readWindow(target = 'front') {
+  async function readWindow(target = 'front', ctx) {
     const t = String(target || 'front');
     // A window by id (window:<id>, from list_windows) is read as it is; anything else names an app.
     const byId = t === 'front' || /^window:\d+$/.test(t);
     // The window list first: it takes a couple of ms, so the controls can wait their turn behind it in the running
     // helper (handserve.mjs) and never the other way round.
-    const read = () => { const all = hands('windows').catch(() => null); return Promise.all([hands('ui', byId ? t : `app:${t}`), all]); };
+    const read = async () => {
+      const all = hands('windows').catch(() => null);
+      // Private call context only. Never cache across looks or substitute this
+      // for liveControls, which still verifies ids immediately before an action.
+      if (t === 'front' && ctx?.settled && process.platform === 'win32') {
+        const list = await all;
+        ctx.signal?.throwIfAborted();
+        const fresh = settledFront(ctx.settled, list?.windows, turn);
+        if (fresh) return [fresh, list];
+      }
+      return Promise.all([hands('ui', byId ? t : `app:${t}`), all]);
+    };
     const [res, all] = await read().catch(async (err) => {
       if (byId || !/No matching window/.test(String(err?.message ?? err)) || !(await launchApp(t, hands))) throw err;
       return read();
@@ -1140,7 +1170,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
         name: 'read_window',
         description: "List the buttons, links, fields, checkboxes and other controls in an app's front window (id, role, label, value), plus the text on screen and the text scrolled out of view above and below it, so you can read a whole page without scrolling or a screenshot. Needed before act_in_app steps that use ids. To mark or click something by its visible words you don't need this: use draw or click_text with text. target: 'front', an app name, or 'browser'.",
         parameters: z.object({ target: z.string().optional() }),
-        execute: async ({ target = 'front' }) => readWindow(target),
+        execute: async ({ target = 'front' }, ctx) => readWindow(target, ctx),
       },
       {
         name: 'act_in_app',
@@ -1246,12 +1276,13 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           }
           const mapped = [];
           for (const [i, s] of steps.entries()) {
-            if (s.do === 'click_at' && s.x != null && s.y != null) { const [x, y] = await shotPoint(s.x, s.y); mapped.push({ ...s, x, y, global: true }); }
+            if (s.do === 'click_at' && s.x != null && s.y != null) { const [x, y] = toScreen(await checkedShot(), s.x, s.y); mapped.push({ ...s, x, y, global: true }); }
             else if (s.do === 'click_at' && spot && Number.isFinite(spot.x) && Number.isFinite(spot.y)) mapped.push({ do: 'click_at', x: spot.x, y: spot.y, global: true, label: String(spot.label ?? '') });
             else if (s.do === 'drag') {
               if ([s.x, s.y, s.to_x, s.to_y].some((v) => v == null)) throw beforeRunning(`Step ${i + 1}: drag needs x, y (where to press) and to_x, to_y (where to let go), pixels in your latest screenshot.`);
-              const [x, y] = await shotPoint(s.x, s.y);
-              const [to_x, to_y] = await shotPoint(s.to_x, s.to_y);
+              const shot = await checkedShot();
+              const [x, y] = toScreen(shot, s.x, s.y);
+              const [to_x, to_y] = toScreen(shot, s.to_x, s.to_y);
               mapped.push({ ...s, x, y, to_x, to_y, global: true });
             }
             else if (s.do === 'click_on') {
@@ -1292,12 +1323,14 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           }
           // done: the helper skips re-reading the window afterwards (nobody reads it).
           const plan = { steps: mapped, ...(ending || quick === true ? { done: true } : {}), ...(t === 'front' ? {} : t.startsWith('window:') ? { window: +t.slice(7) } : { app: t }) };
-          const act = () => runAct(plan, ctx);
+          // Only the internal instant route can request the receipt. Never relax the safety checks above.
+          if (ctx?.onDelivery) plan.verify_input = true;
+          const act = () => { ctx?.signal?.throwIfAborted(); return runAct(plan, ctx); };
           let res, ran = false;
           try {
             try { res = await act(); }
             catch (err) {
-              if (err?.partial) throw err; // steps of it already ran: running it again would repeat them
+              if (err?.partial || err?.done?.length || err?.uncertain || err?.delivery || err?.cancelled || ctx?.onDelivery) throw err; // steps of it already ran: running it again would repeat them
               // The app isn't open yet: open it (the same check as the open tool) and go on, instead of a round trip.
               if (plan.app && /No matching window/.test(String(err?.message ?? err)) && await launchApp(plan.app, hands)) { res = await act(); return finish(res); }
               // The window read earlier closed (a date picker or popup): use the app's front window instead.
@@ -1321,7 +1354,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
             return shotAfter(text, res?.window?.id != null ? `window:${res.window.id}` : pin && process.platform === 'win32' ? `window:${pin.id}` : asked, ctx);
           }
           // Ends the request here only when everything took: typing that couldn't be read back gets the model's look.
-          async function finish(res) { const text = await seen(done(res)); return typeof text === 'string' && !/\nNot confirmed:/.test(text) ? endWith(text, ending) : text; }
+          async function finish(res) { ctx?.onDelivery?.(res.delivery); const text = await seen(done(res)); return typeof text === 'string' && !/\nNot confirmed:/.test(text) ? endWith(text, ending) : text; }
           function done(res) { const text = did(res); return pin ? `${pin.note} ${text}` : text; }
           function did(res) {
             // Typing the helper couldn't read back (a field with no value to check, hands/main.swift TYPED_UNCONFIRMED):
@@ -1436,7 +1469,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
       parameters: z.object({ target: z.string(), app: z.string().optional(), done: doneArg }),
       // heard (internal, never in the schema): the name as it was said, when this call is the retry under the
       // installed name it sounds like.
-      execute: async function openIt({ target, app, done: last = false, heard = null }) {
+      execute: async function openIt({ target, app, done: last = false, heard = null }, ctx) {
         let t = String(target).trim(), site = null;
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
@@ -1454,8 +1487,8 @@ A drawing stays until the user clears it or the window changes; your next drawin
         const inApp = app && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', String(app)] : [];
         if (process.platform === 'darwin') r = await run('open', isUrl || isPath ? [...inApp, isPath ? expand(t) : t] : ['-a', t]);
         else if (process.platform === 'win32') {
-          r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
-          if (r.err && site && t !== site) { t = site; r = await winOpen(t, ''); }
+          r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '', ctx?.signal);
+          if (r.err && site && t !== site) { t = site; r = await winOpen(t, '', ctx?.signal); }
         }
         // Linux: links and files go to xdg-open; a plain name is an app, found by its .desktop file.
         else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
@@ -1480,7 +1513,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
             // won't open either: the plain "no app called" below, about the name as it was said.
             const real = await soundAlikeApp(t);
             if (real) {
-              const done = await openIt({ target: real, done: last, heard: t }).catch(() => null);
+              const done = await openIt({ target: real, done: last, heard: t }, ctx).catch(e => { if (e?.uncertain || ctx?.signal?.aborted) throw e; return null; });
               if (done != null) { handsLog('name_fixed', { where: 'open', heard: t.slice(0, 60), as: real }); return done; }
             }
           }

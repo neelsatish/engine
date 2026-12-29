@@ -134,6 +134,16 @@ const RISKY = /\b(?:close|delete|remove|send|post|buy|pay|order|submit|uninstall
 // What can't be taken back is never started on a pause, however long ("delete the two untitled…", "close all…"): the
 // whole take has to be in, or the keys let go.
 const FINAL_ONLY = /\b(?:delete|remove|send|post|buy|pay|order|submit|uninstall|shut ?down|restart|sign out|log ?out|ban|kick|block|discard|erase|clear|empty|message|reply|call|leave|close (?:all|every|them|both))\b/i;
+// Timing for read-only previews only. An adjective without a target often grows on
+// the next recognition result. A named control can start planning sooner. Neither
+// path grants permission to act, which still depends on the normal speech gates.
+export function previewDelay(text) {
+  const t = words(stripLead(plain(text))).join(' ');
+  if (/^(?:click|tap) (?:on )?the(?: (?:big|small|large|little|tiny|red|orange|yellow|green|blue|purple|black|white|grey|gray))+$/.test(t)) return null;
+  if (!RISKY.test(t) && !FINAL_ONLY.test(t) && /^(?:click|tap) (?:on )?the [\w ]+ (?:button|link|icon|tab)$/.test(t)) return 100;
+  return 200;
+}
+
 /** Whether a command may go the moment they fall quiet. */
 export function eager(text) {
   const t = stripLead(plain(text));

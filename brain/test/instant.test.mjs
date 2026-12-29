@@ -279,3 +279,13 @@ console.log('instant: ok');
   assert.equal(asideOk(win('paste'), { command: false, acting: false }), false);
 }
 console.log('instant volume and editing ok');
+
+for (const direction of ['up', 'down']) {
+  const words = 'turn the system volume ' + direction + ' one notch';
+  assert.deepEqual(win(words).steps, [{ do: 'key', key: 'volume' + direction }]);
+  assert.equal(mac(words), null);
+  assert.equal(instantCommand(words, { platform: 'linux' }), null);
+  for (const suffix of [' in Spotify', ' and send it', ' or two', ' to 80 percent']) {
+    assert.equal(win(words + suffix), null);
+  }
+}
