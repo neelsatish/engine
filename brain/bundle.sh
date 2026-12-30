@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bundles the sidekick brain into dist/ so the app ships one JS file instead of node_modules.
+# Keep optional imports (Live, MCP) out of the startup module. Ship the whole dist/ directory.
 # Optional voice deps stay external (never loaded).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -14,7 +14,7 @@ rm -rf dist && mkdir -p dist/node_modules
 # web_fetch (GG Coder's) loads its page and PDF readers by dynamic import, which a bundler can't follow: they stay
 # external and are copied below. linkedom is also bundled, because web_search imports it directly.
 WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf)
-"$ES" sidekick.mjs --bundle --platform=node --format=esm --target=node22 --minify-whitespace --outfile=dist/sidekick.mjs \
+"$ES" sidekick.mjs --bundle --platform=node --format=esm --target=node22 --minify-whitespace --splitting --outdir=dist --out-extension:.js=.mjs \
   --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
@@ -24,7 +24,7 @@ WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
 # The sign-in pages GG Coder's libraries show in the browser say Engine (rebrand.mjs); fails if their words moved.
-node rebrand.mjs dist/sidekick.mjs dist/agentrun.mjs
+node rebrand.mjs dist/*.mjs
 # The readers and their dependencies, laid out as npm installed them (a nested copy travels with its parent).
 # One that's missing only costs web_fetch its Markdown: it falls back to plain text.
 node - linkedom @mozilla/readability turndown turndown-plugin-gfm unpdf <<'EOF'
