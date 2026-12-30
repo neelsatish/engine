@@ -178,17 +178,17 @@ function after(all, started) {
 // preview(text): the last thing said so far already reads as a whole command, before it's been still long enough to
 // start. The operator starts working it out then (sidekick.mjs speculate), without acting, so it's ready the moment it
 // starts for real.
-export function createEarlyVoice({ start, preview = () => {}, enabled = () => true, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
+export function createEarlyVoice({ start, stableLocal = () => false, preview = () => {}, enabled = () => true, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
   let take = null;
   const reset = () => { if (take?.t) clear(take.t); take = { prev: [], started: [], stopped: false, text: '', at: 0, t: null, n: 0, quiet: false, last: '', lastAt: 0, waited: false }; };
   reset();
   const go = (p, all = [p]) => { take.started.push(...all); start(p); };
   // The words have been still: everything said so far that's a clear command and not started yet goes now.
-  const settle = (onlyEager = false, over = false) => {
+  const settle = (onlyEager = false, over = false, repeated = false) => {
     if (!onlyEager) take.t = null;
     const left = take.lastAt + LAST_WORD_MS - now();
     if (!onlyEager && !over && !take.quiet && !take.waited && take.lastAt && left > 0) { take.waited = true; take.t = timer(() => settle(), left); return; }
-    if (!enabled() || take.stopped) return;
+    if (!enabled() || take.stopped || (!over && FINAL_ONLY.test(take.text))) return;
     const parts = partsOf(take.text);
     for (let i = take.started.length; i < parts.length; i++) {
       const last = i === parts.length - 1;
@@ -200,12 +200,13 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
         const k = parts.findIndex((p, n) => n > i && (isCommand(p) || isQuestion(p)));
         const lead = parts.slice(i, k);
         if (k !== parts.length - 1 || isQuestion(parts[k]) || words(lead.join(' ')).length > 12 || /\b(?:don't|do not|never ?mind|wait|not)\b/i.test(lead.join(' '))) return;
-        if (!complete(parts[k]) || (onlyEager && !eager(parts[k])) || (!over && FINAL_ONLY.test(parts[k]))) return;
+        if (!complete(parts[k]) || (onlyEager && !eager(parts[k]))) return;
         go(parts.slice(i).map((p, n, a) => (n < a.length - 1 && !/[,.!?]$/.test(p) ? `${p},` : p)).join(' '), parts.slice(i));
         return;
       }
-      if (last && (!complete(parts[i]) || (!over && FINAL_ONLY.test(parts[i])))) return;
-      if (onlyEager && !eager(parts[i])) return;
+      if (last && !complete(parts[i])) return;
+      // Only a single complete local command repeated unchanged at silence.
+      if (onlyEager && !eager(parts[i]) && !(repeated && i === 0 && last && stableLocal(take.text))) return;
       go(parts[i]);
     }
   };
@@ -219,12 +220,15 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
       const n = words(text).length, grew = n > (take.n ?? 0);
       take.n = Math.max(n, take.n ?? 0);
       if (grew && take.t) { clear(take.t); take.t = null; }
+      const repeated = take.text === text;
       take.text = String(text ?? '');
       const last = words(text).at(-1) ?? '';
       if (grew) { take.lastAt = 0; take.waited = false; } else if (last !== take.last) take.lastAt = now();
       take.last = last;
       if (grew || !take.at) take.at = now();
-      const parts = doneParts(text);
+      // A repeated prefix of a compound request also needs the final-only
+      // guard. Never start a destructive first part ahead of a correction.
+      const parts = FINAL_ONLY.test(take.text) ? [] : doneParts(text);
       // Only parts that read the same in the last partial too: a recogniser still changing its mind waits.
       for (let i = take.started.length; i < parts.length; i++) {
         if (!take.prev[i] || !same(take.prev[i], parts[i])) break;
@@ -239,7 +243,7 @@ export function createEarlyVoice({ start, preview = () => {}, enabled = () => tr
       take.quiet = quiet;
       if (!take.t) take.t = timer(() => settle(), STILL_MS);
       if (quiet) {
-        settle(true);
+        settle(true, false, repeated);
         if (take.stopped) return;
         if (/[.!?]["')\]]*$/.test(take.text.trim()) && !DICTATED.test(take.text)) { if (take.t) clear(take.t); take.t = timer(() => settle(), SENTENCE_MS); }
       }

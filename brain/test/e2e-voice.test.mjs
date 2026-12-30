@@ -32,6 +32,22 @@ try {
   await rig.idle(++n);
   assert.deepEqual(did(rig, s.began), [['open', 'Calculator']]);
 
+  // The helper repeats a complete partial after silence. Start one system
+  // key before release, consume the matching final and never ask the model.
+  const volume = 'turn up the system volume by one notch';
+  const at = Date.now();
+  rig.send({ type: 'voice_state', state: 'listening', mode: 'session' });
+  rig.send({ type: 'voice_partial', text: volume });
+  rig.send({ type: 'voice_partial', text: volume, quiet: true });
+  await rig.until(() => rig.actions(at).length, 2000, 'one system key');
+  await rig.idle(++n);
+  rig.send({ type: 'voice_state', state: 'processing' });
+  rig.send({ type: 'voice', text: volume, session: true });
+  rig.send({ type: 'voice_state', state: 'idle' });
+  await rig.wait(150);
+  assert.deepEqual(did(rig, at), [['act', 'volumeup']]);
+  assert.equal(rig.noted().some(e => e.at >= at && e.model), false);
+
   // Said on a whim ("actually, …") and still running at the end of the take: it isn't taken for a change of mind and
   // stopped by its own words.
   s = await said('actually click the big reply button');

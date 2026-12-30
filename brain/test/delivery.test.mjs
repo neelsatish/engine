@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { checkInput, deliveryOutcome, instantCommand } from '../instant.mjs';
-for (const text of ['select all', 'paste', 'scroll down', 'scroll down two pages']) {
+for (const text of ['select all', 'paste', 'scroll down', 'scroll down one notch', 'scroll down two pages']) {
   assert.ok(checkInput(instantCommand(text, { platform: 'win32' }).steps), text);
 }
 for (const text of ['click Confirm Atlas', 'open Calculator', 'scroll to the bottom', 'alt tab']) {
