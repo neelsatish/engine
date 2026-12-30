@@ -289,3 +289,20 @@ for (const direction of ['up', 'down']) {
     assert.equal(win(words + suffix), null);
   }
 }
+
+for (const dir of ['up', 'down']) {
+  for (const text of [`Turn ${dir} the system volume by one notch.`, `turn system volume ${dir} by 1 notch`, `turn ${dir} system volume one notch`]) {
+    assert.deepEqual(win(text).steps, [{ do: 'key', key: 'volume' + dir }]);
+    assert.equal(mac(text), null);
+    assert.equal(instantCommand(text, { platform: 'linux' }), null);
+  }
+  for (const text of [`scroll ${dir} a notch`, `Scroll ${dir} by 1 notch.`, `scroll ${dir} one notch`]) {
+    assert.deepEqual(win(text), win('scroll ' + dir + ' one'));
+    assert.equal(mac(text), null);
+  }
+}
+for (const text of ['turn up the system volume by one notch', 'scroll down one notch']) {
+  for (const suffix of ['?', '...', ' in Spotify', ' or two', ' then click send', ' to 20%']) assert.equal(win(text + suffix), null, text + suffix);
+  for (const prefix of ['do not ', 'never ', 'what if I ']) assert.equal(win(prefix + text), null);
+}
+for (const text of ['turn up Spotify by one notch', 'turn system volume up by 2 notch', 'scroll down 20 notch']) assert.equal(win(text), null);

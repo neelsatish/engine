@@ -82,7 +82,7 @@ import { createClaudeProjectTools, createClaudeProjects, wantsClaudeProject } fr
 import { createBlender, createBlenderTools, isBlender } from './blender.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
-import { SESSION_MEDIA, asideOk, checkInput, deliveryOutcome, instantCommand, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText } from './instant.mjs';
+import { SESSION_MEDIA, asideOk, checkInput, deliveryOutcome, instantCommand, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText, systemVolumeStep } from './instant.mjs';
 import { createGpuPointer, firstSize as gpuSize } from './gpupoint.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
@@ -3585,6 +3585,8 @@ const early = createEarlyVoice({
     if (change) { logLine('redirect', { kind: 'change', early: true }); cancelHands(); }
     enqueue(t, { byVoice: true, interrupt: change });
   },
+  stableLocal: (t) => WIN && HANDS_OK && !config.lite && config.allowActions && process.env.ENGINE_INSTANT !== '0'
+    && systemVolumeStep(t) && tools.some((tool) => tool.name === 'act_in_app'),
   preview: (t) => speculate(t),
   // Not for a listening session's take while another app has the mic (a call): the words may be for the people
   // there, so nothing starts until the whole take is in and was said to Engine by name (onSessionSpoken). Holding

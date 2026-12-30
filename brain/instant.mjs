@@ -138,6 +138,13 @@ export function cleanPhrase(text) {
   return stripTail(stripLead(text));
 }
 
+// One system key, never a percentage, an app name or a sequence. The quiet
+// gate uses the raw transcript so a qualifier cannot be stripped there.
+export function systemVolumeStep(text) {
+  const match = /^turn (?:(?:the )?system volume (up|down)|(up|down) (?:the )?system volume) (?:by )?(?:one|1) notch[.!]?$/i.exec(text);
+  return (match?.[1] ?? match?.[2])?.toLowerCase();
+}
+
 const MODS = { ctrl: 'ctrl', control: 'ctrl', cmd: 'cmd', command: 'cmd', alt: 'alt', option: 'alt', opt: 'alt', shift: 'shift', win: 'win', windows: 'win' };
 const KEYS = new Set(['enter', 'return', 'tab', 'space', 'escape', 'esc', 'backspace', 'delete', 'home', 'end', 'pageup', 'pagedown',
   'up', 'down', 'left', 'right', 'insert']);
@@ -234,6 +241,11 @@ export function instantCommand(text, { platform = process.platform, last = null,
     const a = half ? Math.max(1, Math.round(amount / 2)) : amount;
     return scroll(direction, a, `scrolled ${direction} again`);
   }
+  // The singular form also needs the checked, bounded wheel path.
+  if (platform === 'win32' && !/[?…]|\.\./.test(text) && (m = /^scroll (up|down) (?:by )?(?:one|1|a) notch$/i.exec(t))) {
+    const dir = m[1].toLowerCase();
+    return scroll(dir, 1, `scrolled ${dir}`);
+  }
   // Scroll by notches.
   if ((m = /^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more|some))?$/i.exec(t))) {
     const dir = m[1].toLowerCase();
@@ -259,8 +271,8 @@ export function instantCommand(text, { platform = process.platform, last = null,
   // The PC's own volume, by its keys (2 % a press): whatever is in front.
   if (!mac) {
     // Exactly one Windows volume key. App volume, percentages and compound requests stay out.
-    if (platform === 'win32' && (m = /^turn (?:the )?system volume (up|down) one notch$/i.exec(t))) {
-      const dir = m[1].toLowerCase();
+    const dir = platform === 'win32' && !/[?…]|\.\./.test(text) && systemVolumeStep(t);
+    if (dir) {
       return key('volume' + dir, 'turned the system volume ' + dir + ' one notch');
     }
     const SOME = String.raw`(?:\s+(a\s+(?:little|tiny)(?:\s+bit)?|a\s+bit|a\s+lot|way|some|more))?`;
