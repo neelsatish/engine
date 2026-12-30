@@ -347,7 +347,15 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             }
             let (on, off) = tree.scan_text(w.r);
             let note = if items.is_empty() { "This app shares no controls. Use a screenshot plus click at coordinates instead." } else { "" };
-            out(json!({ "ok": true, "window": win_info(&w), "controls": items, "texts": logic::page_text(on, 5000), "elsewhere": logic::offscreen_text(off, 4000), "note": note }))
+            let stamp = (arg(2) == Some("preview")).then(|| logic::control_stamp(&w, items.iter()));
+            let mut result = json!({ "ok": true, "window": win_info(&w), "controls": items, "texts": logic::page_text(on, 5000), "elsewhere": logic::offscreen_text(off, 4000), "note": note });
+            if let Some(stamp) = stamp {
+                if win::front_hwnd() != win::hwnd(w.id) {
+                    fail("The front window changed before the click.");
+                }
+                result["stamp"] = stamp.into();
+            }
+            out(result)
         }
         "locate-control" => {
             let (Some(w), Some(id)) = (arg(1).and_then(resolve), arg(2).and_then(|s| s.parse::<usize>().ok())) else { fail("usage: locate-control <target> <id>") };

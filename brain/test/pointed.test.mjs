@@ -48,7 +48,7 @@ assert.ok(long.includes(`"${'w'.repeat(120)}"`) && long.includes(`"${'s'.repeat(
   const src = fs.readFileSync(fileURLToPath(new URL('../sidekick.mjs', import.meta.url)), 'utf8');
   assert.match(src, /if \(!WIN \|\| !HANDS_OK \|\| process\.env\.ENGINE_POINTED === '0' \|\| !pointsAt\(words\)\) return '';/);
   assert.match(src, /look: \(o\) => operatorLook\(turn, \{ \.\.\.o, words: text, signal: ctl\.signal \}\)/);
-  assert.match(src, /const seen = await operatorLook\(0, \{ words \}\);/);
+  assert.match(src, /const seen = await operatorLook\(0, \{ words, signal, onPreview: WIN \?/);
   assert.match(src, /pointedNow\(text, \{ bullet: '- ' \}\)/);
   assert.match(src, /\$\{pointedLine && !live \? `\$\{pointedLine\}\\n` : ''\}/);
   // The helper's command is a quick read for the serve queue.

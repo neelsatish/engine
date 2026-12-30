@@ -69,6 +69,18 @@ pub struct Win {
     pub r: Rect,
 }
 
+// Compare two walks of this helper without passing field values back on the
+// command line. A change detector only, never a permission or proof of identity.
+pub fn control_stamp<'a>(w: &Win, controls: impl Iterator<Item = &'a serde_json::Value>) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    (w.id, w.pid, &w.app, &w.title, w.r.ints()).hash(&mut hash);
+    for c in controls {
+        c.hash(&mut hash);
+    }
+    format!("{:016x}", hash.finish())
+}
+
 /// An app's window to use, from its windows front to back: the frontmost one, passing over small untitled ones
 /// floating above a much bigger window (CapCut's EditPilot button).
 pub fn main_window(wins: &[Win]) -> Option<&Win> {
@@ -1158,6 +1170,24 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn click_stamp_tracks_window_and_ordered_controls() {
+        use super::*;
+        use serde_json::json;
+        let w = Win { id: 1, pid: 2, ..Win::default() };
+        let a = json!({"id": 1, "label": "Settings", "bounds": [0, 0, 45, 20]});
+        let b = json!({"id": 2, "label": "Reply"});
+        let key = control_stamp(&w, [&a, &b].into_iter());
+        assert_eq!(key, control_stamp(&w, [&a, &b].into_iter()));
+        assert_ne!(key, control_stamp(&w, [&b, &a].into_iter()));
+        assert_ne!(key, control_stamp(&Win { pid: 3, ..w.clone() }, [&a, &b].into_iter()));
+        for (name, value) in [("label", json!("Downloads")), ("bounds", json!([0, 1, 45, 20])), ("focused", json!(true))] {
+            let mut changed = a.clone();
+            changed[name] = value;
+            assert_ne!(key, control_stamp(&w, [&changed, &b].into_iter()));
+        }
+    }
+
     #[test]
     fn self_test_passes() {
         let bad: Vec<_> = super::self_test().into_iter().filter(|c| !c.1).map(|c| c.0).collect();

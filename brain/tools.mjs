@@ -1,5 +1,6 @@
 // The agent's tools: screen capture, reading and working other apps (the "hands" helper), files, commands,
 // web pages and memory. Every file, command, URL and open goes through safety.mjs first.
+import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -483,10 +484,25 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       return [x, y];
     } finally { fs.unlink(file).catch(() => {}); }
   }
+  // Keep only a digest with a spoken click. Window identity, geometry, text and the
+  // entire ordered control list must still agree, not just the number in the plan.
+  const viewKey = ({ window, controls, texts, elsewhere }) =>
+    createHash('sha256').update(JSON.stringify([window, controls, texts, elsewhere])).digest('hex');
+
+  async function checkSpokenClick(preview, id, signal) {
+    signal?.throwIfAborted();
+    const fresh = await hands('ui', 'front', 'preview');
+    signal?.throwIfAborted();
+    const c = fresh.controls?.[id - 1];
+    if (turn !== preview.turn + 1 || !fresh.stamp || !Number.isSafeInteger(fresh.window?.id) || !fresh.window.id || viewKey(fresh) !== preview.key ||
+        c?.id !== id || !c.label || c.offscreen) throw beforeRunning(STALE_ID);
+    return fresh;
+  }
+
   // The control that read_window listed at this id, wherever it is now.
-  async function liveControls(spec) {
+  async function liveControls(spec, checked) {
     // Only the controls: the page's text isn't needed to re-find ids.
-    const fresh = await hands('ui', spec, 'controls');
+    const fresh = checked ?? await hands('ui', spec, 'controls');
     const problem = readProblem(lastRead, fresh.window.id, turn);
     if (problem) throw beforeRunning(problem);
     return (id) => {
@@ -576,11 +592,17 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
       }
       return Promise.all([hands('ui', byId ? t : `app:${t}`), all]);
     };
+    const readTurn = turn;
     const [res, all] = await read().catch(async (err) => {
       if (byId || !/No matching window/.test(String(err?.message ?? err)) || !(await launchApp(t, hands))) throw err;
       return read();
     });
     lastRead = { win: res.window.id, app: res.window.app, controls: res.controls, turn };
+    if (ctx?.onPreview) {
+      const front = all?.windows?.[0];
+      const key = front?.frontApp && front.id === res.window.id ? viewKey(res) : null;
+      ctx.onPreview({ turn: readTurn, key });
+    }
     const others = (all?.windows ?? []).filter((w) => w.app === res.window.app && w.id !== res.window.id).length;
     const head = `${res.window.app}${res.window.title ? ` — ${res.window.title}` : ''}${others ? ` (front window; ${res.window.app} has ${others} more, which draw with text also searches)` : ''}`;
     if (!res.controls.length) return `${head}\n${res.note}`;
@@ -1260,6 +1282,15 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
             const r = await tools.find((x) => x.name === 'open').execute({ target: url, app: /^(front|browser)$/i.test(asked) ? undefined : asked });
             return endWith(`${r} (went straight to the address instead of typing it)`, ending);
           }
+          // A single exact voice click can use the live id check as its request's
+          // read. No model argument can supply the private preview.
+          const preview = ctx?.clickPreview;
+          let checked;
+          if (preview) {
+            if (pin || unpinned || asked !== 'front' || steps.length !== 1 || steps[0].do !== 'click' || !steps[0].id) throw beforeRunning(STALE_ID);
+            checked = await checkSpokenClick(preview, steps[0].id, ctx.signal);
+            lastRead = { win: checked.window.id, app: checked.window.app, controls: checked.controls, turn };
+          }
           // Stay on the exact window read for this request: an app can have several, and keystrokes must land in this one.
           const sameApp = !pin && unpinned !== true && lastRead?.turn === turn && (asked === 'front' || (lastRead.app ?? '').toLowerCase().includes(asked.toLowerCase()) || (asked.toLowerCase() === 'browser'));
           // A switch step's window comes first; on a Mac it's the front window by now (there are no window ids there).
@@ -1268,7 +1299,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           const firstClick = steps.findIndex((s) => s.do === 'click' || s.do === 'click_text');
           const upTo = firstClick < 0 ? steps.length : firstClick + 1;
           const spec = t === 'front' || t.startsWith('window:') ? t : `app:${t}`;
-          const live = steps.slice(0, upTo).some((s) => s.id != null) ? await liveControls(spec) : null;
+          const live = steps.slice(0, upTo).some((s) => s.id != null) ? await liveControls(spec, checked) : null;
           // Pixels from a screenshot that's out of date: looked at again here rather than refused (relookStale).
           if (steps.some((s) => (s.do === 'click_at' && s.x != null && s.y != null) || s.do === 'drag')) {
             const changed = await relookStale();
@@ -1321,6 +1352,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
             }
             delete s.label;
           }
+          // An Allow prompt or countdown can outlive the screen it was for.
+          if (preview) {
+            if (mapped[0].confirmed) checked = await checkSpokenClick(preview, mapped[0].id, ctx.signal);
+            mapped[0].stamp = checked.stamp;
+          }
           // done: the helper skips re-reading the window afterwards (nobody reads it).
           const plan = { steps: mapped, ...(ending || quick === true ? { done: true } : {}), ...(t === 'front' ? {} : t.startsWith('window:') ? { window: +t.slice(7) } : { app: t }) };
           // Only the internal instant route can request the receipt. Never relax the safety checks above.
@@ -1330,7 +1366,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
           try {
             try { res = await act(); }
             catch (err) {
-              if (err?.partial || err?.done?.length || err?.uncertain || err?.delivery || err?.cancelled || ctx?.onDelivery) throw err; // steps of it already ran: running it again would repeat them
+              if (preview || err?.partial || err?.done?.length || err?.uncertain || err?.delivery || err?.cancelled || ctx?.onDelivery) throw err; // steps of it already ran: running it again would repeat them
               // The app isn't open yet: open it (the same check as the open tool) and go on, instead of a round trip.
               if (plan.app && /No matching window/.test(String(err?.message ?? err)) && await launchApp(plan.app, hands)) { res = await act(); return finish(res); }
               // The window read earlier closed (a date picker or popup): use the app's front window instead.
@@ -1354,7 +1390,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, fir
             return shotAfter(text, res?.window?.id != null ? `window:${res.window.id}` : pin && process.platform === 'win32' ? `window:${pin.id}` : asked, ctx);
           }
           // Ends the request here only when everything took: typing that couldn't be read back gets the model's look.
-          async function finish(res) { ctx?.onDelivery?.(res.delivery); const text = await seen(done(res)); return typeof text === 'string' && !/\nNot confirmed:/.test(text) ? endWith(text, ending) : text; }
+          async function finish(res) {
+            if (preview && (res.done.length !== 1 || res.window.id !== checked.window.id)) throw new Error('Unconfirmed preview click.');
+            ctx?.onDelivery?.(res.delivery);
+            const text = await seen(done(res));
+            return typeof text === 'string' && !/\nNot confirmed:/.test(text) ? endWith(text, ending) : text;
+          }
           function done(res) { const text = did(res); return pin ? `${pin.note} ${text}` : text; }
           function did(res) {
             // Typing the helper couldn't read back (a field with no value to check, hands/main.swift TYPED_UNCONFIRMED):
