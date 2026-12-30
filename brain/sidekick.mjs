@@ -2058,11 +2058,11 @@ async function settleFront(turn, signal) {
   }
   return null;
 }
-async function operatorLook(turn, { settle = false, words = '', signal } = {}) {
+async function operatorLook(turn, { settle = false, words = '', signal, onPreview } = {}) {
   const settled = settle ? await settleFront(turn, signal) : null;
   if (signal?.aborted) return null;
   const reader = tools.find((t) => t.name === 'read_window');
-  const [controls, seen, wins, pointed] = await Promise.all([reader ? within(reader.execute({ target: 'front' }, { settled, signal }).catch(() => null), 700) : null, lookFirst(turn), within(hands('windows').catch(() => null), 300), pointedNow(words)]);
+  const [controls, seen, wins, pointed] = await Promise.all([reader ? within(reader.execute({ target: 'front' }, { settled, signal, onPreview }).catch(() => null), 700) : null, lookFirst(turn), within(hands('windows').catch(() => null), 300), pointedNow(words)]);
   const title = (w) => `${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''}`;
   const windows = (wins?.windows ?? []).slice(0, 12).map(title).join(' | ') || null;
   const text = typeof controls === 'string' ? controls : null;
@@ -2129,10 +2129,11 @@ function speculateNow(words) {
       const route = await operatorRoute();
       if (!route) throw new Error('no model for the operator');
       signal.throwIfAborted();
-      const seen = await operatorLook(0, { words });
+      let preview;
+      const seen = await operatorLook(0, { words, signal, onPreview: WIN ? (p) => { preview = p; } : undefined });
+      signal.throwIfAborted();
       const sure = sureClick(words, seen.controls);
-      saw({ front: seen.front, controls: seen.controls, sure });
-      if (signal.aborted) throw new Error('dropped');
+      saw({ front: seen.front, controls: seen.controls, sure, preview: sure ? preview : null });
       if (sure) { onText(sure); return; }
       await streamOnce({ ...route, system: operatorSystem(userName, { pointer: gpuPointer.ready() }), content: opContent({ user: userName, words, recent: recentNow(), ...seen }), onText, keepWarm: true, spares: OP_SPARES, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
     },
@@ -2174,10 +2175,11 @@ async function runOperatorLane(text) {
   clearTimeout(aheadTimer);
   const t0 = Date.now(), turn = startRequest();
   const pre = takeAhead(text);
-  // Its lines may click by #N: the window's controls are read again for this request (same numbers if unchanged).
-  if (pre && reader) await within(reader.execute({ target: 'front' }).catch(() => null), 300);
+  // Exact clicks recheck the preview in act_in_app. Model plans still need their own look.
+  const exact = pre?.seen?.preview;
+  if (pre && !exact && reader) await within(reader.execute({ target: 'front' }).catch(() => null), 300);
   if (nowRunning?.asked?.aborted) { pre?.abort(); nowRunning.asked.throwIfAborted(); }
-  if (pre) adoptLook();
+  if (pre && !exact) adoptLook();
   const ctl = new AbortController();
   controller = ctl; busy = true; menu();
   const system = operatorSystem(userName, { pointer: gpuPointer.ready() });
@@ -2193,6 +2195,12 @@ async function runOperatorLane(text) {
       stream: ({ content, onText, signal, onProcess, strong }) => streamOnce({ ...(strong && strongRoute ? strongRoute : route), system, content, onText, onProcess, keepWarm: true, spares: strong ? 1 : OP_SPARES, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
       run: async (step, signal) => {
         const ctx = { toolCallId: `op-${turn}-${n++}`, signal };
+        // A preview might have finished while the request's first look was in flight.
+        if (n === 1 && pre?.seen?.preview) {
+          ctx.clickPreview = pre.seen.preview;
+          try { return await act.execute({ target: 'front', steps: [step], quick: true }, ctx); }
+          catch (err) { ctl.abort(); throw err; } // never retry a stale click on the new front window
+        }
         // quick: the command returns once it has run, without the helper re-reading the window after it (nobody
         // reads that here: the next look is the operator's own).
         const r = step.do === 'open' ? await opener.execute({ target: step.target }, ctx)

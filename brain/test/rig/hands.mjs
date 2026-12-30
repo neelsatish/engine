@@ -21,7 +21,7 @@ async function answer([cmd, ...args]) {
   if (cmd === 'front') return { ok: true, app: win().app, title: win().title, url: win().url };
   if (cmd === 'windows') return { ok: true, windows: screen.windows.map((w, i) => ({ frontApp: i === 0, ...w })) };
   if (cmd === 'tabs') return { ok: true, tabs: screen.tabs ?? [] };
-  if (cmd === 'ui') return { ok: true, window: win(), controls: screen.controls, texts: screen.texts ?? [] };
+  if (cmd === 'ui') return { ok: true, ...(args[1] === 'preview' ? { stamp: 'fixture' } : {}), window: win(), controls: screen.controls, texts: screen.texts ?? [] };
   if (cmd === 'capture') { fs.writeFileSync(args[0], PIXEL); return { ok: true, file: args[0], window: win(), pixels: [1200, 800] }; }
   if (cmd === 'raise') {
     const i = screen.windows.findIndex((w) => `window:${w.id}` === args[0]);
