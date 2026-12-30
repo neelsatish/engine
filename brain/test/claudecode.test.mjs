@@ -296,3 +296,100 @@ console.log('claudecode ok');
   close();
   assert.deepEqual(warm, [false, true, true]);
 }
+
+// The first operator worker may still be starting when it's taken. Prepare
+// one replacement without a prompt. Stop must win over late startup, even
+// when it fails and would normally cause a cold retry.
+for (const fail of [false, true]) {
+  const ctl = new AbortController(), pending = Promise.withResolvers(), starts = [], calls = [];
+  let closed = 0;
+  const startup = async ({ options }) => {
+    const n = starts.push(options);
+    if (n === 1) await pending.promise;
+    return {
+      close() { if (n === 1) closed++; },
+      query(input) {
+        const g = (async function* () {
+          for await (const item of input) { calls.push([n, item.message.content[0].text]); break; }
+          yield { type: 'result', subtype: 'success', is_error: false };
+        })();
+        return Object.assign(g, { interrupt: async () => {}, close() {} });
+      },
+    };
+  };
+  const tick = () => new Promise(r => setImmediate(r));
+  const run = async (options, text) => { for await (const _ of agentEvents(new ClaudeCodeAgent(options).prompt(text))) {} };
+  const opts = { model: 'm', system: 'operator', tools: [], executable: 'x', cwd: '/', env: { PROFILE: 'A' },
+    keepWarm: true, oneOff: true, spares: 2, startup, query: () => assert.fail('unexpected cold query') };
+  new ClaudeCodeAgent({ ...opts, spares: 1 }).warm();
+  let finished = false;
+  const first = run({ ...opts, signal: ctl.signal }, 'cancel this').then(() => { finished = true; });
+  await tick();
+  assert.equal(starts.length, 2, 'exactly one started before the first handshake finishes');
+  assert.deepEqual(calls, []);
+  ctl.abort();
+  await tick();
+  assert.equal(finished, true, 'Stop does not wait for the handshake');
+  await first;
+  assert.equal(starts[0].abortController.signal.aborted, true);
+  assert.equal(starts[1].abortController.signal.aborted, false);
+  if (fail) pending.reject(new Error('startup failed')); else pending.resolve();
+  await tick();
+  assert.equal(closed, fail ? 0 : 1);
+  assert.deepEqual(calls, [], 'no late prompt on either route');
+
+  // A different environment must not borrow the replacement.
+  const b = { ...opts, env: { PROFILE: 'B' }, spares: 1 };
+  new ClaudeCodeAgent(b).warm();
+  await run(b, 'separate');
+  await run(opts, 'next');
+  assert.equal(starts[calls[0][0] - 1].env.PROFILE, 'B');
+  assert.deepEqual(calls.slice(1), [[2, 'next']]);
+  assert.ok(starts.every(o => !o.resume));
+  await run({ ...opts, signal: AbortSignal.abort() }, 'already stopped');
+  assert.equal(calls.length, 2);
+  closeSpare();
+}
+
+// A failed handshake without Stop falls back once. The next look can use
+// the replacement, without replaying the previous prompt or conversation.
+{
+  const reply = async function* (ctx) {
+    await ctx.nextInput();
+    yield { type: 'result', subtype: 'success', is_error: false };
+  };
+  const cold = fakeQuery(reply), spare = fakeQuery(reply);
+  let first = true;
+  const opts = { model: 'm', system: 'operator', tools: [], executable: 'x', cwd: '/', env: {},
+    keepWarm: true, oneOff: true, spares: 2, query: cold.query, startup: async ({ options }) => {
+      if (first) { first = false; throw new Error('worker exited'); }
+      return { query: prompt => spare.query({ prompt, options }), close() {} };
+    } };
+  new ClaudeCodeAgent({ ...opts, spares: 1 }).warm();
+  for (const text of ['first', 'second']) {
+    for await (const _ of agentEvents(new ClaudeCodeAgent(opts).prompt(text))) {}
+  }
+  assert.deepEqual(cold.calls.inputs.map(m => m.message.content[0].text), ['first']);
+  assert.deepEqual(spare.calls.inputs.map(m => m.message.content[0].text), ['second']);
+  closeSpare();
+}
+
+// The boot process gets the SDK default before it appears in process.env.
+{
+  const { default: manifest } = await import('../package.json', { with: { type: 'json' } });
+  const sdk = manifest.dependencies['@anthropic-ai/claude-agent-sdk'];
+  assert.match(sdk, /^\d+\.\d+\.\d+$/, 'spare matching assumes an exact SDK pin');
+  const starts = [];
+  const warm = async env => {
+    new ClaudeCodeAgent({ model: 'm', system: 'operator', tools: [], executable: 'x', cwd: '/', env, keepWarm: true,
+      startup: async ({ options }) => { starts.push(options.env); return { close() {} }; } }).warm();
+    await new Promise(r => setImmediate(r));
+  };
+  await warm({ CLAUDE_CONFIG_DIR: 'A' });
+  await warm({ CLAUDE_AGENT_SDK_VERSION: sdk, CLAUDE_CONFIG_DIR: 'A' });
+  assert.deepEqual(starts, [{ CLAUDE_CONFIG_DIR: 'A' }], 'same effective environment, child options untouched');
+  await warm({ CLAUDE_AGENT_SDK_VERSION: 'override', CLAUDE_CONFIG_DIR: 'A' });
+  await warm({ CLAUDE_AGENT_SDK_VERSION: sdk, CLAUDE_CONFIG_DIR: 'B' });
+  assert.equal(starts.length, 3, 'version and profile overrides stay isolated');
+  closeSpare();
+}
