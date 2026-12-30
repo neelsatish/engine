@@ -21,8 +21,10 @@ fn ms(n: u64) {
 
 // ---------- input ----------
 
-fn send(inputs: &[INPUT]) {
-    unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+mod delivery;
+
+fn send(inputs: &[INPUT]) -> u32 {
+    unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) }
 }
 fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     // Games read the scan code, not the virtual key: send both.
@@ -33,14 +35,18 @@ fn mouse_input(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
     INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { mouseData: data as _, dwFlags: flags, ..Default::default() } } }
 }
 
-pub fn press_combo(mods: u8, vk: u16) {
+fn chord(mods: u8, vk: u16) -> Vec<INPUT> {
     let mod_keys: Vec<u16> = [(crate::logic::MOD_CTRL, 0x11), (crate::logic::MOD_SHIFT, 0x10), (crate::logic::MOD_ALT, 0x12), (crate::logic::MOD_WIN, 0x5B)].iter().filter(|m| mods & m.0 != 0).map(|m| m.1).collect();
     let ext = if is_extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
     let mut seq: Vec<INPUT> = mod_keys.iter().map(|&m| key_input(m, 0, KEYBD_EVENT_FLAGS(0))).collect();
     seq.push(key_input(vk, 0, ext));
     seq.push(key_input(vk, 0, ext | KEYEVENTF_KEYUP));
     seq.extend(mod_keys.iter().rev().map(|&m| key_input(m, 0, KEYEVENTF_KEYUP)));
-    send(&seq);
+    seq
+}
+
+pub fn press_combo(mods: u8, vk: u16) {
+    send(&chord(mods, vk));
     ms(50);
 }
 
@@ -366,6 +372,15 @@ fn center(r: &Rect) -> (f64, f64) {
 fn walk(w: &Win) -> Vec<(Node, Value)> {
     Tree::of_window(w).walk(w.r, 260)
 }
+// Recheck after the cursor lead and again if borrowing the mouse had to wait.
+fn live_button(w: &Win, e: &Node) -> bool {
+    live_rect(&e.el).is_some_and(|r| Some(r.ints()) == e.r.map(|v| v.ints()))
+        && unsafe { e.el.CurrentName() }.is_ok_and(|name| name.to_string() == e.name)
+        && unsafe { e.el.CurrentIsEnabled() }.is_ok_and(|v| v.as_bool())
+        && front_hwnd() == hwnd(w.id)
+        && !cancelled()
+}
+
 fn page_lines(w: &Win, cap: usize) -> Vec<String> {
     page_text(Tree::of_window(w).scan_text(w.r).0, cap)
 }
@@ -749,6 +764,15 @@ impl Ctx {
                 if pressing && risky(&label) && !confirmed {
                     return Err(format!("Stopped before clicking \"{label}\": it could delete, pay, send or sign out, and the user hasn't said yes to that. Tell them, and let them click it themselves."));
                 }
+                // A preview's number is only meaningful on the original screen. Check the
+                // helper's own walk and the live target after the cursor lead, including Stop.
+                let guarded = s.get("stamp").is_some();
+                if guarded {
+                    let stamp = control_stamp(&self.w, self.controls.iter().map(|(_, info)| info));
+                    if s_str(s, "stamp") != Some(stamp.as_str()) || self.switched || !live_button(&self.w, &e) {
+                        return Err(format!("Step {n}: stopped before clicking a stale control."));
+                    }
+                }
                 let or = |d: &str| if label.is_empty() { d.to_string() } else { label.clone() };
                 if what == "set" {
                     let text = s_str(s, "text").unwrap_or("");
@@ -768,7 +792,21 @@ impl Ctx {
                     self.done.push(format!("clicked {}", or("field")));
                 } else {
                     if !press(&e.el) {
-                        if let Some(f) = live_rect(&e.el).or(e.r) {
+                        if guarded {
+                            // Borrowing the mouse can wait for user input. Don't redirect
+                            // this click to a coordinate after the verified target changed.
+                            if !take_real() {
+                                return Err(self.busy());
+                            }
+                            let Some(f) = e.r else { return Err("The control disappeared.".into()) };
+                            let same = window_at(f.mid_x(), f.mid_y()).is_some_and(|w| {
+                                w.id == self.w.id && w.pid == self.w.pid && w.title == self.w.title && hands_off(&w.exe).is_none()
+                            });
+                            if !same || !live_button(&self.w, &e) {
+                                return Err("Stopped before clicking a stale control.".into());
+                            }
+                            click(f.mid_x(), f.mid_y());
+                        } else if let Some(f) = live_rect(&e.el).or(e.r) {
                             self.real_click(f.mid_x(), f.mid_y())?;
                         }
                     }
@@ -1258,6 +1296,9 @@ pub fn act(arg: &str) -> ! {
         b.win = Some(w.clone());
     }
     // Not in background mode: bring the app forward first so keystrokes land there, not in Engine.
+    if steps.iter().any(|s| s.get("stamp").is_some()) && (front_hwnd() != hwnd(w.id) || cancelled()) {
+        crate::fail("Stopped before clicking a background window.");
+    }
     if !bg && !bring_to_front(&w) {
         out(json!({ "ok": false, "error": format!("Couldn't bring {} to the front, so nothing was typed or clicked. Ask the user to click its window once, then try again.", w.app), "done": [] }));
     }
@@ -1267,6 +1308,9 @@ pub fn act(arg: &str) -> ! {
     let controls = if needs_controls(&dos) { walk(&w) } else { vec![] };
     let mut c = Ctx { controls, w, target, done: vec![], i: 0, clicked_spot: false, switched: false, lead };
     progress(json!({ "ev": "start", "window": win_info(&c.w), "steps": steps.len() }));
+    if plan.get("verify_input") == Some(&Value::Bool(true)) {
+        delivery::run(&mut c, &steps);
+    }
     let early = react_waits(&dos);
     let mut sig_before: Option<String> = None;
     for (i, s) in steps.iter().enumerate() {

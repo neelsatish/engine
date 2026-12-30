@@ -7,6 +7,7 @@ import { environmentSecrets, redactValue, resolveToolSchema } from '@kenkaiiii/g
 import { recordClaudeCodeRateLimit } from '@kenkaiiii/gg-core';
 import { ZodError, prettifyError } from 'zod';
 import crypto from 'node:crypto';
+import manifest from './package.json' with { type: 'json' };
 
 export const MCP_SERVER = 'gg';
 const TOOL_PREFIX = `mcp__${MCP_SERVER}__`;
@@ -354,7 +355,12 @@ const isAbortLike = (err) => /abort/i.test(err instanceof Error ? err.message : 
 const MAX_SPARES = 4;
 let spares = [];
 const sha = (x) => crypto.createHash('sha256').update(typeof x === 'string' ? x : JSON.stringify(x)).digest('hex').slice(0, 16);
-const spareKey = (o, resume) => sha([o.executable, o.cwd, o.model, sha(o.system ?? ''), (o.tools ?? []).map((t) => t.name), o.maxTurns ?? 0, o.thinking ?? null, resume ?? null, sha(o.env ?? {})]);
+// On first startup the SDK fills in its own version in both the child
+// environment and process.env. Match that same default on the boot spare.
+// Keep explicit overrides and all other environment values distinct.
+const sdkVersion = manifest.dependencies['@anthropic-ai/claude-agent-sdk'];
+const spareEnvKey = ({ CLAUDE_AGENT_SDK_VERSION = sdkVersion, ...env }) => sha([CLAUDE_AGENT_SDK_VERSION, env]);
+const spareKey = (o, resume) => sha([o.executable, o.cwd, o.model, sha(o.system ?? ''), (o.tools ?? []).map((t) => t.name), o.maxTurns ?? 0, o.thinking ?? null, resume ?? null, spareEnvKey(o.env ?? {})]);
 function dropSpare(s) {
   spares = spares.filter((x) => x !== s);
   clearTimeout(s.timer);
@@ -409,6 +415,9 @@ function takeSpare(o, resume) {
   const s = spares.find((x) => x.key === spareKey(o, resume));
   if (!s) return null;
   spares = spares.filter((x) => x !== s); clearTimeout(s.timer);
+  // A taken operator spare can still be starting. Use its vacant slot to
+  // prepare one fresh look during that handshake, without evicting a chat.
+  if (o.oneOff && o.spares > 1 && !o.signal?.aborted && !spares.some((x) => x.key === s.key)) warmSpare({ ...o, spares: 1 });
   return s;
 }
 
@@ -434,6 +443,9 @@ async function* claudeCodeLoop(messages, o) {
     input = new Channel();
     input.push(toSdkUserMessage(first));
     const w = s ? await s.warm : null;
+    // Stop during startup: never hand a cancelled look to the SDK, even
+    // if startup ignored the abort or failed and would fall back to cold.
+    if (aborted && o.oneOff) { try { w?.close(); } catch {} return; }
     warmUsed = !!w;
     q = w ? w.query(input) : (o.query ?? sdkQuery)({ prompt: input, options: run.options });
     if (aborted) { input.end(); q.interrupt().catch(() => {}); }
@@ -458,6 +470,11 @@ async function* claudeCodeLoop(messages, o) {
   const onAbort = () => {
     aborted = true;
     input?.end();
+    if (o.oneOff && !q) {
+      run.abortController.abort();
+      channel.push({ kind: 'end' });
+      return;
+    }
     q?.interrupt().catch(() => {});
     killTimer = setTimeout(() => run?.abortController.abort(), INTERRUPT_GRACE_MS);
     channel.push({ kind: 'wake' });

@@ -32,6 +32,22 @@ try {
   await rig.idle(++n);
   assert.deepEqual(did(rig, s.began), [['open', 'Calculator']]);
 
+  // The helper repeats a complete partial after silence. Start one system
+  // key before release, consume the matching final and never ask the model.
+  const volume = 'turn up the system volume by one notch';
+  const at = Date.now();
+  rig.send({ type: 'voice_state', state: 'listening', mode: 'session' });
+  rig.send({ type: 'voice_partial', text: volume });
+  rig.send({ type: 'voice_partial', text: volume, quiet: true });
+  await rig.until(() => rig.actions(at).length, 2000, 'one system key');
+  await rig.idle(++n);
+  rig.send({ type: 'voice_state', state: 'processing' });
+  rig.send({ type: 'voice', text: volume, session: true });
+  rig.send({ type: 'voice_state', state: 'idle' });
+  await rig.wait(150);
+  assert.deepEqual(did(rig, at), [['act', 'volumeup']]);
+  assert.equal(rig.noted().some(e => e.at >= at && e.model), false);
+
   // Said on a whim ("actually, …") and still running at the end of the take: it isn't taken for a change of mind and
   // stopped by its own words.
   s = await said('actually click the big reply button');
@@ -61,9 +77,11 @@ try {
 
   // Words worked out ahead that then grew ("click the red subscribe" → "… button"): the look for the real words doesn't
   // start a process of its own (0.2.50 did: 0.6 s more).
+  const mark = rig.noted().length;
   s = await said('click the red subscribe button', { word: 330, every: 400, hears: 120 });
   await rig.idle(++n);
   assert.deepEqual(did(rig, s.began), [['act', 'Subscribe']]);
+  assert.ok(!rig.noted().slice(mark).some((x) => x.words === 'click the red'), 'no request for an unfinished description');
   const look = rig.events().filter((e) => e.kind === 'operator_look').at(-1);
   assert.ok(look.ahead != null || look.warm, `a process was ready for it: ${JSON.stringify(look)}`);
   assert.ok(rig.events().filter((e) => e.kind === 'command').at(-1).acted >= 0, 'when it first acted is in the log');
@@ -124,5 +142,22 @@ try {
   await slow.until(() => slow.actions(s.began).length, 8000, 'opening it');
   assert.ok(slow.actions(s.began)[0].at - s.ended < 1500, `it waited ${slow.actions(s.began)[0].at - s.ended} ms`);
 } finally { await slow.stop(); }
+// Delayed chat warm-up must not take Stop away from an operator waiting
+// for its own process. Stop should discard the unsent prompt altogether.
+const lateText = 'click the big red button and then click the settings link';
+const late = await startRig({ replies: { [lateText]: [['click "Subscribe"'], ['click "Settings"', 'done']] }, start: 1600, first: 120, env: { RIG_RESUME_MS: '700' } });
+try {
+  late.send({ type: 'menu', id: 'ask' });
+  const bar = await late.until(() => late.out.find(m => m.msg?.bar)?.msg);
+  late.send({ type: 'answer', id: bar.id, text: lateText });
+  await late.until(() => late.noted().some(e => e.hands === 'ui'));
+  await late.until(() => late.events().some(e => e.kind === 'agent'));
+  late.send({ type: 'menu', id: 'stop', via: 'esc' });
+  await late.idle(1);
+  await late.wait(1700);
+  assert.equal(late.events().find(e => e.kind === 'command').outcome, 'stopped');
+  assert.deepEqual(late.actions(), []);
+  assert.equal(late.noted().some(e => e.model), false, 'no prompt on the late worker');
+} finally { await late.stop(); }
 console.log('e2e-voice ok');
 process.exit(0);

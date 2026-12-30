@@ -40,6 +40,6 @@ const a = path.join(tmp, 'a.mjs'), b = path.join(tmp, 'b.mjs');
   const r = spawnSync(process.execPath, [path.join(here, '..', 'rebrand.mjs'), a, b], { encoding: 'utf8' });
   assert.notEqual(r.status, 0);
 }
-// bundle.sh runs it over both bundles, after esbuild.
-assert.match(fs.readFileSync(path.join(here, '..', 'bundle.sh'), 'utf8'), /node rebrand\.mjs dist\/sidekick\.mjs dist\/agentrun\.mjs/);
+// bundle.sh runs it over both entry points and all lazy chunks, after esbuild.
+assert.match(fs.readFileSync(path.join(here, '..', 'bundle.sh'), 'utf8'), /node rebrand\.mjs dist\/\*\.mjs/);
 console.log('rebrand ok');

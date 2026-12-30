@@ -1,6 +1,7 @@
 // Acting while they talk, and silent commands (voicecmd.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { createEarlyVoice, doneParts, eager, fixName, isCommand, isQuestion } from '../voicecmd.mjs';
+import { systemVolumeStep } from '../instant.mjs';
+import { createEarlyVoice, doneParts, eager, fixName, isCommand, isQuestion, previewDelay } from '../voicecmd.mjs';
 
 // Commands are just done; questions get an answer.
 for (const t of ['open YouTube', 'Like this video.', 'can you open Spotify', 'play the first video', 'scroll down', 'pause', 'Search for cats on YouTube']) assert.ok(isCommand(t), t);
@@ -166,3 +167,51 @@ console.log('voicecmd swaps ok');
   assert.equal(isCommand(fixName('Enjun, can you unmute me?')), true);
 }
 console.log('voicecmd name ok');
+
+// Preview timing does not authorize a click. Keep the ordinary delay for
+// ambiguous or consequential commands, even if the last word is "button".
+for (const t of ['click the big', 'click the big red', 'tap on the small blue']) assert.equal(previewDelay(t), null);
+for (const t of ['click the big red button', 'Tap the settings link.']) assert.equal(previewDelay(t), 100);
+for (const t of ['click Red', 'click the send button', 'click the delete button', 'search for blue']) assert.equal(previewDelay(t), 200);
+
+// A single local volume key can go at silence when the exact transcript
+// agrees. A changed read, disabled route or an unfinished sentence waits.
+{
+  const down = 'turn the system volume down one notch', up = 'turn up the system volume by one notch';
+  const heard = [];
+  const voice = createEarlyVoice({ start: t => heard.push(t), stableLocal: systemVolumeStep, timer: () => null });
+  const quiet = { quiet: true };
+  for (const t of [down, up]) {
+    voice.partial(t, quiet);
+    assert.deepEqual(heard, []);
+    voice.listening();
+    voice.partial(t);
+    voice.partial(t);
+    assert.deepEqual(heard, []);
+    voice.partial(t, quiet);
+    voice.partial(t, quiet);
+    voice.released();
+    assert.deepEqual(voice.final(t), { rest: null, started: [t] });
+    assert.deepEqual(heard.splice(0), [t]);
+  }
+  voice.partial(down);
+  voice.partial(up, quiet);
+  assert.deepEqual(voice.final(up), { rest: up, started: [] });
+  for (const t of [down + '?', down + ' in Spotify', down + ' and delete it', 'delete the file then ' + up, 'send the email then scroll down one notch', 'do not ' + up, 'delete the file']) {
+    voice.listening();
+    voice.partial(t);
+    voice.partial(t, quiet);
+  }
+  const compound = 'delete the file then scroll down one notch';
+  let settle;
+  const delayed = createEarlyVoice({ start: t => heard.push(t), timer: f => { settle = f; } });
+  delayed.partial(compound);
+  settle();
+  assert.deepEqual(delayed.final(compound), { rest: compound, started: [] });
+  for (const opts of [{}, { stableLocal: systemVolumeStep, enabled: () => false }]) {
+    const off = createEarlyVoice({ start: t => heard.push(t), timer: () => null, ...opts });
+    off.partial(down);
+    off.partial(down, quiet);
+  }
+  assert.deepEqual(heard, []);
+}

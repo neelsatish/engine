@@ -4,6 +4,7 @@
 //
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
+import { setTimeout as sleep } from 'node:timers/promises';
 import { CONFIG_PATH, DATA_DIR, ENGINE_DIR } from './datadir.mjs';
 import { Agent } from '@kenkaiiii/gg-agent';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
@@ -59,7 +60,7 @@ import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
-import { createEarlyVoice, fixName, hasCommand, isCommand, isFollowUp, sameWords } from './voicecmd.mjs';
+import { createEarlyVoice, fixName, hasCommand, isCommand, isFollowUp, previewDelay, sameWords } from './voicecmd.mjs';
 import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, wantsLook } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
@@ -81,7 +82,7 @@ import { createClaudeProjectTools, createClaudeProjects, wantsClaudeProject } fr
 import { createBlender, createBlenderTools, isBlender } from './blender.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
-import { SESSION_MEDIA, asideOk, instantCommand, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText } from './instant.mjs';
+import { SESSION_MEDIA, asideOk, checkInput, deliveryOutcome, instantCommand, isBrowserFront, isYouTubeFront, mediaSaid, mediaState, mediaSteps, nowPlayingText, systemVolumeStep } from './instant.mjs';
 import { createGpuPointer, firstSize as gpuSize } from './gpupoint.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
@@ -1095,7 +1096,8 @@ function thinkingFor(slot, provider, model) {
 }
 function makeAgent(cc) {
   const m = getModel(config.model);
-  controller = new AbortController();
+  // Warm-up can finish while the operator is running. Only an active
+  // request owns Stop. promptNow sets the chat signal before prompting.
   const prior = forProvider(session?.messages ?? [], session?.provider, config.provider);
   if (session) { session.provider = config.provider; session.model = config.model; }
   agentRoute = cc ? 'claude-code' : 'api';
@@ -1118,7 +1120,6 @@ function makeAgent(cc) {
       return out;
     },
     thinking: thinkingFor(routed?.slot ?? 'default', config.provider, config.model),
-    signal: controller.signal,
   };
   if (cc) {
     const sid = session?.id;
@@ -1208,7 +1209,6 @@ function stopPending() {
   asks = new AbortController();
   // Only once something was heard: with the mic just opened, what comes next is said after Stop.
   if (voiceBusy && take.heard) { take.stopped = true; early.listening(); }
-  clearTimeout(aheadTimer);
   dropAhead();
 }
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
@@ -1220,9 +1220,9 @@ function enqueue(text, { interrupt = false, image = null, note = '', byVoice = f
   if (!interrupt && !image && !note && !news && !retryInfo && busy && queued === 1 && nowRunning && process.env.ENGINE_INSTANT_ASIDE !== '0' && !String(text).startsWith('(')) {
     const c = process.env.ENGINE_INSTANT === '0' || config.lite ? null : instantCommand(String(text), { last: lastInstant });
     if (c && (c.media || c.aside === 'screen')) {
-      return runInstant(String(text), { aside: true }).catch((e) => { console.error('instant aside', e); return false; }).then((ok) => {
+      return runInstant(String(text), { aside: true, request: opts }).catch((e) => { console.error('instant aside', e); return false; }).then((ok) => {
         if (!ok) return enqueueNow(text, opts);
-        logLine('command', { lane: 'instant', aside: true, outcome: 'done', ms: Date.now() - askedAt, waited: 0, command: true, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
+        logLine('command', { lane: 'instant', aside: true, outcome: opts.outcome ?? 'done', ms: Date.now() - askedAt, waited: 0, command: true, ...(byVoice ? { voice: true } : {}), chars: String(text).length });
         return undefined;
       });
     }
@@ -1672,7 +1672,7 @@ const takeInstantNote = () => { const d = instantDone; instantDone = []; return 
 // it once the command's steps are known, with no new turn (the running request keeps its window and screenshot
 // bookkeeping) and nothing shown as an answer (the running request's reply owns the card).
 let asideNo = 0;
-async function runInstant(text, { aside = false } = {}) {
+async function runInstant(text, { aside = false, request = nowRunning } = {}) {
   if (process.env.ENGINE_INSTANT === '0' || config.lite) return false;
   // "Start dictating" / "stop dictating" (dictation.mjs): a mode of Engine's own, not a screen action.
   const dictate = aside ? null : dictationCommand(text);
@@ -1885,6 +1885,19 @@ async function runInstant(text, { aside = false } = {}) {
   // quick: the helper returns once the steps have run, without re-reading the window after them (nobody reads it
   // here; "scroll down" took 1.4 s with it). unpinned (aside): the window in front now, not the one the running
   // request read.
+  const asked = request?.asked;
+  if (asked) ctx.signal = AbortSignal.any([asked, ctx.signal]);
+  const checked = WIN && checkInput(cmd.steps);
+  let receipt;
+  if (checked) ctx.onDelivery = value => { receipt = value; };
+  function stopHere(outcome) {
+    if (request) request.outcome = outcome;
+    lastInstant = null;
+    logLine('instant_outcome', { turn, outcome, ms: Date.now() - t0 });
+    if (outcome !== 'stopped') show(outcome === 'not_sent' ? "I didn't send the input." :
+      "I couldn't verify the action. Check the window before trying again.", 'Instant');
+    return true;
+  }
   const act = (steps) => tool('act_in_app').execute({ target: 'front', steps, quick: true, ...(aside ? { unpinned: true } : {}) }, ctx);
   try {
     if (cmd.open) await tool('open').execute({ target: cmd.open }, ctx);
@@ -1892,15 +1905,19 @@ async function runInstant(text, { aside = false } = {}) {
       // "click Timeout": by its words first (exact, no GPU), then the pointer if the words weren't found once.
       try { await act([{ do: 'click_text', text: cmd.words }]); }
       catch (e) {
-        if (!gpuPointer.ready() || !/^Step 1: (no visible text|no control)|appears \d+ times/.test(String(e?.message ?? e))) throw e;
+        if (deliveryOutcome(e, ctx.signal, e?.delivery) || !gpuPointer.ready() || !/^Step 1: (no visible text|no control)|appears \d+ times/.test(String(e?.message ?? e))) throw e;
         await act(cmd.steps);
       }
     } else if (cmd.steps.length) await act(cmd.steps);
   } catch (e) {
     // Not installed, no such window, refused: the model takes the request as usual and can say why.
     logLine('instant_failed', { turn, did: cmd.label, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 300) });
+    const outcome = deliveryOutcome(e, ctx.signal, e?.delivery);
+    if (outcome || checked) return stopHere(outcome || 'unverified');
     return false;
   }
+  const outcome = deliveryOutcome(null, ctx.signal, checked ? (receipt ?? {}) : null);
+  if (outcome) return stopHere(outcome);
   // "Click Reply" by its words: "the other one" next means the next place that shows them.
   if (cmd.words) lastPick = { kind: 'click', words: cmd.words, at: Date.now(), since: t0 };
   lastInstant = { cmd, at: Date.now() };
@@ -1999,7 +2016,10 @@ const operatorOff = () => process.env.ENGINE_OPERATOR === '0' || process.env.ENG
 const OP_SPARES = 2;
 function warmOperator() {
   if (operatorOff()) return;
-  operatorRoute().then((r) => { if (r) warmStream({ ...r, spares: OP_SPARES, system: operatorSystem(userName, { pointer: gpuPointer.ready() }) }); }).catch(() => {});
+  // Boot and typed Ask need one ready worker. Bring up the spare for
+  // corrections at the start of speech, when previews can actually use it.
+  const spares = voiceBusy && config.actWhileTalking !== false && config.operatorAhead !== false && process.env.ENGINE_OPERATOR_AHEAD !== '0' ? OP_SPARES : 1;
+  operatorRoute().then((r) => { if (r) warmStream({ ...r, spares, system: operatorSystem(userName, { pointer: gpuPointer.ready() }) }); }).catch(() => {});
 }
 const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
 // "switch to the YouTube window": the open window whose app and title have the most of those words (front to back on
@@ -2024,20 +2044,25 @@ async function switchWindow(target, { sure = false } = {}) {
 // used to do that after every single command (0.3 to 1 s each, hands' settle); now a command returns as soon as it
 // has run (act_in_app's quick) and only a further look waits.
 const SETTLE_STEP_MS = 200, SETTLE_TRIES = 4;
-async function settleFront() {
-  const sig = async () => { const r = await within(hands('ui', 'front').catch(() => null), 700); return Array.isArray(r?.controls) ? r.controls.map((c) => `${c.role}|${c.label}`).join(';') : null; };
-  let prev = await sig();
-  for (let i = 0; i < SETTLE_TRIES && prev != null; i++) {
-    await new Promise((r) => setTimeout(r, SETTLE_STEP_MS));
-    const now = await sig();
-    if (now === prev) break;
-    prev = now;
+async function settleFront(turn, signal) {
+  let previous = null;
+  for (let i = 0; i <= SETTLE_TRIES; i++) {
+    if (i) await sleep(SETTLE_STEP_MS, null, { signal }).catch(() => {});
+    if (signal?.aborted || turn !== requestNo) return null;
+    const at = performance.now();
+    const read = await within(hands('ui', 'front').catch(() => null), 700);
+    if (!Array.isArray(read?.controls)) return null;
+    const sig = JSON.stringify([read.window?.id, read.controls.map((c) => [c.role, c.label])]);
+    if (sig === previous) return { read, at, turn };
+    previous = sig;
   }
+  return null;
 }
-async function operatorLook(turn, { settle = false, words = '' } = {}) {
-  if (settle) await settleFront();
+async function operatorLook(turn, { settle = false, words = '', signal, onPreview } = {}) {
+  const settled = settle ? await settleFront(turn, signal) : null;
+  if (signal?.aborted) return null;
   const reader = tools.find((t) => t.name === 'read_window');
-  const [controls, seen, wins, pointed] = await Promise.all([reader ? within(reader.execute({ target: 'front' }).catch(() => null), 700) : null, lookFirst(turn), within(hands('windows').catch(() => null), 300), pointedNow(words)]);
+  const [controls, seen, wins, pointed] = await Promise.all([reader ? within(reader.execute({ target: 'front' }, { settled, signal, onPreview }).catch(() => null), 700) : null, lookFirst(turn), within(hands('windows').catch(() => null), 300), pointedNow(words)]);
   const title = (w) => `${w.app}${w.title ? ` — ${String(w.title).slice(0, 80)}` : ''}`;
   const windows = (wins?.windows ?? []).slice(0, 12).map(title).join(' | ') || null;
   const text = typeof controls === 'string' ? controls : null;
@@ -2071,15 +2096,24 @@ const recentNow = () => recentCommands.filter((r) => Date.now() - r.at < RECENT_
 // waiting for a look and a model call. Words that change drop it for a new one. config.operatorAhead = false or
 // ENGINE_OPERATOR_AHEAD=0 turns it off.
 const AHEAD_MS = 20_000;
-let ahead = null;
-function dropAhead() { ahead?.abort(); ahead = null; }
-// Words still growing ("click the", "click the play", "click the play button") would each start a look and a model
-// call: only once they've held for AHEAD_SETTLE_MS does one start.
-const AHEAD_SETTLE_MS = 200;
-let aheadTimer = null;
+let ahead = null, aheadTimer = null, aheadExpiry = null;
+function dropAhead() {
+  clearTimeout(aheadTimer);
+  clearTimeout(aheadExpiry);
+  ahead?.abort();
+  ahead = null;
+}
 function speculate(words) {
   clearTimeout(aheadTimer);
-  aheadTimer = setTimeout(() => speculateNow(words), AHEAD_SETTLE_MS);
+  if (ahead && !sameWords(ahead.words, words)) dropAhead();
+  if (operatorOff() || config.operatorAhead === false || process.env.ENGINE_OPERATOR_AHEAD === '0') return;
+  // Classify locally while words arrive. This also keeps the first grammar
+  // match off the critical path when an unfinished description grows.
+  // Runs instantly with no model ("open Discord"), whatever is in front: nothing to work out.
+  const now = instantCommand(words);
+  if (now && (now.open || now.window || now.media || (now.steps && !now.needsGpu && !now.browserOnly))) return;
+  const delay = previewDelay(words);
+  if (delay != null) aheadTimer = setTimeout(() => speculateNow(words), delay);
 }
 function speculateNow(words) {
   if (operatorOff() || config.operatorAhead === false || process.env.ENGINE_OPERATOR_AHEAD === '0') return;
@@ -2087,9 +2121,6 @@ function speculateNow(words) {
   // the window or screenshot that request is acting on.
   if (busy || !isCommand(words) || wantsAgent(words)) return;
   if (ahead && sameWords(ahead.words, words) && !ahead.failed) return;
-  // Runs instantly with no model ("open Discord"), whatever is in front: nothing to work out.
-  const now = instantCommand(words);
-  if (now && (now.open || now.window || now.media || (now.steps && !now.needsGpu && !now.browserOnly))) return;
   dropAhead();
   logLine('operator_ahead', { chars: words.length });
   ahead = createAhead({
@@ -2097,20 +2128,26 @@ function speculateNow(words) {
     start: async (onText, signal, saw) => {
       const route = await operatorRoute();
       if (!route) throw new Error('no model for the operator');
-      const seen = await operatorLook(0, { words });
+      signal.throwIfAborted();
+      let preview;
+      const seen = await operatorLook(0, { words, signal, onPreview: WIN ? (p) => { preview = p; } : undefined });
+      signal.throwIfAborted();
       const sure = sureClick(words, seen.controls);
-      saw({ front: seen.front, controls: seen.controls, sure });
-      if (signal.aborted) throw new Error('dropped');
+      saw({ front: seen.front, controls: seen.controls, sure, preview: sure ? preview : null });
       if (sure) { onText(sure); return; }
       await streamOnce({ ...route, system: operatorSystem(userName, { pointer: gpuPointer.ready() }), content: opContent({ user: userName, words, recent: recentNow(), ...seen }), onText, keepWarm: true, spares: OP_SPARES, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
     },
   });
+  // Release an unused preview even if no more speech arrives.
+  aheadExpiry = setTimeout(dropAhead, AHEAD_MS);
+  aheadExpiry.unref?.();
 }
 // The worked-out-ahead look for these words, if it's fresh: taken (used once).
 function takeAhead(text) {
   if (!ahead) return null;
   if (Date.now() - ahead.at > AHEAD_MS || ahead.failed) { dropAhead(); return null; }
   if (!sameWords(ahead.words, text)) return null; // maybe for a later part of what they said: left for it
+  clearTimeout(aheadExpiry);
   const a = ahead; ahead = null;
   return a;
 }
@@ -2138,10 +2175,11 @@ async function runOperatorLane(text) {
   clearTimeout(aheadTimer);
   const t0 = Date.now(), turn = startRequest();
   const pre = takeAhead(text);
-  // Its lines may click by #N: the window's controls are read again for this request (same numbers if unchanged).
-  if (pre && reader) await within(reader.execute({ target: 'front' }).catch(() => null), 300);
+  // Exact clicks recheck the preview in act_in_app. Model plans still need their own look.
+  const exact = pre?.seen?.preview;
+  if (pre && !exact && reader) await within(reader.execute({ target: 'front' }).catch(() => null), 300);
   if (nowRunning?.asked?.aborted) { pre?.abort(); nowRunning.asked.throwIfAborted(); }
-  if (pre) adoptLook();
+  if (pre && !exact) adoptLook();
   const ctl = new AbortController();
   controller = ctl; busy = true; menu();
   const system = operatorSystem(userName, { pointer: gpuPointer.ready() });
@@ -2153,10 +2191,16 @@ async function runOperatorLane(text) {
   try {
     res = await runOperator({
       user: userName, words: text, signal: ctl.signal, createLineRunner, ahead: pre, recent: recentNow(), firstWithin: opFirstMs(),
-      look: (o) => operatorLook(turn, { ...o, words: text }),
+      look: (o) => operatorLook(turn, { ...o, words: text, signal: ctl.signal }),
       stream: ({ content, onText, signal, onProcess, strong }) => streamOnce({ ...(strong && strongRoute ? strongRoute : route), system, content, onText, onProcess, keepWarm: true, spares: strong ? 1 : OP_SPARES, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }),
       run: async (step, signal) => {
         const ctx = { toolCallId: `op-${turn}-${n++}`, signal };
+        // A preview might have finished while the request's first look was in flight.
+        if (n === 1 && pre?.seen?.preview) {
+          ctx.clickPreview = pre.seen.preview;
+          try { return await act.execute({ target: 'front', steps: [step], quick: true }, ctx); }
+          catch (err) { ctl.abort(); throw err; } // never retry a stale click on the new front window
+        }
         // quick: the command returns once it has run, without the helper re-reading the window after it (nobody
         // reads that here: the next look is the operator's own).
         const r = step.do === 'open' ? await opener.execute({ target: step.target }, ctx)
@@ -3150,7 +3194,7 @@ let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 let wordsAt = 0; // when the last spoken words arrived, to time how long they wait before their request starts
 function onVoice(m) {
-  if (m.type === 'voice_state' && m.state === 'listening') take = { stopped: false };
+  if (m.type === 'voice_state' && m.state === 'listening') { dropAhead(); take = { stopped: false }; }
   // Stop was pressed while they were saying it: none of it is done.
   if (take.stopped && (m.type === 'voice_partial' || m.type === 'voice')) {
     if (m.type === 'voice' && take.goOn && !m.session) continueListening('take'); // "stop" ends the work, not continuous mode
@@ -3171,7 +3215,12 @@ function onVoice(m) {
     if (m.quiet === true && (busy || queued) && redirect(text) === 'stop') { logLine('redirect', { kind: 'stop', early: true }); onMenu('stop', 'voice'); take.goOn = true; return; }
     early.partial(text, { quiet: m.quiet === true });
   } // dictated words are typed, never started as commands
-  else if (m.type === 'voice_state' && m.state === 'processing') { frontSoon = { at: Date.now(), p: whereNow() }; early.released(); }
+  else if (m.type === 'voice_state' && m.state === 'processing') {
+    // An early command is already using the helper. A speculative chat
+    // lookup can send its action to a second process and goes stale as it acts.
+    frontSoon = take.began ? null : { at: Date.now(), p: whereNow() };
+    early.released();
+  }
   else if (m.type === 'voice' && m.text?.trim()) {
     m = { ...m, text: fixName(m.text) }; // "Enjin", "Anjin", "Hi Anton": the recogniser's ways of hearing "Engine"
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
@@ -3544,6 +3593,8 @@ const early = createEarlyVoice({
     if (change) { logLine('redirect', { kind: 'change', early: true }); cancelHands(); }
     enqueue(t, { byVoice: true, interrupt: change });
   },
+  stableLocal: (t) => WIN && HANDS_OK && !config.lite && config.allowActions && process.env.ENGINE_INSTANT !== '0'
+    && systemVolumeStep(t) && tools.some((tool) => tool.name === 'act_in_app'),
   preview: (t) => speculate(t),
   // Not for a listening session's take while another app has the mic (a call): the words may be for the people
   // there, so nothing starts until the whole take is in and was said to Engine by name (onSessionSpoken). Holding
