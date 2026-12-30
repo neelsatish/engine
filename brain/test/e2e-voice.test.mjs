@@ -142,5 +142,22 @@ try {
   await slow.until(() => slow.actions(s.began).length, 8000, 'opening it');
   assert.ok(slow.actions(s.began)[0].at - s.ended < 1500, `it waited ${slow.actions(s.began)[0].at - s.ended} ms`);
 } finally { await slow.stop(); }
+// Delayed chat warm-up must not take Stop away from an operator waiting
+// for its own process. Stop should discard the unsent prompt altogether.
+const lateText = 'click the big red button and then click the settings link';
+const late = await startRig({ replies: { [lateText]: [['click "Subscribe"'], ['click "Settings"', 'done']] }, start: 1600, first: 120, env: { RIG_RESUME_MS: '700' } });
+try {
+  late.send({ type: 'menu', id: 'ask' });
+  const bar = await late.until(() => late.out.find(m => m.msg?.bar)?.msg);
+  late.send({ type: 'answer', id: bar.id, text: lateText });
+  await late.until(() => late.noted().some(e => e.hands === 'ui'));
+  await late.until(() => late.events().some(e => e.kind === 'agent'));
+  late.send({ type: 'menu', id: 'stop', via: 'esc' });
+  await late.idle(1);
+  await late.wait(1700);
+  assert.equal(late.events().find(e => e.kind === 'command').outcome, 'stopped');
+  assert.deepEqual(late.actions(), []);
+  assert.equal(late.noted().some(e => e.model), false, 'no prompt on the late worker');
+} finally { await late.stop(); }
 console.log('e2e-voice ok');
 process.exit(0);

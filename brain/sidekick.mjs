@@ -1096,7 +1096,8 @@ function thinkingFor(slot, provider, model) {
 }
 function makeAgent(cc) {
   const m = getModel(config.model);
-  controller = new AbortController();
+  // Warm-up can finish while the operator is running. Only an active
+  // request owns Stop. promptNow sets the chat signal before prompting.
   const prior = forProvider(session?.messages ?? [], session?.provider, config.provider);
   if (session) { session.provider = config.provider; session.model = config.model; }
   agentRoute = cc ? 'claude-code' : 'api';
@@ -1119,7 +1120,6 @@ function makeAgent(cc) {
       return out;
     },
     thinking: thinkingFor(routed?.slot ?? 'default', config.provider, config.model),
-    signal: controller.signal,
   };
   if (cc) {
     const sid = session?.id;

@@ -6,3 +6,13 @@ if (process.env.RIG_AUTH_MS) {
   const has = AuthStorage.prototype.hasProviderAuth;
   AuthStorage.prototype.hasProviderAuth = async function (p) { await new Promise((r) => setTimeout(r, Number(process.env.RIG_AUTH_MS))); return has.call(this, p); };
 }
+
+// Simulate a slow session lookup completing after the operator starts.
+if (process.env.RIG_RESUME_MS && process.argv[1].endsWith('/sidekick.mjs')) {
+  const fs = (await import('node:fs/promises')).default;
+  const read = fs.readdir;
+  fs.readdir = async function (dir, ...args) {
+    if (String(dir).endsWith('/sessions')) await new Promise((r) => setTimeout(r, Number(process.env.RIG_RESUME_MS)));
+    return read.call(this, dir, ...args);
+  };
+}
